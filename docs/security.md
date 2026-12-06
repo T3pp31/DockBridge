@@ -301,13 +301,18 @@ Do not remove Gatekeeper quarantine on public release DMGs. The dev-only helper 
 
 ### Dependency build scripts (user script sandboxing)
 
-The Xcode preBuild phase runs `scripts/build-rust.sh` and
-`scripts/generate-uniffi.sh`, which invoke `cargo`. Cargo reaches the registry
-cache, git checkouts, and build-script temporary files outside any declared
-Xcode inputs, so `ENABLE_USER_SCRIPT_SANDBOXING` is disabled in
-`apps/macos/project.yml`; enabling it rejects those accesses and breaks every
-build (issue #1227). The consequence is that dependency `build.rs` files run
-with the developer's or CI runner's full permissions. Mitigations:
+`ENABLE_USER_SCRIPT_SANDBOXING` is enabled in `apps/macos/project.yml`. Xcode
+never invokes Cargo: its preBuild phase is a read-only check that runs
+`scripts/check-uniffi-artifacts.py` and fails with regeneration instructions
+when `target/<profile>/libdockbridge_uniffi.a` or the generated UniFFI bindings
+are missing or older than the Rust inputs. Developers run
+`./scripts/generate-uniffi.sh "" debug` (or `release`) explicitly outside
+Xcode, so dependency `build.rs` code cannot execute as an unsandboxed Xcode
+script phase (issue #1227).
+
+Cargo dependency build scripts remain code execution by design whenever a
+developer or CI job explicitly builds Rust. DockBridge limits that exposure as
+follows:
 
 - Dependency updates arrive through Dependabot pull requests and are reviewed
   as code before merge; `Cargo.lock` pins the exact versions that run.

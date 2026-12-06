@@ -123,10 +123,9 @@ jobs:
 
   build:
     # Build all Rust binaries, unsigned macOS app, and SBOM in an isolated job
-    # with zero release secrets (issue #1227). Because Xcode's user script
-    # sandboxing is disabled for Cargo, running every Cargo/build.rs/Xcode step
-    # here prevents dependency build scripts from ever executing on a runner that
-    # holds signing certificates or notarization credentials.
+    # with zero release secrets (issue #1227). Running every Cargo/build.rs/Xcode
+    # step here prevents dependency build scripts from ever executing on a runner
+    # that holds signing certificates or notarization credentials.
     name: Build unsigned release artifacts
     needs: test
     runs-on: macos-15

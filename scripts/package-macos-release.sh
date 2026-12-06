@@ -91,7 +91,6 @@ else
   mkdir -p "$DERIVED_DATA"
 
   echo "Building macOS app (Release, archs: ${RELEASE_ARCHS})..."
-  export DOCKBRIDGE_SKIP_HOST_BUILD=1
   (
     cd "$MACOS_DIR"
     xcodebuild \

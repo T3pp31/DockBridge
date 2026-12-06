@@ -38,9 +38,6 @@ runs:
       shell: bash
       working-directory: apps/macos
       env:
-        # The workflow steps above already built the static library and UniFFI
-        # bindings, so the preBuild phase skips its host cargo build.
-        DOCKBRIDGE_SKIP_HOST_BUILD: "1"
         XCODEBUILD_SCHEME: ${{ inputs.scheme }}
         XCODEBUILD_DESTINATION: ${{ inputs.destination }}
         XCODEBUILD_CONFIGURATION: ${{ inputs.configuration }}
@@ -73,7 +70,6 @@ runs:
       shell: bash
       working-directory: apps/macos
       env:
-        DOCKBRIDGE_SKIP_HOST_BUILD: "1"
         XCODEBUILD_SCHEME: ${{ inputs.scheme }}
         XCODEBUILD_DESTINATION: ${{ inputs.destination }}
         XCODEBUILD_CONFIGURATION: ${{ inputs.configuration }}
