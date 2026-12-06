@@ -442,7 +442,7 @@ jobs:
     name: Publish GitHub release
     needs: [attest, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 45
     permissions:
       contents: write
     steps:
