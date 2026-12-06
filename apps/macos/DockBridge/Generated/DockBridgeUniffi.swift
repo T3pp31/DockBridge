@@ -46,6 +46,13 @@ fileprivate extension ForeignBytes {
             data: rawBufferPointer.baseAddress?.assumingMemoryBound(to: UInt8.self)
         )
     }
+
+    init(mutableRawBufferPointer: UnsafeMutableRawBufferPointer) {
+        self.init(
+            len: Int32(mutableRawBufferPointer.count),
+            data: mutableRawBufferPointer.baseAddress?.assumingMemoryBound(to: UInt8.self)
+        )
+    }
 }
 
 // Converter for `&[u8]` / `[ByRef] bytes` arguments.
@@ -84,6 +91,21 @@ fileprivate enum FfiConverterByRefBytes: FfiConverter {
 
     static func write(_ value: Data, into buf: inout [UInt8]) {
         fatalError("ByRef bytes cannot be written to a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+    }
+}
+
+// Converter for `&mut [u8]` / `[ByMutRef] bytes` arguments.
+//
+// Zero-copy and foreign -> Rust only, like `FfiConverterByRefBytes`, but the
+// buffer is writable: Rust's writes through the pointer land directly in the
+// caller's `Data`. The scope-bound `lower(_:_body:)` takes the `Data` `inout`
+// and runs the full FFI call inside `withUnsafeMutableBytes`, whose pointer is
+// only valid for the closure's duration.
+fileprivate enum FfiConverterByMutRefBytes {
+    static func lower<R>(_ value: inout Data, _ body: (ForeignBytes) throws -> R) rethrows -> R {
+        return try value.withUnsafeMutableBytes { rawBuf in
+            try body(ForeignBytes(mutableRawBufferPointer: rawBuf))
+        }
     }
 }
 
@@ -1086,7 +1108,7 @@ public func FfiConverterTypeDockBridgeClient_lift(_ handle: UInt64) throws -> Do
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeDockBridgeClient_lower(_ value: DockBridgeClient) -> UInt64 {
+@Sendable public func FfiConverterTypeDockBridgeClient_lower(_ value: DockBridgeClient) -> UInt64 {
     return FfiConverterTypeDockBridgeClient.lower(value)
 }
 
@@ -1201,7 +1223,7 @@ public func FfiConverterTypeAppConfigRecord_lift(_ buf: RustBuffer) throws -> Ap
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeAppConfigRecord_lower(_ value: AppConfigRecord) -> RustBuffer {
+@Sendable public func FfiConverterTypeAppConfigRecord_lower(_ value: AppConfigRecord) -> RustBuffer {
     return FfiConverterTypeAppConfigRecord.lower(value)
 }
 
@@ -1280,7 +1302,7 @@ public func FfiConverterTypeBatchResultRecord_lift(_ buf: RustBuffer) throws -> 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeBatchResultRecord_lower(_ value: BatchResultRecord) -> RustBuffer {
+@Sendable public func FfiConverterTypeBatchResultRecord_lower(_ value: BatchResultRecord) -> RustBuffer {
     return FfiConverterTypeBatchResultRecord.lower(value)
 }
 
@@ -1345,7 +1367,7 @@ public func FfiConverterTypeConnectionProfileRecord_lift(_ buf: RustBuffer) thro
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeConnectionProfileRecord_lower(_ value: ConnectionProfileRecord) -> RustBuffer {
+@Sendable public func FfiConverterTypeConnectionProfileRecord_lower(_ value: ConnectionProfileRecord) -> RustBuffer {
     return FfiConverterTypeConnectionProfileRecord.lower(value)
 }
 
@@ -1410,7 +1432,7 @@ public func FfiConverterTypeHostKeyChallenge_lift(_ buf: RustBuffer) throws -> H
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeHostKeyChallenge_lower(_ value: HostKeyChallenge) -> RustBuffer {
+@Sendable public func FfiConverterTypeHostKeyChallenge_lower(_ value: HostKeyChallenge) -> RustBuffer {
     return FfiConverterTypeHostKeyChallenge.lower(value)
 }
 
@@ -1467,7 +1489,7 @@ public func FfiConverterTypeKbdInteractivePromptRecord_lift(_ buf: RustBuffer) t
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeKbdInteractivePromptRecord_lower(_ value: KbdInteractivePromptRecord) -> RustBuffer {
+@Sendable public func FfiConverterTypeKbdInteractivePromptRecord_lower(_ value: KbdInteractivePromptRecord) -> RustBuffer {
     return FfiConverterTypeKbdInteractivePromptRecord.lower(value)
 }
 
@@ -1524,7 +1546,7 @@ public func FfiConverterTypeKnownHostAliasRecord_lift(_ buf: RustBuffer) throws 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeKnownHostAliasRecord_lower(_ value: KnownHostAliasRecord) -> RustBuffer {
+@Sendable public func FfiConverterTypeKnownHostAliasRecord_lower(_ value: KnownHostAliasRecord) -> RustBuffer {
     return FfiConverterTypeKnownHostAliasRecord.lower(value)
 }
 
@@ -1601,7 +1623,7 @@ public func FfiConverterTypeKnownHostEntryRecord_lift(_ buf: RustBuffer) throws 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeKnownHostEntryRecord_lower(_ value: KnownHostEntryRecord) -> RustBuffer {
+@Sendable public func FfiConverterTypeKnownHostEntryRecord_lower(_ value: KnownHostEntryRecord) -> RustBuffer {
     return FfiConverterTypeKnownHostEntryRecord.lower(value)
 }
 
@@ -1724,7 +1746,7 @@ public func FfiConverterTypeRemoteFileRecord_lift(_ buf: RustBuffer) throws -> R
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeRemoteFileRecord_lower(_ value: RemoteFileRecord) -> RustBuffer {
+@Sendable public func FfiConverterTypeRemoteFileRecord_lower(_ value: RemoteFileRecord) -> RustBuffer {
     return FfiConverterTypeRemoteFileRecord.lower(value)
 }
 
@@ -1811,7 +1833,7 @@ public func FfiConverterTypeTransferTaskRecord_lift(_ buf: RustBuffer) throws ->
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeTransferTaskRecord_lower(_ value: TransferTaskRecord) -> RustBuffer {
+@Sendable public func FfiConverterTypeTransferTaskRecord_lower(_ value: TransferTaskRecord) -> RustBuffer {
     return FfiConverterTypeTransferTaskRecord.lower(value)
 }
 
@@ -1886,7 +1908,7 @@ public func FfiConverterTypeAuthTypeRecord_lift(_ buf: RustBuffer) throws -> Aut
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeAuthTypeRecord_lower(_ value: AuthTypeRecord) -> RustBuffer {
+@Sendable public func FfiConverterTypeAuthTypeRecord_lower(_ value: AuthTypeRecord) -> RustBuffer {
     return FfiConverterTypeAuthTypeRecord.lower(value)
 }
 
@@ -2037,7 +2059,7 @@ public func FfiConverterTypeDockBridgeError_lift(_ buf: RustBuffer) throws -> Do
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeDockBridgeError_lower(_ value: DockBridgeError) -> RustBuffer {
+@Sendable public func FfiConverterTypeDockBridgeError_lower(_ value: DockBridgeError) -> RustBuffer {
     return FfiConverterTypeDockBridgeError.lower(value)
 }
 
@@ -2108,7 +2130,7 @@ public func FfiConverterTypeKnownHostsStatusRecord_lift(_ buf: RustBuffer) throw
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeKnownHostsStatusRecord_lower(_ value: KnownHostsStatusRecord) -> RustBuffer {
+@Sendable public func FfiConverterTypeKnownHostsStatusRecord_lower(_ value: KnownHostsStatusRecord) -> RustBuffer {
     return FfiConverterTypeKnownHostsStatusRecord.lower(value)
 }
 
@@ -2194,7 +2216,7 @@ public func FfiConverterTypePrivateKeyAlgorithmRecord_lift(_ buf: RustBuffer) th
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypePrivateKeyAlgorithmRecord_lower(_ value: PrivateKeyAlgorithmRecord) -> RustBuffer {
+@Sendable public func FfiConverterTypePrivateKeyAlgorithmRecord_lower(_ value: PrivateKeyAlgorithmRecord) -> RustBuffer {
     return FfiConverterTypePrivateKeyAlgorithmRecord.lower(value)
 }
 
@@ -2263,7 +2285,7 @@ public func FfiConverterTypeTransferDirectionRecord_lift(_ buf: RustBuffer) thro
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeTransferDirectionRecord_lower(_ value: TransferDirectionRecord) -> RustBuffer {
+@Sendable public func FfiConverterTypeTransferDirectionRecord_lower(_ value: TransferDirectionRecord) -> RustBuffer {
     return FfiConverterTypeTransferDirectionRecord.lower(value)
 }
 
@@ -2332,7 +2354,7 @@ public func FfiConverterTypeTransferOverwritePolicyRecord_lift(_ buf: RustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeTransferOverwritePolicyRecord_lower(_ value: TransferOverwritePolicyRecord) -> RustBuffer {
+@Sendable public func FfiConverterTypeTransferOverwritePolicyRecord_lower(_ value: TransferOverwritePolicyRecord) -> RustBuffer {
     return FfiConverterTypeTransferOverwritePolicyRecord.lower(value)
 }
 
@@ -2425,7 +2447,7 @@ public func FfiConverterTypeTransferStatusRecord_lift(_ buf: RustBuffer) throws 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeTransferStatusRecord_lower(_ value: TransferStatusRecord) -> RustBuffer {
+@Sendable public func FfiConverterTypeTransferStatusRecord_lower(_ value: TransferStatusRecord) -> RustBuffer {
     return FfiConverterTypeTransferStatusRecord.lower(value)
 }
 
@@ -2472,7 +2494,9 @@ fileprivate struct UniffiCallbackInterfaceConnectionEventHandler {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let reason = reason
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceConnectionEventHandler.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -2566,7 +2590,7 @@ public func FfiConverterCallbackInterfaceConnectionEventHandler_lift(_ handle: U
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterCallbackInterfaceConnectionEventHandler_lower(_ v: ConnectionEventHandler) -> UInt64 {
+@Sendable public func FfiConverterCallbackInterfaceConnectionEventHandler_lower(_ v: ConnectionEventHandler) -> UInt64 {
     return FfiConverterCallbackInterfaceConnectionEventHandler.lower(v)
 }
 
@@ -2611,7 +2635,9 @@ fileprivate struct UniffiCallbackInterfaceHostKeyHandler {
             uniffiOutReturn: UnsafeMutablePointer<Int8>,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let challenge = challenge
+
+            let makeCall: @Sendable () throws -> Bool = {
                 () throws -> Bool in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceHostKeyHandler.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -2704,7 +2730,7 @@ public func FfiConverterCallbackInterfaceHostKeyHandler_lift(_ handle: UInt64) t
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterCallbackInterfaceHostKeyHandler_lower(_ v: HostKeyHandler) -> UInt64 {
+@Sendable public func FfiConverterCallbackInterfaceHostKeyHandler_lower(_ v: HostKeyHandler) -> UInt64 {
     return FfiConverterCallbackInterfaceHostKeyHandler.lower(v)
 }
 
@@ -2752,7 +2778,11 @@ fileprivate struct UniffiCallbackInterfaceKeyboardInteractivePromptHandler {
             uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let name = name
+            nonisolated(unsafe) let instructions = instructions
+            nonisolated(unsafe) let prompts = prompts
+
+            let makeCall: @Sendable () throws -> [String?] = {
                 () throws -> [String?] in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceKeyboardInteractivePromptHandler.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -2847,7 +2877,7 @@ public func FfiConverterCallbackInterfaceKeyboardInteractivePromptHandler_lift(_
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterCallbackInterfaceKeyboardInteractivePromptHandler_lower(_ v: KeyboardInteractivePromptHandler) -> UInt64 {
+@Sendable public func FfiConverterCallbackInterfaceKeyboardInteractivePromptHandler_lower(_ v: KeyboardInteractivePromptHandler) -> UInt64 {
     return FfiConverterCallbackInterfaceKeyboardInteractivePromptHandler.lower(v)
 }
 
@@ -3156,7 +3186,7 @@ public func FfiConverterTypeSecretCredential_lift(_ value: RustBuffer) throws ->
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeSecretCredential_lower(_ value: SecretCredential) -> RustBuffer {
+@Sendable public func FfiConverterTypeSecretCredential_lower(_ value: SecretCredential) -> RustBuffer {
     return FfiConverterTypeSecretCredential.lower(value)
 }
 
@@ -3179,103 +3209,103 @@ private enum InitializationResult {
 // the code inside is only computed once.
 private let initializationResult: InitializationResult = {
     // Get the bindings contract version from our ComponentInterface
-    let bindings_contract_version = 30
+    let bindings_contract_version = 33
     // Get the scaffolding contract version by calling the into the dylib
     let scaffolding_contract_version = ffi_dockbridge_uniffi_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_func_inspect_private_key_algorithm() != 4189) {
+    if (uniffi_dockbridge_uniffi_checksum_func_inspect_private_key_algorithm() != 54661) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_cancel_transfer() != 21319) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_cancel_transfer() != 25554) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_clear_all_transfers() != 38537) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_clear_all_transfers() != 17357) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_clear_completed_transfers() != 5947) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_clear_completed_transfers() != 32369) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_connect() != 40134) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_connect() != 9451) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_create_directory() != 12127) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_create_directory() != 50888) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_delete() != 12825) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_delete() != 46952) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_delete_entry() != 1346) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_delete_entry() != 59380) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_disconnect() != 49600) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_disconnect() != 47022) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_download() != 36615) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_download() != 37250) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_download_entry() != 18406) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_download_entry() != 2332) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_get_initial_directory() != 50950) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_get_initial_directory() != 39339) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_get_transfer_queue() != 37741) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_get_transfer_queue() != 24435) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_entries() != 39105) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_entries() != 42585) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_remove() != 14958) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_remove() != 48681) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_repair_permissions() != 32218) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_repair_permissions() != 33746) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_reset() != 47583) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_reset() != 18366) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_status() != 51941) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_status() != 36214) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_list_directory() != 32015) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_list_directory() != 7971) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_read_link() != 48067) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_read_link() != 44658) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_rename() != 64839) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_rename() != 2839) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_rename_no_overwrite() != 60317) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_rename_no_overwrite() != 36870) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_retry_transfer() != 32174) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_retry_transfer() != 57427) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_set_permissions() != 9825) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_set_permissions() != 6387) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_stat() != 5879) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_stat() != 14147) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_upload() != 4786) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_upload() != 19980) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_upload_entry() != 4078) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_upload_entry() != 18131) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_constructor_dockbridgeclient_new() != 55481) {
+    if (uniffi_dockbridge_uniffi_checksum_constructor_dockbridgeclient_new() != 47596) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_connectioneventhandler_on_session_disconnected() != 23970) {
+    if (uniffi_dockbridge_uniffi_checksum_method_connectioneventhandler_on_session_disconnected() != 20303) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_hostkeyhandler_prompt_unknown_host() != 16113) {
+    if (uniffi_dockbridge_uniffi_checksum_method_hostkeyhandler_prompt_unknown_host() != 25786) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_keyboardinteractiveprompthandler_prompt() != 14741) {
+    if (uniffi_dockbridge_uniffi_checksum_method_keyboardinteractiveprompthandler_prompt() != 18011) {
         return InitializationResult.apiChecksumMismatch
     }
 
