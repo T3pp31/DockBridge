@@ -127,12 +127,36 @@ class ReleaseGatingTests(unittest.TestCase):
     def test_rust_test_command_matches_ci(self):
         self.assertIn("run: cargo test --workspace --all-targets", self.ci["macos"])
 
-    def test_publish_permissions_only_on_release_job(self):
-        for perm in ("contents: write", "id-token: write", "attestations: write"):
-            with self.subTest(permission=perm):
-                self.assertNotIn(perm, self.release["test"])
-                self.assertNotIn(perm, self.release["build"])
-                self.assertIn(perm, self.release["release"])
+    def test_publish_and_attestation_permissions_are_scoped(self):
+        for job in ("test", "build", "release", "attest"):
+            with self.subTest(job=job):
+                self.assertNotIn("contents: write", self.release[job])
+        self.assertIn("contents: write", self.release["publish"])
+
+        for perm in ("id-token: write", "attestations: write"):
+            for job in ("test", "build", "release", "publish"):
+                with self.subTest(permission=perm, job=job):
+                    self.assertNotIn(perm, self.release[job])
+            with self.subTest(permission=perm, job="attest"):
+                self.assertIn(perm, self.release["attest"])
+
+    def test_attestation_is_isolated_from_signing_and_publishing(self):
+        # Issue #1462: the signing script must not run in a job that can mint
+        # OIDC tokens, and publishing must wait for the separate attestation job.
+        release_job = self.release["release"]
+        self.assertNotIn("actions/attest-build-provenance", release_job)
+        self.assertNotIn("softprops/action-gh-release", release_job)
+        self.assertIn("name: signed-release-artifacts", release_job)
+
+        attest_job = self.release["attest"]
+        self.assertRegex(attest_job, r"(?m)^    needs: \[.*\brelease\b.*\]$")
+        self.assertIn("actions/attest-build-provenance", attest_job)
+        self.assertNotIn("package-macos-release.sh", attest_job)
+
+        publish_job = self.release["publish"]
+        self.assertRegex(publish_job, r"(?m)^    needs: \[.*\battest\b.*\]$")
+        self.assertIn("softprops/action-gh-release", publish_job)
+        self.assertNotIn("package-macos-release.sh", publish_job)
 
     def test_build_job_isolates_cargo_and_xcode_from_release_secrets(self):
         # Issue #1227: Rust/Cargo/Xcode builds must run on a separate runner
