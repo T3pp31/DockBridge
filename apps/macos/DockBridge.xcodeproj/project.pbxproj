@@ -551,7 +551,7 @@
 			buildConfigurationList = 5E5CA235653CC19E13524480 /* Build configuration list for PBXNativeTarget "DockBridge" */;
 			buildPhases = (
 				0DF11FCB6E1EA7E33E9FDAC1 /* Generate AppUpdate Release Config */,
-				EC79DED3014BF2D836249678 /* Generate UniFFI Bindings */,
+				AE7584DB3FECF5871E4B50AE /* Verify Rust Artifacts */,
 				24118F555DBB1496A265D185 /* Sources */,
 				752CD2D0C8C2F0C96591E41A /* Resources */,
 				F237171785F52D87CD46728E /* Generate Dock App Icon icns */,
@@ -647,15 +647,16 @@
 			);
 			outputPaths = (
 				"$(SRCROOT)/DockBridge/Generated/AppUpdateReleaseConfig.swift",
+				"$(SRCROOT)/DockBridge/Generated/AppUpdateReleaseConfig.swift.tmp",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
 			shellScript = "set -euo pipefail\nROOT=\"$SRCROOT/../..\"\n\"$ROOT/scripts/generate-app-update-config.sh\"\n";
 		};
-		EC79DED3014BF2D836249678 /* Generate UniFFI Bindings */ = {
+		AE7584DB3FECF5871E4B50AE /* Verify Rust Artifacts */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
-			dependencyFile = "$(DERIVED_FILE_DIR)/uniffi-bindings.d";
 			files = (
 			);
 			inputFileListPaths = (
@@ -664,24 +665,24 @@
 				"$(PROJECT_DIR)/../../Cargo.lock",
 				"$(PROJECT_DIR)/../../Cargo.toml",
 				"$(PROJECT_DIR)/../../rust-toolchain.toml",
-				"$(PROJECT_DIR)/../../crates/uniffi/src/dockbridge_uniffi.udl",
+				"$(PROJECT_DIR)/../../crates",
+				"$(PROJECT_DIR)/../../vendor",
 				"$(PROJECT_DIR)/../../scripts/build-rust.sh",
 				"$(PROJECT_DIR)/../../scripts/generate-uniffi.sh",
-				"$(PROJECT_DIR)/../../scripts/write-uniffi-depfile.sh",
-			);
-			name = "Generate UniFFI Bindings";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-				"$(DERIVED_FILE_DIR)/uniffi-bindings.stamp",
+				"$(PROJECT_DIR)/../../scripts/check-uniffi-artifacts.py",
 				"$(PROJECT_DIR)/../../target/$(RUST_PROFILE)/libdockbridge_uniffi.a",
 				"$(SRCROOT)/DockBridge/Generated/DockBridgeUniffi.swift",
 				"$(SRCROOT)/DockBridge/Generated/Headers/dockbridge_uniffiFFI.h",
 				"$(SRCROOT)/DockBridge/Generated/Headers/module.modulemap",
 			);
+			name = "Verify Rust Artifacts";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
-			shellScript = "set -euo pipefail\nexport PATH=\"$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"\nROOT=\"$SRCROOT/../..\"\nPROFILE=\"${RUST_PROFILE:-release}\"\n\"$ROOT/scripts/generate-uniffi.sh\" \"\" \"$PROFILE\"\n\"$ROOT/scripts/write-uniffi-depfile.sh\" \\\n  \"$ROOT\" \\\n  \"$DERIVED_FILE_DIR/uniffi-bindings.stamp\" \\\n  \"$DERIVED_FILE_DIR/uniffi-bindings.d\"\n";
+			shellScript = "set -euo pipefail\nROOT=\"$SRCROOT/../..\"\nPROFILE=\"${RUST_PROFILE:-release}\"\npython3 \"$ROOT/scripts/check-uniffi-artifacts.py\" \"$ROOT\" \"$PROFILE\"\n";
 		};
 		F237171785F52D87CD46728E /* Generate Dock App Icon icns */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -968,7 +969,7 @@
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
@@ -986,6 +987,7 @@
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_VERSION = 5.0;
+				USE_RECURSIVE_SCRIPT_INPUTS_IN_SCRIPT_PHASES = YES;
 			};
 			name = Release;
 		};
@@ -1026,7 +1028,7 @@
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
@@ -1051,6 +1053,7 @@
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_VERSION = 5.0;
+				USE_RECURSIVE_SCRIPT_INPUTS_IN_SCRIPT_PHASES = YES;
 			};
 			name = Debug;
 		};

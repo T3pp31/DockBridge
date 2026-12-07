@@ -140,9 +140,8 @@ cargo run -q -p dockbridge-cli -- pwd \
 ### macOS app (Rust + UniFFI)
 
 ```bash
-# Rust static lib + Swift bindings
-./scripts/build-rust.sh
-./scripts/generate-uniffi.sh
+# Rust static lib + Swift bindings for Xcode's Debug configuration
+./scripts/generate-uniffi.sh "" debug
 ```
 
 Open `apps/macos/DockBridge.xcodeproj` in Xcode to build the macOS app.
@@ -150,20 +149,19 @@ The project is generated from `apps/macos/project.yml`; use the XcodeGen
 version pinned in `config/release.toml` and run `(cd apps/macos && xcodegen
 generate)` after project or source-tree changes.
 
-The DockBridge target runs a **preBuild** phase on every Xcode build (`alwaysOutOfDate = 1`) that executes `./scripts/build-rust.sh` and `./scripts/generate-uniffi.sh` from the repository root. The app links `target/release/libdockbridge_uniffi.a` with `-force_load`.
+Xcode does **not** run Cargo. Its sandboxed **preBuild** phase only verifies that the static library and generated bindings for the active `RUST_PROFILE` already exist and are newer than the Rust inputs. If they are missing or stale, regenerate them outside Xcode with `./scripts/generate-uniffi.sh "" debug` (or `release` for a Release build). The app links `target/$(RUST_PROFILE)/libdockbridge_uniffi.a` with `-force_load`.
 
 #### After changing Rust or UniFFI (`crates/core`, `crates/uniffi`)
 
 1. From the repository root, rebuild the static library and regenerate Swift bindings:
 
    ```bash
-   ./scripts/build-rust.sh
-   ./scripts/generate-uniffi.sh
+   ./scripts/generate-uniffi.sh "" debug
    ```
 
 2. If you changed the UniFFI surface (new or renamed functions, types, or errors), commit the updated `apps/macos/DockBridge/Generated/DockBridgeUniffi.swift`. CI verifies that this file matches the generated output.
 
-3. Build or run the app in Xcode (Cmd+B / Cmd+R). The preBuild phase also runs the scripts, but running them manually first avoids stale artifacts and makes binding diffs easier to review before committing.
+3. Build or run the app in Xcode (Cmd+B / Cmd+R). The preBuild verification fails with regeneration instructions if the artifacts are missing or stale.
 
 See `apps/macos/README.md` for app-specific details.
 
@@ -174,15 +172,14 @@ See `apps/macos/README.md` for app-specific details.
 The Swift bindings and the static library are out of sync. Rebuild from the repository root:
 
 ```bash
-./scripts/build-rust.sh
-./scripts/generate-uniffi.sh
+./scripts/generate-uniffi.sh "" debug
 ```
 
-Then clean the Xcode build folder (Product → Clean Build Folder) and rebuild. If you changed the UniFFI API, regenerate `DockBridgeUniffi.swift` and commit it.
+Then clean the Xcode build folder (Product → Clean Build Folder) and rebuild. If you changed the UniFFI API, commit the regenerated `DockBridgeUniffi.swift`.
 
 **UniFFI checksum mismatch at runtime**
 
-Swift bindings were generated from a different library than the one linked into the app. Run both scripts above, ensure `target/release/libdockbridge_uniffi.a` is fresh, clean the Xcode build folder, and rebuild.
+Swift bindings were generated from a different library than the one linked into the app. Run the generation command above, ensure `target/debug/libdockbridge_uniffi.a` (or `target/release/libdockbridge_uniffi.a` for a Release build) is fresh, clean the Xcode build folder, and rebuild.
 
 ## Project layout
 

@@ -13,11 +13,10 @@ open apps/macos/DockBridge.xcodeproj
 From the repository root:
 
 ```bash
-./scripts/build-rust.sh
-./scripts/generate-uniffi.sh
+./scripts/generate-uniffi.sh "" debug
 ```
 
-This writes Swift bindings to `DockBridge/Generated/` and links `target/release/libdockbridge_uniffi.a`.
+This writes Swift bindings to `DockBridge/Generated/` and builds `target/debug/libdockbridge_uniffi.a` for Xcode's Debug configuration.
 
 ### Generated artifacts policy
 
@@ -27,16 +26,15 @@ Policy B (v0.1): commit `DockBridge/Generated/DockBridgeUniffi.swift` only. Do n
 
 1. Open the Xcode project and press Cmd+R.
 
-The DockBridge target **preBuild** phase runs `./scripts/build-rust.sh` and `./scripts/generate-uniffi.sh` on every build, so a normal Xcode build refreshes the Rust static library and local generated headers. After editing `crates/core` or `crates/uniffi`, run both scripts manually from the repository root (see [Build Rust + Swift bindings](#build-rust--swift-bindings)) before building or committing—this is faster to debug and ensures binding diffs are visible.
+The DockBridge target's sandboxed **preBuild** phase does not run Cargo. It only verifies that the Rust static library and generated bindings already exist and are newer than the Rust inputs. After editing `crates/core` or `crates/uniffi`, run `./scripts/generate-uniffi.sh "" debug` manually from the repository root (see [Build Rust + Swift bindings](#build-rust--swift-bindings)) before building or committing; Xcode fails with regeneration instructions when the artifacts are missing or stale.
 
 ### When the Rust API changes
 
 If you add, remove, or rename UniFFI exports:
 
-1. `./scripts/build-rust.sh`
-2. `./scripts/generate-uniffi.sh`
-3. Review and commit `DockBridge/Generated/DockBridgeUniffi.swift` (Policy B: only this file under `Generated/` is committed).
-4. Build or run in Xcode.
+1. `./scripts/generate-uniffi.sh "" debug`
+2. Review and commit `DockBridge/Generated/DockBridgeUniffi.swift` (Policy B: only this file under `Generated/` is committed).
+3. Build or run in Xcode.
 
 CI runs the same generation step and fails if `DockBridgeUniffi.swift` is out of date.
 
@@ -44,18 +42,17 @@ CI runs the same generation step and fails if `DockBridgeUniffi.swift` is out of
 
 **Linker error: `Undefined symbol: _uniffi_dockbridge_uniffi_fn_...`**
 
-Bindings and `target/release/libdockbridge_uniffi.a` are mismatched. From the repo root:
+Bindings and `target/debug/libdockbridge_uniffi.a` are mismatched. From the repo root:
 
 ```bash
-./scripts/build-rust.sh
-./scripts/generate-uniffi.sh
+./scripts/generate-uniffi.sh "" debug
 ```
 
 Clean the Xcode build folder (Product → Clean Build Folder), then rebuild. If the UniFFI API changed, commit the updated `DockBridgeUniffi.swift`.
 
 **UniFFI checksum mismatch**
 
-Regenerate bindings and rebuild the static library with the commands above, confirm Xcode links `target/release/libdockbridge_uniffi.a` (via `-force_load`), clean, and rebuild.
+Regenerate bindings and rebuild the static library with the command above, confirm Xcode links `target/debug/libdockbridge_uniffi.a` in Debug or `target/release/libdockbridge_uniffi.a` in Release (via `-force_load`), clean, and rebuild.
 
 ## Verify transfer cancel (Issue #3)
 
@@ -76,7 +73,7 @@ This is also included in the full E2E suite:
 ### Manual UI check
 
 1. Start Docker SFTP: `docker run -d --name dockbridge-e2e -p 127.0.0.1:2222:22 -e SFTP_USER=demo atmoz/sftp demo:password:::upload`
-2. Build Rust (`./scripts/build-rust.sh`) and run the app in Xcode (Cmd+R).
+2. Build Rust and bindings (`./scripts/generate-uniffi.sh "" debug`) and run the app in Xcode (Cmd+R).
 3. Connect to `127.0.0.1:2222` as `demo` / `password`; accept the host key.
 4. Upload a large local file (32 MB or more) to the remote pane.
 5. Open **Transfer Queue**, confirm the task shows **In Progress** with a **Cancel** button.

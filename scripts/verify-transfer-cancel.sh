@@ -64,8 +64,8 @@ main() {
 
   ensure_container
 
-  log "Building Rust static library ..."
-  ./scripts/build-rust.sh
+  log "Building Debug Rust static library and Swift bindings ..."
+  ./scripts/generate-uniffi.sh "" debug
 
   log "Running automated transfer-cancel E2E test ..."
   cd "$ROOT/apps/macos"
