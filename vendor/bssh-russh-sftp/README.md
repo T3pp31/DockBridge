@@ -23,7 +23,7 @@ Re-applied on sync from `patches/server-readahead-write-coalescing.patch`.
 
 ### Client: bounded directory listings (`src/client/session.rs`)
 
-`SftpSession::read_dir` now caps one listing at 100,000 raw entries, and `read_dir_with_limit` exposes the same bound for callers with tighter limits. A malicious server can no longer stream an unlimited sequence of READDIR batches and grow client memory before higher-level recursive-walk limits run. Entries are appended incrementally instead of re-copying the accumulated vector for every batch, and the directory handle is closed best-effort on errors.
+`SftpSession::read_dir` now caps one listing at 100,000 raw entries and 16 MiB of retained filename/user/group metadata; `read_dir_with_limit` exposes the same bounds for callers with tighter limits. A malicious server can no longer stream an unlimited sequence of READDIR batches or oversized entry metadata and grow client memory before higher-level recursive-walk limits run. Batches are accumulated without re-copying the full listing every round while preserving the fork's existing enumeration order, and the directory handle is closed best-effort on errors.
 
 Re-applied on sync from `patches/client-directory-listing-limit.patch`.
 
@@ -61,7 +61,7 @@ Upstream publishes **no git tags**, and marks releases with a `bump to <version>
 
 Patch state is detected with `git apply --check`, not `patch --dry-run`. Apple's bundled `patch` silently auto-corrects direction and exits 0 whether a patch applies, is reversed, or is already applied, so its exit status cannot distinguish "already upstream" from "not applied yet".
 
-Because the sync deletes `src/**/*.rs` before copying upstream over it, **a fork change with no patch file is silently lost**. Regenerate the patches with `./create-patch.sh <version>` after editing vendored code; it diffs every file listed in its `PATCH_TARGETS` and warns about any other file that drifts from upstream without an entry.
+Because the sync deletes `src/**/*.rs` before copying upstream over it, **a fork change with no patch file is silently lost**. Regenerate the patches with `./create-patch.sh <version>` after editing vendored code; it diffs every file listed in its `PATCH_TARGETS` and warns about any other file that drifts from upstream without an entry. `client-directory-listing-limit.patch` is the exception: it spans `client/error.rs` and `client/session.rs`, and its session hunks must exclude the overlapping `posix-rename.patch` changes, so regenerate it by diffing upstream against a copy of `client/session.rs` with only the posix-rename hunks reverse-applied, then verify that applying the directory-listing patch followed by `posix-rename.patch` reproduces the vendored files exactly.
 
 ## License
 

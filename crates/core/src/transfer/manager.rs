@@ -1441,6 +1441,8 @@ fn backoff_delay_ms(retry_index: u32) -> u64 {
 /// like `~/Documents/failure-report.txt` (issue #308).
 pub(crate) fn is_non_retryable_error(error: &SftpError) -> bool {
     match error {
+        // A local listing-size policy cannot be fixed by retrying the same server response.
+        SftpError::DirectoryListingLimitExceeded { .. } => true,
         SftpError::RemoteStatus { code, .. } => {
             // SSH_FX_* codes that a retry cannot recover from.
             matches!(
@@ -1682,6 +1684,12 @@ mod tests {
             code: RemoteStatusCode::Failure,
             path: "/Documents/failure.txt".to_string(),
         }));
+        assert!(is_non_retryable_error(
+            &SftpError::DirectoryListingLimitExceeded {
+                path: "/tree".to_string(),
+                message: "directory listing exceeds 100000 entries".to_string(),
+            }
+        ));
         // UploadFailed wrapping a permission text remains non-retryable.
         assert!(is_non_retryable_error(&SftpError::UploadFailed {
             local: "/a".to_string(),

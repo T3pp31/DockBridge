@@ -19,6 +19,12 @@ use crate::{
 /// READDIR batches while preserving compatibility with very large directories.
 const DEFAULT_MAX_DIRECTORY_ENTRIES: usize = 100_000;
 
+/// Default cap for retained filename, user, and group bytes in one listing.
+///
+/// Packet-size limits do not prevent many small packets from accumulating
+/// unbounded attacker-controlled strings, so entry metadata has its own total.
+const DEFAULT_MAX_DIRECTORY_METADATA_BYTES: usize = 16 * 1024 * 1024;
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Features {
     pub hardlink: bool,
@@ -177,27 +183,40 @@ impl SftpSession {
     }
 
     /// Returns an iterator over the entries within a directory.
+    ///
+    /// At most 100,000 raw entries and 16 MiB of retained entry metadata are
+    /// collected. Use [`SftpSession::read_dir_with_limit`] for a different
+    /// bound. The iteration order is unspecified; sort entries when a stable
+    /// order is required.
     pub async fn read_dir<P: Into<String>>(&self, path: P) -> SftpResult<ReadDir> {
-        self.read_dir_with_limit(path, DEFAULT_MAX_DIRECTORY_ENTRIES)
-            .await
+        self.read_dir_with_limit(
+            path,
+            DEFAULT_MAX_DIRECTORY_ENTRIES,
+            DEFAULT_MAX_DIRECTORY_METADATA_BYTES,
+        )
+        .await
     }
 
-    /// Reads a remote directory while bounding the number of entries held in memory.
+    /// Reads a remote directory while bounding the memory held for its entries.
     ///
-    /// The limit counts raw entries returned by the server, including `.` and
-    /// `..`. When it is exceeded the directory handle is closed best-effort and
-    /// [`Error::Limited`] is returned instead of continuing an unbounded read.
+    /// `max_entries` counts raw entries returned by the server, including `.`
+    /// and `..`. `max_metadata_bytes` bounds the retained filename, user, and
+    /// group strings. When either limit is exceeded the directory handle is
+    /// closed best-effort and a directory-listing error is returned instead of
+    /// continuing an unbounded read.
     pub async fn read_dir_with_limit<P: Into<String>>(
         &self,
         path: P,
         max_entries: usize,
+        max_metadata_bytes: usize,
     ) -> SftpResult<ReadDir> {
         let path: String = path.into();
         let parent = Arc::from(path.as_str());
 
         let handle = self.session.opendir(path).await?.handle;
-        let mut files = vec![];
+        let mut batches = vec![];
         let mut entry_count = 0usize;
+        let mut metadata_bytes = 0usize;
 
         loop {
             match self.session.readdir(handle.as_str()).await {
@@ -205,15 +224,29 @@ impl SftpSession {
                     entry_count = entry_count.saturating_add(name.files.len());
                     if entry_count > max_entries {
                         let _ = self.session.close(handle).await;
-                        return Err(Error::Limited(format!(
-                            "directory listing exceeds {max_entries} entries"
-                        )));
+                        return Err(Error::DirectoryListingEntriesExceeded { max_entries });
                     }
-                    files.extend(
-                        name.files
-                            .into_iter()
-                            .map(|f| (f.filename, f.attrs)),
-                    );
+
+                    let batch_metadata_bytes = name.files.iter().fold(0usize, |total, file| {
+                        total
+                            .saturating_add(file.filename.len())
+                            .saturating_add(file.attrs.user.as_deref().map_or(0, str::len))
+                            .saturating_add(file.attrs.group.as_deref().map_or(0, str::len))
+                    });
+                    metadata_bytes = metadata_bytes.saturating_add(batch_metadata_bytes);
+                    if metadata_bytes > max_metadata_bytes {
+                        let _ = self.session.close(handle).await;
+                        return Err(Error::DirectoryListingMetadataBytesExceeded {
+                            max_metadata_bytes,
+                        });
+                    }
+
+                    let batch = name
+                        .files
+                        .into_iter()
+                        .map(|f| (f.filename, f.attrs))
+                        .collect::<Vec<_>>();
+                    batches.push(batch);
                 }
                 Err(Error::Status(status)) if status.status_code == StatusCode::Eof => break,
                 Err(err) => {
@@ -225,6 +258,10 @@ impl SftpSession {
 
         self.session.close(handle).await?;
 
+        // Upstream prepended every new batch to the accumulated entries. Keep
+        // that externally visible order without copying the full accumulation
+        // for every batch.
+        let files = batches.into_iter().rev().flatten().collect::<Vec<_>>();
         Ok(ReadDir {
             parent,
             entries: files.into(),
@@ -359,6 +396,8 @@ mod tests {
     struct EntriesHandler {
         entries_per_batch: usize,
         batches_before_eof: Option<usize>,
+        failure_after_batches: Option<usize>,
+        filename_len: Option<usize>,
         next_batch: usize,
         close_calls: Arc<AtomicUsize>,
     }
@@ -384,15 +423,22 @@ mod tests {
             {
                 return Err(StatusCode::Eof);
             }
+            if self
+                .failure_after_batches
+                .is_some_and(|batches| self.next_batch >= batches)
+            {
+                return Err(StatusCode::Failure);
+            }
 
             let batch = self.next_batch;
             self.next_batch += 1;
             let files = (0..self.entries_per_batch)
                 .map(|index| {
-                    WireFile::new(
-                        format!("entry-{}-{}", batch, index),
-                        FileAttributes::default(),
-                    )
+                    let filename = self.filename_len.map_or_else(
+                        || format!("entry-{}-{}", batch, index),
+                        |len| "e".repeat(len),
+                    );
+                    WireFile::new(filename, FileAttributes::default())
                 })
                 .collect();
             Ok(Name { id, files })
@@ -412,6 +458,8 @@ mod tests {
     async fn client_and_server(
         entries_per_batch: usize,
         batches_before_eof: Option<usize>,
+        failure_after_batches: Option<usize>,
+        filename_len: Option<usize>,
     ) -> (SftpSession, Arc<AtomicUsize>) {
         let close_calls = Arc::new(AtomicUsize::new(0));
         let (client_stream, server_stream) = tokio::io::duplex(1 << 20);
@@ -420,6 +468,8 @@ mod tests {
             EntriesHandler {
                 entries_per_batch,
                 batches_before_eof,
+                failure_after_batches,
+                filename_len,
                 next_batch: 0,
                 close_calls: Arc::clone(&close_calls),
             },
@@ -431,24 +481,78 @@ mod tests {
 
     #[tokio::test]
     async fn read_dir_with_limit_rejects_entries_above_limit_and_closes_handle() {
-        let (client, close_calls) = client_and_server(2, None).await;
+        let (client, close_calls) = client_and_server(2, None, None, None).await;
 
-        let result = client.read_dir_with_limit("/", 3).await;
+        let result = client
+            .read_dir_with_limit("/", 3, DEFAULT_MAX_DIRECTORY_METADATA_BYTES)
+            .await;
 
         assert!(matches!(
             result,
-            Err(Error::Limited(message)) if message == "directory listing exceeds 3 entries"
+            Err(Error::DirectoryListingEntriesExceeded { max_entries: 3 })
         ));
         assert_eq!(close_calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
-    async fn read_dir_with_limit_accepts_entries_at_limit() {
-        let (client, close_calls) = client_and_server(2, Some(2)).await;
+    async fn read_dir_with_limit_rejects_excess_retained_metadata_bytes() {
+        let (client, close_calls) = client_and_server(1, None, None, Some(8)).await;
 
-        let entries = client.read_dir_with_limit("/", 4).await.unwrap();
+        let result = client.read_dir_with_limit("/", 100, 15).await;
 
-        assert_eq!(entries.count(), 4);
+        assert!(matches!(
+            result,
+            Err(Error::DirectoryListingMetadataBytesExceeded {
+                max_metadata_bytes: 15
+            })
+        ));
+        assert_eq!(close_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn read_dir_with_limit_accepts_entries_at_limit_in_upstream_order() {
+        let (client, close_calls) = client_and_server(2, Some(2), None, None).await;
+
+        let entries = client
+            .read_dir_with_limit("/", 4, DEFAULT_MAX_DIRECTORY_METADATA_BYTES)
+            .await
+            .unwrap();
+
+        let names = entries.map(|entry| entry.file_name()).collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            vec!["entry-1-0", "entry-1-1", "entry-0-0", "entry-0-1"]
+        );
+        assert_eq!(close_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn read_dir_applies_default_entry_limit() {
+        let (client, close_calls) = client_and_server(1_000, None, None, None).await;
+
+        let result = client.read_dir("/").await;
+
+        assert!(matches!(
+            result,
+            Err(Error::DirectoryListingEntriesExceeded {
+                max_entries: DEFAULT_MAX_DIRECTORY_ENTRIES
+            })
+        ));
+        assert_eq!(close_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn read_dir_closes_handle_after_non_eof_readdir_error() {
+        let (client, close_calls) = client_and_server(1, None, Some(1), None).await;
+
+        let result = client
+            .read_dir_with_limit("/", 10, DEFAULT_MAX_DIRECTORY_METADATA_BYTES)
+            .await;
+
+        assert!(matches!(
+            result,
+            Err(Error::Status(ref status)) if status.status_code == StatusCode::Failure
+        ));
         assert_eq!(close_calls.load(Ordering::SeqCst), 1);
     }
 }

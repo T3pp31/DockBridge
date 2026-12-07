@@ -230,7 +230,7 @@ Uploads and downloads write to temporary partial files before renaming to the fi
 
 Local finalize rejects symlink destinations without following them. Partial files are never opened through symlinks on Unix.
 
-Interactive remote directory listings are bounded at 100,000 raw entries before DockBridge converts them into UI/CLI results. Recursive upload and download walks additionally enforce the configured tree-wide file-count, depth, and byte limits. A malicious SFTP server therefore cannot force unbounded memory growth by streaming an endless sequence of `READDIR` batches; exceeding the listing bound closes the remote directory handle and returns a transfer error instead of partial results.
+Interactive remote directory listings are bounded at 100,000 raw entries and 16 MiB of retained filename/user/group metadata before DockBridge converts them into UI/CLI results. Recursive upload and download walks additionally enforce the configured tree-wide file-count, depth, and byte limits. A malicious SFTP server therefore cannot force unbounded memory growth by streaming an endless sequence of `READDIR` batches or repeated oversized entry metadata; exceeding either listing bound closes the remote directory handle and returns a typed listing-limit error instead of partial results.
 
 ### Entitlements
 

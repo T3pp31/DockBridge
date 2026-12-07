@@ -73,6 +73,9 @@ pub enum SftpError {
     #[error("failed to list directory '{path}': {message}")]
     ListFailed { path: String, message: String },
 
+    #[error("directory listing limit exceeded for '{path}': {message}")]
+    DirectoryListingLimitExceeded { path: String, message: String },
+
     #[error("failed to upload '{local}' to '{remote}': {message}")]
     UploadFailed {
         local: String,
