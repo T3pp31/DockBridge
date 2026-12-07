@@ -92,4 +92,21 @@ else:
     sys.exit("RustBuffer.lift pattern changed; review the allocation cleanup patch")
 PATCH
 
+ARTIFACTS=(
+  "$LIB_PATH"
+  "$OUT_DIR/DockBridgeUniffi.swift"
+  "$HEADER_DIR/dockbridge_uniffiFFI.h"
+  "$HEADER_DIR/module.modulemap"
+)
+for artifact in "${ARTIFACTS[@]}"; do
+  if [[ ! -f "$artifact" ]]; then
+    echo "error: expected generated artifact missing: $artifact" >&2
+    exit 1
+  fi
+done
+# The Xcode preBuild check uses mtimes to know whether generation completed
+# after the newest Rust input. Refresh them even when Cargo or bindgen reused
+# byte-identical outputs.
+touch "${ARTIFACTS[@]}"
+
 echo "Swift bindings written to $OUT_DIR"

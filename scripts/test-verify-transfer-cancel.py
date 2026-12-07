@@ -34,7 +34,7 @@ class TransferCancelTests(unittest.TestCase):
         }
         # Bash functions take precedence over installed tools and also work
         # when the sandbox mounts temporary filesystems with noexec. Bash allows
-        # a function named after the relative path used for the Rust build.
+        # a function named after the relative path used for artifact generation.
         self.stubs = self.root / "stubs.sh"
         self.stubs.write_text("""\
 docker() {
@@ -45,7 +45,7 @@ docker() {
     *) echo "unexpected docker invocation: $*" >&2; exit 2 ;;
   esac
 }
-./scripts/build-rust.sh() {
+./scripts/generate-uniffi.sh() {
   return "${TEST_BUILD_STATUS:-0}"
 }
 xcodebuild() {

@@ -18,7 +18,7 @@ def rust_inputs(root):
         path = root / rel
         if path.is_file():
             yield path
-    for top in ("crates", "vendor"):
+    for top in ("crates/core", "crates/uniffi", "vendor"):
         base = root / top
         if not base.is_dir():
             continue

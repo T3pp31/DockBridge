@@ -284,6 +284,7 @@ corrupted_known_hosts_errors() {
 swift_corrupted_known_hosts_message() {
   local result_bundle="$WORKDIR/swift-known-hosts.xcresult"
   rm -rf "$result_bundle"
+  "$ROOT/scripts/generate-uniffi.sh" "" debug || return 1
   cd "$ROOT/apps/macos" || return 1
   xcodebuild \
     -scheme DockBridge \

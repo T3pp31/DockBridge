@@ -28,8 +28,9 @@ if args[0] == "build":
         directory /= args[args.index("--target") + 1]
     directory /= "release" if "--release" in args else "debug"
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / "libdockbridge_uniffi.a").write_text(
-        pathlib.Path("crates/uniffi/api.txt").read_text())
+    library = directory / "libdockbridge_uniffi.a"
+    if os.environ.get("MOCK_REUSE_OUTPUTS") != "1" or not library.exists():
+        library.write_text(pathlib.Path("crates/uniffi/api.txt").read_text())
 elif args[0] == "run":
     sys.exit(subprocess.run([os.environ["MOCK_BINDGEN"],
                              *args[args.index("--") + 1:]]).returncode)
@@ -48,6 +49,8 @@ with open(os.environ["MOCK_EVENTS"], "a") as events:
 library = pathlib.Path(args[args.index("--library") + 1])
 out = pathlib.Path(args[args.index("--out-dir") + 1])
 out.mkdir(parents=True, exist_ok=True)
+if os.environ.get("MOCK_REUSE_OUTPUTS") == "1" and (out / "DockBridgeUniffi.swift").exists():
+    sys.exit(0)
 (out / "DockBridgeUniffi.swift").write_text("// API: " + library.read_text() + "\n" + """    public static func lift(_ buf: RustBuffer) throws -> SwiftType {
         var reader = createReader(data: Data(rustBuffer: buf))
         let value = try read(from: &reader)
@@ -259,6 +262,32 @@ class GenerateUniffiTests(unittest.TestCase):
         result = self.check_artifacts()
         self.assertEqual(result.returncode, 1)
         self.assertIn("newest input:", result.stderr)
+
+    def test_check_uniffi_artifacts_ignores_cli_only_changes(self):
+        self.seed_artifact_check_fixture()
+        cli_source = self.root / "crates/cli/src/main.rs"
+        cli_source.parent.mkdir(parents=True, exist_ok=True)
+        cli_source.write_text("fn main() {}\n")
+        os.utime(cli_source, (300, 300))
+        result = self.check_artifacts()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_generation_refreshes_artifact_mtimes_when_outputs_are_reused(self):
+        self.cache_bindgen()
+        self.assert_generated(self.generate())
+        artifacts = [
+            self.library(),
+            self.out / "DockBridgeUniffi.swift",
+            self.out / "Headers/dockbridge_uniffiFFI.h",
+            self.out / "Headers/module.modulemap",
+        ]
+        for artifact in artifacts:
+            os.utime(artifact, (100, 100))
+        self.env["MOCK_REUSE_OUTPUTS"] = "1"
+        result = self.generate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for artifact in artifacts:
+            self.assertGreater(artifact.stat().st_mtime, 100, artifact)
 
     def test_xcode_project_verifies_prebuilt_uniffi_artifacts_in_sandbox(self):
         repo_root = SCRIPTS.parent
