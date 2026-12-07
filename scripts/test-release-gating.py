@@ -164,6 +164,18 @@ class ReleaseGatingTests(unittest.TestCase):
             with self.subTest(step=step_name):
                 self.assertEqual(step(self.release["test"], step_name), step(self.ci["rust"], step_name))
 
+    def test_xcode_version_uses_shared_release_config(self):
+        expected_resolve = step(self.ci["macos"], "Resolve Xcode version")
+        expected_pin = step(self.ci["macos"], "Pin Xcode")
+        self.assertIn("bash scripts/release-config.sh xcode_version", expected_resolve)
+        self.assertIn("${{ steps.xcode-version.outputs.version }}", expected_pin)
+        self.assertNotIn("XCODE_VERSION", (WORKFLOWS / "release.yml").read_text())
+        self.assertNotIn("xcode-version: '16.4'", (WORKFLOWS / "ci.yml").read_text())
+        for job in ("test", "build", "release"):
+            with self.subTest(job=job):
+                self.assertEqual(step(self.release[job], "Resolve Xcode version"), expected_resolve)
+                self.assertEqual(step(self.release[job], "Pin Xcode"), expected_pin)
+
     def test_publish_and_attestation_permissions_are_scoped(self):
         expected = {
             "test": {"contents": "read"},

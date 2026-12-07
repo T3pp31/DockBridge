@@ -266,10 +266,16 @@ jobs:
       - name: Test AppUpdateReleaseConfig generation
         run: python3 scripts/test-generate-app-update-config.py -v
 
-      - name: Pin Xcode 16.4
+      - name: Resolve Xcode version
+        id: xcode-version
+        run: |
+          version="$(bash scripts/release-config.sh xcode_version)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Pin Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90  # v1.7.0
         with:
-          xcode-version: '16.4'
+          xcode-version: ${{ steps.xcode-version.outputs.version }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87  # stable (tag via rust-toolchain.toml)
