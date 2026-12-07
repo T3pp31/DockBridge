@@ -43,8 +43,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test website download behavior (offline)
-        run: node --test scripts/test-website-download.cjs
+      - name: Verify website
+        uses: ./.github/actions/verify-website
 
   rust:
     name: Rust
