@@ -4260,6 +4260,36 @@ mod tests {
     }
 
     #[test]
+    fn merge_openssh_on_connect_imports_tab_separated_entries() {
+        // Given: merge enabled and an OpenSSH line separated with tabs, which
+        //        OpenSSH accepts as whitespace
+        // When: merge_openssh_on_connect is called
+        // Then: the entry is imported instead of being counted as malformed
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("known_hosts.json");
+        let key = test_public_key();
+        let openssh_key = key.to_openssh().unwrap();
+        let openssh_path = dir.path().join("known_hosts");
+        write_test_file_mode_0600(&openssh_path, format!("example.com\t{openssh_key}\n"));
+
+        let mut manager = KnownHostsManager::load(&path).unwrap();
+        let config = AppConfig {
+            openssh_known_hosts_path: openssh_path.clone(),
+            merge_openssh_known_hosts_on_connect: true,
+            fail_connect_on_openssh_merge_error: true,
+            ..AppConfig::default()
+        };
+
+        let summary = manager.merge_openssh_on_connect(&config).unwrap();
+        assert_eq!(summary.merged, 1);
+        assert_eq!(summary.skipped, 0);
+        assert_eq!(
+            manager.check_host_key("example.com", 22, &key, false),
+            HostKeyCheckResult::Trust
+        );
+    }
+
+    #[test]
     fn merge_openssh_on_connect_unparseable_only_file_skips_all_but_succeeds() {
         // Given: merge enabled and a file whose only line is unparseable
         // When: merge_openssh_on_connect is called with abort-on-failure enabled

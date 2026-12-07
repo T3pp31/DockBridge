@@ -17,9 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Run the localization, UI/UX tracking, and Settings scene guard script tests
   in CI so regressions in their verification logic fail the build (#1366).
 - Replace `chrono` with `time` in the vendored `bssh-russh-sftp` fork, since
-  `chrono` is unmaintained (RUSTSEC-2026-0543). The remaining `chrono` entry in
-  `Cargo.lock` is a `wasm32`-only dependency of `russh-util`, which DockBridge
-  does not build; it is tracked as an expiring audit exception (#1382).
+  `chrono` is unmaintained (RUSTSEC-2026-0543). Together with the `russh`
+  upgrade above, this removes `chrono` from the workspace `Cargo.lock` rather
+  than carrying the former wasm32-only audit exception (#1382).
 - Stop enabling `uniffi/cli` from the workspace dependency so the bindgen
   toolchain is only compiled for the `uniffi-bindgen` binary instead of every
   library/staticlib build (#1368).

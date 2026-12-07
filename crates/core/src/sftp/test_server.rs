@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use crate::sftp::tree::normalize_remote_path;
 use russh::keys::{Algorithm, PrivateKey};
-use russh::server::{Auth, Msg, Server as _, Session};
+use russh::server::{Auth, Msg, Server as _, Session, VerifiedPublicKey};
 use russh::{Channel, ChannelId};
 use russh::{MethodKind, MethodSet};
 use russh_sftp::de;
@@ -115,6 +115,8 @@ pub struct FailureConfig {
     /// The secret expected by the keyboard-interactive challenge when
     /// [`Self::require_keyboard_interactive`] is set.
     pub keyboard_interactive_secret: Mutex<String>,
+    /// Signature algorithm names accepted by `auth_publickey`, in order.
+    pub publickey_algorithms: Mutex<Vec<String>>,
 }
 
 /// Secret required by the test server's keyboard-interactive challenge.
@@ -193,6 +195,25 @@ impl russh::server::Handler for ServerImpl {
             methods.push(MethodKind::KeyboardInteractive);
             return Ok(Auth::Reject {
                 proceed_with_methods: Some(methods),
+                partial_success: false,
+            });
+        }
+        Ok(Auth::Accept)
+    }
+
+    async fn auth_publickey(
+        &mut self,
+        _user: &str,
+        key: VerifiedPublicKey<'_>,
+    ) -> Result<Auth, Self::Error> {
+        self.failures
+            .publickey_algorithms
+            .lock()
+            .unwrap()
+            .push(key.algorithm.to_string());
+        if self.failures.reject_all_auth.load(Ordering::SeqCst) {
+            return Ok(Auth::Reject {
+                proceed_with_methods: Some(MethodSet::empty()),
                 partial_success: false,
             });
         }
@@ -1083,8 +1104,24 @@ impl russh_sftp::server::Handler for SftpHandler {
     }
 }
 
+fn random_test_host_key(algorithm: Algorithm) -> PrivateKey {
+    if matches!(&algorithm, Algorithm::Rsa { .. }) {
+        // `PrivateKey::random` always generates a 4096-bit RSA key. Use the
+        // minimum modern size instead so host-key algorithm coverage does not
+        // make the integration suite disproportionately slow.
+        let keypair = russh::keys::ssh_key::private::RsaKeypair::random(&mut rand::rng(), 2048)
+            .expect("RSA test host key generation must succeed");
+        return PrivateKey::from(keypair);
+    }
+    PrivateKey::random(&mut rand::rng(), algorithm).expect("test host key generation must succeed")
+}
+
 impl TestSftpServer {
     pub async fn start() -> Self {
+        Self::start_with_host_key_algorithm(Algorithm::Ed25519).await
+    }
+
+    pub async fn start_with_host_key_algorithm(host_key_algorithm: Algorithm) -> Self {
         let root_dir = tempfile::tempdir().unwrap();
         let root = root_dir.path().to_path_buf();
         fs::create_dir_all(&root).await.unwrap();
@@ -1113,7 +1150,7 @@ impl TestSftpServer {
             let config = Arc::new(russh::server::Config {
                 auth_rejection_time: Duration::from_secs(1),
                 auth_rejection_time_initial: Some(Duration::from_secs(0)),
-                keys: vec![PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap()],
+                keys: vec![random_test_host_key(host_key_algorithm)],
                 ..Default::default()
             });
 
@@ -1190,6 +1227,29 @@ impl TestSftpServer {
         )
         .await
         .expect("test SFTP connection should succeed")
+    }
+
+    pub async fn connect_session_with_profile(
+        &self,
+        profile: ConnectionProfile,
+    ) -> Result<SshSession, crate::error::AppError> {
+        let config = AppConfig {
+            known_hosts_path: self._known_hosts_dir.path().join("known_hosts.json"),
+            merge_openssh_known_hosts_on_connect: false,
+            ..AppConfig::default()
+        };
+        let known_hosts = Arc::new(AsyncMutex::new(
+            KnownHostsManager::load(&config.known_hosts_path).unwrap(),
+        ));
+
+        SshSession::connect(
+            profile,
+            &config,
+            known_hosts,
+            Arc::new(AcceptAllPrompt),
+            None,
+        )
+        .await
     }
 
     /// Enables the keyboard-interactive-only auth mode and connects with the
