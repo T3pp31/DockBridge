@@ -42,6 +42,7 @@ INPUT_TO_ENV = {
     "code_sign_required": "XCODEBUILD_CODE_SIGNING_REQUIRED",
     "code_sign_allowed": "XCODEBUILD_CODE_SIGNING_ALLOWED",
     "development_team": "XCODEBUILD_DEVELOPMENT_TEAM",
+    "artifact_directory": "XCODEBUILD_TEST_ARTIFACT_DIR",
 }
 
 
@@ -100,12 +101,12 @@ sys.exit(int(os.environ["XCODEBUILD_EXIT"]))
     def run_step(self, name, overrides=None, status=0):
         self.calls.unlink(missing_ok=True)
         run, block = self.steps[name]
-        input_values = {**self.job_env, **(overrides or {})}
+        input_values = {
+            "XCODEBUILD_TEST_ARTIFACT_DIR": str(self.directory),
+            **self.job_env,
+            **(overrides or {}),
+        }
         step_env = environment(block, "      ", input_values)
-        # Keep result bundles/log cleanup inside the fixture. Never inspect or
-        # signal real app processes; only normal success and exit 65 run here.
-        run = run.replace("/tmp/xcodebuild-test-attempt-",
-                          str(self.directory / "xcodebuild-test-attempt-"))
         result = subprocess.run(
             ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c",
              STUBS + run],

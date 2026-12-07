@@ -334,10 +334,8 @@ fi
             action_text,
         )
         self.assertIsNotNone(match, "Verify macOS test result counts step not found")
-        self.assertRegex(
-            match.group(1),
-            r"(?m)^      run:\s*python3 scripts/verify-macos-test-results\.py\s*$",
-        )
+        self.assertIn("python3 scripts/verify-macos-test-results.py --xcresult", match.group(1))
+        self.assertIn("XCODEBUILD_TEST_ARTIFACT_DIR", match.group(1))
 
 
 if __name__ == "__main__":
