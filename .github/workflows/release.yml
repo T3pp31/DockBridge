@@ -19,10 +19,6 @@ concurrency:
 
 permissions: {}
 
-env:
-  # Single source for the Xcode version used by the test and release jobs.
-  XCODE_VERSION: '16.4'
-
 jobs:
   # Gate publishing on the same test suites CI runs. A tag push does not run
   # ci.yml (it only triggers on main/pull_request), so without this job a
@@ -53,10 +49,16 @@ jobs:
       - name: Guard Settings scene state wiring
         run: python3 scripts/test-settings-scene.py
 
+      - name: Resolve Xcode version
+        id: xcode-version
+        run: |
+          version="$(bash scripts/release-config.sh xcode_version)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
       - name: Pin Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90  # v1.7.0
         with:
-          xcode-version: ${{ env.XCODE_VERSION }}
+          xcode-version: ${{ steps.xcode-version.outputs.version }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87  # stable (tag via rust-toolchain.toml)
@@ -169,10 +171,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Resolve Xcode version
+        id: xcode-version
+        run: |
+          version="$(bash scripts/release-config.sh xcode_version)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
       - name: Pin Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90  # v1.7.0
         with:
-          xcode-version: ${{ env.XCODE_VERSION }}
+          xcode-version: ${{ steps.xcode-version.outputs.version }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87  # stable (tag via rust-toolchain.toml)
@@ -335,10 +343,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Resolve Xcode version
+        id: xcode-version
+        run: |
+          version="$(bash scripts/release-config.sh xcode_version)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
       - name: Pin Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90  # v1.7.0
         with:
-          xcode-version: ${{ env.XCODE_VERSION }}
+          xcode-version: ${{ steps.xcode-version.outputs.version }}
 
       - name: Download unsigned release build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
