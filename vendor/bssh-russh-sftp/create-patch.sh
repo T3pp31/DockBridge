@@ -71,8 +71,14 @@ mkdir -p "$PATCH_DIR"
 #                       read_to_writer_pipelined)
 #   server/mod.rs     - request read-ahead intake queue and sequential-write
 #                       coalescing (issue lablup/bssh#227)
+#   client/mod.rs     - enforce the configured inbound packet length limit
+#   client/handler.rs - expose the handler's inbound packet limit to the read loop
+#   client/rawsession.rs - pass the client configuration into the read loop
 PATCH_TARGETS=(
     "client/fs/file.rs:pipelined-file-io.patch"
+    "client/mod.rs:client-inbound-packet-limit.patch"
+    "client/handler.rs:client-inbound-packet-limit-handler.patch"
+    "client/rawsession.rs:client-inbound-packet-limit-rawsession.patch:manual"
     "server/mod.rs:server-readahead-write-coalescing.patch"
     "utils.rs:drop-chrono-utils.patch"
     "protocol/file.rs:drop-chrono-file.patch"
@@ -94,8 +100,19 @@ done < <(cd "$UPSTREAM_SRC" && find . -name '*.rs' -type f | sed 's|^\./||' | wh
 done)
 
 for TARGET in "${PATCH_TARGETS[@]}"; do
-    REL="${TARGET%%:*}"
-    OUT="$PATCH_DIR/${TARGET##*:}"
+    IFS=':' read -r REL PATCH_NAME MODE <<< "$TARGET"
+    OUT="$PATCH_DIR/$PATCH_NAME"
+
+    if [ "$MODE" = "manual" ]; then
+        # posix-rename.patch also touches rawsession.rs, so a raw upstream diff
+        # cannot distinguish the inbound-limit change from the extension change.
+        if [ ! -s "$OUT" ]; then
+            log_error "Manual patch target is missing or empty: $OUT"
+            exit 1
+        fi
+        log_info "Keeping manually maintained patch: $OUT"
+        continue
+    fi
 
     diff -u \
         --label "a/src/$REL" \

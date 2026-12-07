@@ -1,0 +1,29 @@
+--- a/src/client/rawsession.rs
++++ b/src/client/rawsession.rs
+@@ -33,6 +33,7 @@
+ pub(crate) struct SessionInner {
+     version: Option<u32>,
+     requests: Arc<SharedRequests>,
++    max_packet_len: u32,
+ }
+ 
+ impl SessionInner {
+@@ -62,6 +63,10 @@
+ impl Handler for SessionInner {
+     type Error = Error;
+ 
++    fn max_packet_len(&self) -> u32 {
++        self.max_packet_len
++    }
++
+     async fn version(&mut self, packet: Version) -> Result<(), Self::Error> {
+         let version = packet.version;
+         self.reply(None, packet.into())?;
+@@ -162,6 +167,7 @@
+         let inner = SessionInner {
+             version: None,
+             requests: req_map.clone(),
++            max_packet_len: cfg.max_packet_len,
+         };
+ 
+         Self {

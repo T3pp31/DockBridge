@@ -1,0 +1,22 @@
+--- a/src/client/handler.rs
++++ b/src/client/handler.rs
+@@ -1,6 +1,6 @@
+ use std::future::Future;
+ 
+-use super::error::Error;
++use super::{error::Error, Config};
+ use crate::protocol::{Attrs, Data, ExtendedReply, Handle, Name, Status, Version};
+ 
+ /// Client stream handler. This is `async_trait`
+@@ -8,6 +8,11 @@
+ pub trait Handler: Sized {
+     type Error: Into<Error>;
+ 
++    /// Maximum inbound packet size accepted by the read loop.
++    fn max_packet_len(&self) -> u32 {
++        Config::default().max_packet_len
++    }
++
+     /// Called on SSH_FXP_VERSION.
+     #[allow(unused_variables)]
+     fn version(

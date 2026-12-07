@@ -27,6 +27,12 @@ Re-applied on sync from `patches/server-readahead-write-coalescing.patch`.
 
 Re-applied on sync from `patches/posix-rename.patch`.
 
+### Client: inbound packet length enforcement (`src/client/{mod,handler,rawsession}.rs`)
+
+The client read loop enforces `Config::max_packet_len` for inbound frames instead of accepting server-controlled lengths up to `u32::MAX`. This backports the upstream `russh-sftp` 4.x hardening while the fork remains on the 2.4.0 base, preventing a malicious server from forcing a multi-GiB allocation with one length prefix.
+
+Re-applied on sync from `patches/client-inbound-packet-limit*.patch`.
+
 ### Dependency: replace unmaintained `chrono` with `time` (`src/utils.rs`, `src/protocol/file.rs`)
 
 Upstream depends on `chrono` only for UNIX timestamp conversion and the `longname` date format. `chrono` is unmaintained (RUSTSEC-2026-0543), so the fork uses `time` instead (`Cargo.toml` is edited directly and preserved across syncs). `utils::unix` computes seconds from `SystemTime` without a date library; `File::longname` formats the month/day/year/time with `OffsetDateTime` and the same `%b %d %Y %H:%M` layout.

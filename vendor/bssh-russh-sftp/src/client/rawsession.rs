@@ -33,6 +33,7 @@ type SharedRequests = HashMap<Option<u32>, oneshot::Sender<SftpResult<Packet>>>;
 pub(crate) struct SessionInner {
     version: Option<u32>,
     requests: Arc<SharedRequests>,
+    max_packet_len: u32,
 }
 
 impl SessionInner {
@@ -61,6 +62,10 @@ impl SessionInner {
 
 impl Handler for SessionInner {
     type Error = Error;
+
+    fn max_packet_len(&self) -> u32 {
+        self.max_packet_len
+    }
 
     async fn version(&mut self, packet: Version) -> Result<(), Self::Error> {
         let version = packet.version;
@@ -162,6 +167,7 @@ impl RawSftpSession {
         let inner = SessionInner {
             version: None,
             requests: req_map.clone(),
+            max_packet_len: cfg.max_packet_len,
         };
 
         Self {
