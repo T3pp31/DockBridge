@@ -164,6 +164,19 @@ class ReleaseGatingTests(unittest.TestCase):
     def test_rust_test_command_matches_ci(self):
         self.assertIn("run: cargo test --workspace --all-targets", self.ci["macos"])
 
+    def test_rust_validation_steps_match_ci(self):
+        # Issue #1465: release.yml must not partially copy the Rust validation
+        # suite. Compare the exact step definitions so drift fails offline CI.
+        for step_name in (
+            "Install Rust toolchain",
+            "Check formatting",
+            "Clippy",
+            "Test workspace (all targets)",
+            "Test vendored SFTP crate and hardened CLI feature",
+        ):
+            with self.subTest(step=step_name):
+                self.assertEqual(step(self.release["test"], step_name), step(self.ci["rust"], step_name))
+
     def test_publish_and_attestation_permissions_are_scoped(self):
         expected = {
             "test": {"contents": "read"},
