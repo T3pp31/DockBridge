@@ -590,7 +590,7 @@ final class ConnectionStoreTests: XCTestCase {
         try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
         let url = URL(fileURLWithPath: storeProfilesPath)
         try legacyJSON.write(to: url, atomically: true, encoding: .utf8)
-        for name in ["profiles.json.bak-old", "profiles.json.bak-older-1"] {
+        for name in ["profiles.json.bak-2025-01-01T00-00-00Z", "profiles.json.bak-2025-01-01T00-00-00Z-1"] {
             try legacyJSON.write(
                 to: baseDirectory.appendingPathComponent(name),
                 atomically: true,
@@ -623,7 +623,7 @@ final class ConnectionStoreTests: XCTestCase {
           "authType": "password"}]
         """
         try plaintextBackup.write(
-            to: baseDirectory.appendingPathComponent("profiles.json.bak-previous-migration"),
+            to: baseDirectory.appendingPathComponent("profiles.json.bak-2025-01-01T00-00-00Z"),
             atomically: true,
             encoding: .utf8
         )
@@ -634,6 +634,130 @@ final class ConnectionStoreTests: XCTestCase {
             .contentsOfDirectory(atPath: baseDirectory.path)
             .filter { $0.hasPrefix("profiles.json.bak-") }
         XCTAssertTrue(backups.isEmpty)
+    }
+
+    func testEncryptedStoreLoadPreservesNonGeneratedBackupNamesAndNonFiles() throws {
+        let profile = ConnectionProfile(
+            name: "Encrypted",
+            host: "encrypted.example.com",
+            username: "user",
+            authType: .password
+        )
+        try store.saveProfiles([profile])
+        let generatedBackup = baseDirectory.appendingPathComponent(
+            "profiles.json.bak-2025-01-01T00-00-00Z",
+            isDirectory: false
+        )
+        try Data("plaintext backup".utf8).write(to: generatedBackup)
+        let manualBackup = baseDirectory.appendingPathComponent(
+            "profiles.json.bak-manual-copy",
+            isDirectory: false
+        )
+        try Data("manual backup".utf8).write(to: manualBackup)
+        let extensionlessBackup = baseDirectory.appendingPathComponent(
+            "profiles.json.bak",
+            isDirectory: false
+        )
+        try Data("extensionless backup".utf8).write(to: extensionlessBackup)
+        let backupNamedDirectory = baseDirectory.appendingPathComponent(
+            "profiles.json.bak-2025-01-01T00-00-01Z",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(at: backupNamedDirectory, withIntermediateDirectories: false)
+
+        XCTAssertEqual(try store.loadProfiles().map(\.id), [profile.id])
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: generatedBackup.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: manualBackup.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: extensionlessBackup.path))
+        var isDirectory: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupNamedDirectory.path, isDirectory: &isDirectory))
+        XCTAssertTrue(isDirectory.boolValue)
+        XCTAssertEqual(try store.loadProfiles().map(\.id), [profile.id])
+    }
+
+    func testEncryptedStoreReadFailurePreservesLegacyPlaintextBackup() throws {
+        let profile = ConnectionProfile(
+            name: "Encrypted",
+            host: "encrypted.example.com",
+            username: "user",
+            authType: .password
+        )
+        try store.saveProfiles([profile])
+        let backupURL = baseDirectory.appendingPathComponent(
+            "profiles.json.bak-2025-01-01T00-00-00Z",
+            isDirectory: false
+        )
+        try Data("plaintext backup".utf8).write(to: backupURL)
+        let deniedStore = ConnectionStore(
+            baseDirectory: baseDirectory,
+            trustStore: trustStore,
+            encryptionService: ProfileEncryptionService(
+                keychain: ReadDeniedProfileEncryptionKeyStore(status: errSecInteractionNotAllowed)
+            )
+        )
+
+        XCTAssertThrowsError(try deniedStore.loadProfiles())
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path))
+    }
+
+    func testLegacyMigrationWriteFailurePreservesLegacyPlaintextBackup() throws {
+        let profileID = UUID()
+        let legacyJSON = """
+        [{"id": "\(profileID.uuidString)", "name": "Legacy",
+          "host": "legacy.example.com", "port": 22, "username": "legacy-user",
+          "authType": "password"}]
+        """
+        try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+        try legacyJSON.write(to: URL(fileURLWithPath: storeProfilesPath), atomically: true, encoding: .utf8)
+        let backupURL = baseDirectory.appendingPathComponent(
+            "profiles.json.bak-2025-01-01T00-00-00Z",
+            isDirectory: false
+        )
+        try Data("plaintext backup".utf8).write(to: backupURL)
+        let deniedStore = ConnectionStore(
+            baseDirectory: baseDirectory,
+            trustStore: trustStore,
+            encryptionService: ProfileEncryptionService(
+                keychain: ReadDeniedProfileEncryptionKeyStore(status: errSecInteractionNotAllowed)
+            )
+        )
+
+        XCTAssertThrowsError(try deniedStore.loadProfiles()) { error in
+            guard case ConnectionStoreError.writeFailed = error else {
+                return XCTFail("Expected writeFailed, got \(error)")
+            }
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path))
+    }
+
+    func testLegacyBackupDeletionFailureDoesNotMakeProfilesUnreadable() throws {
+        let profile = ConnectionProfile(
+            name: "Encrypted",
+            host: "encrypted.example.com",
+            username: "user",
+            authType: .password
+        )
+        try store.saveProfiles([profile])
+        let backupURL = baseDirectory.appendingPathComponent(
+            "profiles.json.bak-2025-01-01T00-00-00Z",
+            isDirectory: false
+        )
+        try Data("plaintext backup".utf8).write(to: backupURL)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: NSNumber(value: Int16(0o555))],
+            ofItemAtPath: baseDirectory.path
+        )
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: NSNumber(value: Int16(0o755))],
+                ofItemAtPath: baseDirectory.path
+            )
+        }
+
+        XCTAssertEqual(try store.loadProfiles().map(\.id), [profile.id])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path))
     }
 
     private final class Errors: @unchecked Sendable {

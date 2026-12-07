@@ -257,7 +257,7 @@ final class ConnectionStore: @unchecked Sendable {
                         )
                     }
                 }
-                try removeLegacyPlaintextBackups()
+                removeLegacyPlaintextBackupsLocked()
                 return profiles
             } catch let error as ProfileEncryptionError {
                 switch error {
@@ -297,11 +297,7 @@ final class ConnectionStore: @unchecked Sendable {
             } catch {
                 throw ConnectionStoreError.writeFailed(error.localizedDescription)
             }
-            do {
-                try removeLegacyPlaintextBackups()
-            } catch {
-                throw ConnectionStoreError.writeFailed(error.localizedDescription)
-            }
+            removeLegacyPlaintextBackupsLocked()
             return stored.map { $0.toConnectionProfile() }
         }
 
@@ -311,17 +307,43 @@ final class ConnectionStore: @unchecked Sendable {
     }
 
     /// Removes plaintext migration backups created by earlier releases after
-    /// the encrypted store is readable. These files are app-owned recovery
-    /// artifacts; keeping them would bypass the encrypted-store guarantee.
+    /// the encrypted store is readable. Cleanup is best-effort: a secondary
+    /// deletion failure must not make otherwise readable profiles unavailable
+    /// (the same policy as refreshed bookmark persistence in issue #1146).
     /// The caller must hold `mutationLock`.
-    private func removeLegacyPlaintextBackups() throws {
+    private func removeLegacyPlaintextBackupsLocked() {
         let directory = profilesBaseDirectory
         guard FileManager.default.fileExists(atPath: directory.path) else { return }
-        let backupNames = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-            .filter { $0.hasPrefix("profiles.json.bak-") }
-        for name in backupNames {
-            try FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        let backupNames: [String]
+        do {
+            backupNames = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        } catch {
+            AppLogging.connection.error(
+                "legacy plaintext backup enumeration failed: \(error.localizedDescription, privacy: .public)"
+            )
+            return
         }
+
+        for name in backupNames where isLegacyPlaintextBackupName(name) {
+            let backupURL = directory.appendingPathComponent(name)
+            do {
+                let attributes = try FileManager.default.attributesOfItem(atPath: backupURL.path)
+                guard attributes[.type] as? FileAttributeType == .typeRegular else { continue }
+                try FileManager.default.removeItem(at: backupURL)
+            } catch {
+                AppLogging.connection.error(
+                    "legacy plaintext backup removal failed for \(name, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                )
+            }
+        }
+    }
+
+    /// Earlier releases used `profiles.json.bak-<ISO8601 stamp>` and added
+    /// `-<number>` only for same-second collisions. Restrict cleanup to that
+    /// exact app-generated shape so manually created recovery copies survive.
+    private func isLegacyPlaintextBackupName(_ name: String) -> Bool {
+        let pattern = #"^profiles\.json\.bak-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(?:Z|-\d{2}-\d{2})(?:-\d+)?$"#
+        return name.range(of: pattern, options: .regularExpression) != nil
     }
 
     private func writeEncryptedProfiles(
