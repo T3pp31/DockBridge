@@ -41,35 +41,40 @@ class WebsiteInstallTests(unittest.TestCase):
         cls.steps = parser.steps
         cls.instructions = " ".join(parser.steps)
 
-    def test_normal_install_and_launch_are_preserved(self):
-        self.assertGreaterEqual(len(self.steps), 4)
+    def test_verified_install_and_launch_flow_is_preserved(self):
+        self.assertGreaterEqual(len(self.steps), 5)
         for step, expected in zip(self.steps, [
-            "Download the latest", "Double-click the DMG", "Drag DockBridge.app",
-            "Open DockBridge from Applications",
+            "Download the latest", "Before opening the DMG", "Double-click the verified DMG",
+            "Drag DockBridge.app", "Open DockBridge from Applications",
         ]):
             self.assertIn(expected, step)
-        self.assertIn("Applications", self.steps[2])
+        self.assertIn("Applications", self.steps[3])
 
-    def test_blocked_launch_recovery_is_actionable_and_ordered(self):
-        actions = [
-            "Open DockBridge from Applications", "If macOS blocks", "dismiss the alert",
-            "System Settings", "Privacy & Security", "scroll to Security", "Open Anyway",
-            "authenticate", "click Open in the confirmation dialog",
-        ]
-        for action in actions:
+    def test_checksum_and_attestation_are_required_before_mounting(self):
+        for action in [
+            ".dmg.sha256", "same GitHub Release", "gh attestation verify",
+            "shasum -a 256 -c", "--repo T3pp31/DockBridge", "must report OK",
+            "must succeed", "delete the download and do not open it",
+        ]:
             self.assertIn(action, self.instructions)
-        positions = [self.instructions.index(action) for action in actions]
+
+        positions = [
+            self.instructions.index("Before opening the DMG"),
+            self.instructions.index("shasum -a 256 -c"),
+            self.instructions.index("gh attestation verify \"DockBridge"),
+            self.instructions.index("Double-click the verified DMG"),
+            self.instructions.index("Open DockBridge from Applications"),
+        ]
         self.assertEqual(positions, sorted(positions))
-        self.assertIn("Touch ID", self.instructions)
-        self.assertIn("login password", self.instructions)
 
-    def test_override_is_conditional_on_block_and_trust(self):
-        self.assertIn("If the app was blocked", self.instructions)
-        self.assertIn("only if you trust", self.instructions)
-        self.assertIn("appears only after a blocked launch attempt", self.instructions)
-
-    def test_no_obsolete_finder_override(self):
-        self.assertNotRegex(self.instructions.lower(), r"(?:right|control)[\s\-–‑]*click")
+    def test_no_gatekeeper_bypass_or_quarantine_removal_instructions(self):
+        lowered = self.instructions.lower()
+        for forbidden in [
+            "open anyway", "privacy & security", "right-click", "control-click", "xattr",
+        ]:
+            self.assertNotIn(forbidden, lowered)
+        self.assertIn("do not override Gatekeeper", self.instructions)
+        self.assertIn("report the mismatch on GitHub", self.instructions)
 
 
 if __name__ == "__main__":

@@ -97,19 +97,33 @@
           <h2>Install</h2>
           <div class="card">
             <ol class="steps">
-              <li>Download the latest <code>DockBridge-*-macOS.dmg</code> from the button above.</li>
-              <li>Double-click the DMG file to mount it.</li>
-              <li>Drag <code>DockBridge.app</code> into the <code>Applications</code> folder shortcut.</li>
               <li>
-                Open DockBridge from Applications. If macOS blocks the first launch
-                because the app is not Developer ID signed or notarized, dismiss the alert.
+                Download the latest <code>DockBridge-*-macOS.dmg</code> and its matching
+                <code>.dmg.sha256</code> file from the same
+                <a href="https://github.com/T3pp31/DockBridge/releases" target="_blank" rel="noopener noreferrer">GitHub Release</a>
+                into the same directory. The direct download button fetches the DMG; open the
+                release asset list for the checksum file.
               </li>
               <li>
-                If the app was blocked, proceed only if you trust the release you downloaded:
-                open <strong>System Settings → Privacy &amp; Security</strong> and scroll to
-                <strong>Security</strong>. Click <strong>Open Anyway</strong> for DockBridge
-                (this option appears only after a blocked launch attempt), authenticate with
-                Touch ID or your login password, and click <strong>Open</strong> in the confirmation dialog.
+                Before opening the DMG, install a
+                <a href="https://cli.github.com/" target="_blank" rel="noopener noreferrer">GitHub CLI</a>
+                version that supports <code>gh attestation verify</code>, then verify both the
+                checksum and build provenance. Replace <code>X.Y.Z</code> with the downloaded
+                version (without the leading <code>v</code>):
+                <pre><code>cd ~/Downloads
+VERSION="X.Y.Z"
+shasum -a 256 -c "DockBridge-${VERSION}-macOS.dmg.sha256" &amp;&amp;
+  gh attestation verify "DockBridge-${VERSION}-macOS.dmg" --repo T3pp31/DockBridge</code></pre>
+                The checksum must report <code>OK</code> and attestation verification must succeed.
+                If either check is missing or fails, delete the download and do not open it.
+              </li>
+              <li>Double-click the verified DMG file to mount it.</li>
+              <li>Drag <code>DockBridge.app</code> into the <code>Applications</code> folder shortcut.</li>
+              <li>
+                Open DockBridge from Applications. If macOS blocks the launch, do not override
+                Gatekeeper or use a quarantine-removal workaround: stop, re-check that both
+                verification commands succeeded for this exact file, and report the mismatch on
+                GitHub instead of opening the app.
               </li>
             </ol>
           </div>

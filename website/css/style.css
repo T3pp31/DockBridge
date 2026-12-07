@@ -257,6 +257,22 @@ code {
   border-radius: 4px;
 }
 
+pre {
+  margin: 0.65rem 0 0;
+  padding: 0.75rem;
+  overflow-x: auto;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+pre code {
+  display: block;
+  padding: 0;
+  background: transparent;
+  line-height: 1.45;
+  white-space: pre;
+}
+
 .site-footer {
   margin-top: 3rem;
   padding: 2rem 0;
