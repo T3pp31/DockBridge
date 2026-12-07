@@ -323,7 +323,11 @@ follows:
   and **zero** release secrets. The downstream `release` job runs on a clean
   runner without installing Rust or running `cargo`/`xcodebuild`, downloads the
   prebuilt artifacts, imports signing/notarization credentials, signs and
-  notarizes the `.app`, creates the DMG, attests provenance, and publishes.
+  notarizes the `.app`, creates the DMG, and stages the signed artifacts with
+  only `contents: read` permission. A separate script-free `attest` job is the
+  only job with OIDC/attestation write permissions, and a separate `publish`
+  job is the only job with `contents: write`; publishing starts only after
+  attestation succeeds (issue #1462).
 - Local builds remain developer-initiated; do not run untrusted dependency
   sources locally and keep `cargo` configured to crates.io and the reviewed
   vendored forks listed below.
