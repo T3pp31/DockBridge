@@ -108,10 +108,9 @@
                 Before opening the DMG, install a
                 <a href="https://cli.github.com/" target="_blank" rel="noopener noreferrer">GitHub CLI</a>
                 version that supports <code>gh attestation verify</code>, then verify both the
-                checksum and build provenance. Replace <code>X.Y.Z</code> with the downloaded
-                version (without the leading <code>v</code>):
-                <pre><code>cd ~/Downloads
-VERSION="X.Y.Z"
+                checksum and build provenance. In that directory, replace <code>X.Y.Z</code>
+                with the downloaded version (without the leading <code>v</code>):
+                <pre><code>VERSION="X.Y.Z"
 shasum -a 256 -c "DockBridge-${VERSION}-macOS.dmg.sha256" &amp;&amp;
   gh attestation verify "DockBridge-${VERSION}-macOS.dmg" --repo T3pp31/DockBridge</code></pre>
                 The checksum must report <code>OK</code> and attestation verification must succeed.
@@ -120,10 +119,10 @@ shasum -a 256 -c "DockBridge-${VERSION}-macOS.dmg.sha256" &amp;&amp;
               <li>Double-click the verified DMG file to mount it.</li>
               <li>Drag <code>DockBridge.app</code> into the <code>Applications</code> folder shortcut.</li>
               <li>
-                Open DockBridge from Applications. If macOS blocks the launch, do not override
-                Gatekeeper or use a quarantine-removal workaround: stop, re-check that both
-                verification commands succeeded for this exact file, and report the mismatch on
-                GitHub instead of opening the app.
+                Open DockBridge from Applications. If macOS blocks the launch after both
+                verification checks succeeded, do not override Gatekeeper or use a workaround:
+                stop and report the unexpected launch block on GitHub with the verification
+                output instead of opening the app.
               </li>
             </ol>
           </div>
