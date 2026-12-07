@@ -21,6 +21,12 @@ The serial request loop is replaced by a byte-bounded intake queue plus a proces
 
 Re-applied on sync from `patches/server-readahead-write-coalescing.patch`.
 
+### Client: bounded directory listings (`src/client/session.rs`)
+
+`SftpSession::read_dir` now caps one listing at 100,000 raw entries, and `read_dir_with_limit` exposes the same bound for callers with tighter limits. A malicious server can no longer stream an unlimited sequence of READDIR batches and grow client memory before higher-level recursive-walk limits run. Entries are appended incrementally instead of re-copying the accumulated vector for every batch, and the directory handle is closed best-effort on errors.
+
+Re-applied on sync from `patches/client-directory-listing-limit.patch`.
+
 ### Client: `posix-rename@openssh.com` (`src/extensions.rs`, `src/client/{rawsession,session}.rs`)
 
 `SftpSession::posix_rename(oldpath, newpath)` atomically replaces an existing destination via the `posix-rename@openssh.com` extension, returning `Ok(false)` when the server does not advertise it. Plain `SSH_FXP_RENAME` cannot replace a regular file on OpenSSH (its `sftp-server` implements renames via `link()` + `unlink()`), so callers that must overwrite rely on this extension (DockBridge issue #565).

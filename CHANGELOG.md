@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Enforce a bounded remote directory listing size in the vendored SFTP client so a malicious server cannot stream unlimited `READDIR` responses and exhaust memory before recursive-walk limits run (#1482).
 - `sftp://` URL のユーザー名・リモートパスを二重にパーセントデコードしていたため、名前に字義通りの `%20` を含む場合に誤ったパスへ接続していた問題を修正 (#1153)。
 - ホームディレクトリが未設定または相対パスの場合、既定の known_hosts パスを相対 `~` のまま返さず設定エラーとして拒否し、カレントディレクトリ配下への書き込みを防ぐよう修正 (#745)。
 - SSH config インポートでワイルドカード／否定パターンの Host ブロック（`Host prod-*`、`Host * !bastion` など）の User/Port/IdentityFile を、一致するエイリアスの既定値としてファイル順に適用するよう修正 (#688)。

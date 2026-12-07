@@ -33,6 +33,13 @@ use super::tree::{
     WalkLocalDirectoryOptions,
 };
 
+/// Maximum entries collected for one interactive remote directory listing.
+///
+/// Recursive walks still apply their own tree-wide `DirectoryWalkLimits`; this
+/// separate bound prevents one malicious READDIR stream from growing memory
+/// before those walk limits can run.
+const DEFAULT_DIRECTORY_LISTING_MAX_ENTRIES: usize = 100_000;
+
 /// Metadata for a remote file or directory entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteFile {
@@ -60,6 +67,7 @@ pub struct RemoteFile {
 pub struct SftpClient<'a> {
     session: &'a SshSession,
     directory_walk_limits: DirectoryWalkLimits,
+    directory_listing_max_entries: usize,
     /// Per-request timeout applied to upload WRITE acks and shutdown when the
     /// underlying session timeout is unavailable. Tests can shorten it.
     upload_request_timeout: Duration,
@@ -73,6 +81,7 @@ impl<'a> SftpClient<'a> {
         Self {
             session,
             directory_walk_limits: DirectoryWalkLimits::default(),
+            directory_listing_max_entries: DEFAULT_DIRECTORY_LISTING_MAX_ENTRIES,
             upload_request_timeout: UPLOAD_REQUEST_TIMEOUT,
             #[cfg(test)]
             fail_next_local_download_write: false,
@@ -82,6 +91,12 @@ impl<'a> SftpClient<'a> {
     /// Sets resource limits applied during recursive directory walks.
     pub fn with_directory_walk_limits(mut self, limits: DirectoryWalkLimits) -> Self {
         self.directory_walk_limits = limits;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_directory_listing_max_entries(mut self, max_entries: usize) -> Self {
+        self.directory_listing_max_entries = max_entries;
         self
     }
 
@@ -162,14 +177,14 @@ impl<'a> SftpClient<'a> {
     /// Lists entries in a remote directory.
     pub async fn list_directory(&self, path: &str) -> Result<Vec<RemoteFile>, SftpError> {
         let path = normalize_remote_path(path)?;
-        let mut read_dir =
-            self.sftp()
-                .read_dir(&path)
-                .await
-                .map_err(|err| SftpError::ListFailed {
-                    path: path.to_string(),
-                    message: err.to_string(),
-                })?;
+        let mut read_dir = self
+            .sftp()
+            .read_dir_with_limit(&path, self.directory_listing_max_entries)
+            .await
+            .map_err(|err| SftpError::ListFailed {
+                path: path.to_string(),
+                message: err.to_string(),
+            })?;
 
         let mut files = Vec::new();
         for entry in read_dir.by_ref() {
@@ -4990,6 +5005,31 @@ mod tests {
             list_partial_paths(local_dir.path()).is_empty(),
             "partial local files must be cleaned up: {:?}",
             list_partial_paths(local_dir.path())
+        );
+    }
+
+    #[tokio::test]
+    async fn list_directory_enforces_entry_limit_before_accumulating() {
+        let server = TestSftpServer::start().await;
+        server.write_remote_file("/crowded/base.txt", b"base").await;
+        {
+            let mut extra = server.failures.extra_readdir_entries.lock().unwrap();
+            for index in 0..3 {
+                extra.push(format!("entry-{index}.txt"));
+            }
+        }
+        let session = server.connect_session().await;
+        let client = SftpClient::new(&session).with_directory_listing_max_entries(3);
+
+        let error = client.list_directory("/crowded").await.unwrap_err();
+
+        assert!(
+            matches!(
+                &error,
+                SftpError::ListFailed { message, .. }
+                    if message.contains("directory listing exceeds 3 entries")
+            ),
+            "expected bounded-listing error, got {error:?}"
         );
     }
 
