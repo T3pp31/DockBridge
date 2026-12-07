@@ -11,8 +11,8 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 KEYS = (
     "version", "app_name", "asset_name_template", "cli_name_template",
-    "sbom_name_template", "cargo_cyclonedx_version", "xcodegen_version",
-    "xcodegen_sha256",
+    "sbom_name_template", "cargo_cyclonedx_version", "xcode_version",
+    "xcodegen_version", "xcodegen_sha256",
 )
 CONFIG = '''[release]
 version = "1.2.3"
@@ -21,6 +21,7 @@ asset_name_template = "{app_name}-{version}-macOS.dmg"
 cli_name_template = "dockbridge-{version}-macOS"
 sbom_name_template = "{app_name}-{version}.cdx.json"
 cargo_cyclonedx_version = "0.5.9"
+xcode_version = "16.4"
 xcodegen_version = "2.45.4"
 xcodegen_sha256 = "''' + "a" * 64 + '''"
 '''
