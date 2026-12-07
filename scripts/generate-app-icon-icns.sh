@@ -24,5 +24,9 @@ find "$ICONSET_SRC" -maxdepth 1 -name '*.png' -exec sh -c '
   shift
   cp "$@" "$dest"
 ' sh "$TMP/AppIcon.iconset/" {} +
+# Convert inside the system temp directory so iconutil never needs write access
+# to undeclared paths beside the sandbox-declared final output.
+ICON_OUT="$TMP/AppIcon.icns"
+iconutil -c icns "$TMP/AppIcon.iconset" -o "$ICON_OUT"
 mkdir -p "$(dirname "$OUT")"
-iconutil -c icns "$TMP/AppIcon.iconset" -o "$OUT"
+mv "$ICON_OUT" "$OUT"

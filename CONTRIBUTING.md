@@ -28,8 +28,7 @@ You need macOS with **Xcode 16+** and the XcodeGen version pinned by
 `xcodegen_version` in `config/release.toml`.
 
 ```sh
-./scripts/build-rust.sh            # builds the Rust crates (all targets)
-./scripts/generate-uniffi.sh       # regenerates apps/macos/DockBridge/Generated
+./scripts/generate-uniffi.sh "" debug  # builds the Rust library and regenerates apps/macos/DockBridge/Generated
 (cd apps/macos && xcodegen generate)  # regenerates DockBridge.xcodeproj
 open apps/macos/DockBridge.xcodeproj
 ```

@@ -109,9 +109,11 @@ if [[ -f "$OUT_PATH" ]] && cmp -s "$TMP_FILE" "$OUT_PATH"; then
   exit 0
 fi
 
+# Keep the staging path deterministic so Xcode's user-script sandbox can
+# declare it as an output while preserving same-directory atomic rename.
 OUT_DIR="$(dirname "$OUT_PATH")"
 mkdir -p "$OUT_DIR"
-STAGE_FILE="$(mktemp "${OUT_DIR}/.AppUpdateReleaseConfig.XXXXXX")"
+STAGE_FILE="${OUT_PATH}.tmp"
 cp "$TMP_FILE" "$STAGE_FILE"
 chmod 0644 "$STAGE_FILE"
 mv "$STAGE_FILE" "$OUT_PATH"
