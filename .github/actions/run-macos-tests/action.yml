@@ -30,8 +30,8 @@ inputs:
     description: DEVELOPMENT_TEAM build setting
     required: false
     default: ""
-  artifact_directory:
-    description: Directory shared with upload-macos-test-diagnostics for test logs and .xcresult bundles
+  artifact_prefix:
+    description: Shared path prefix for test logs and .xcresult bundles, without the trailing attempt number or extension
     required: true
 
 runs:
@@ -84,7 +84,7 @@ runs:
         XCODEBUILD_CODE_SIGNING_REQUIRED: ${{ inputs.code_sign_required }}
         XCODEBUILD_CODE_SIGNING_ALLOWED: ${{ inputs.code_sign_allowed }}
         XCODEBUILD_DEVELOPMENT_TEAM: ${{ inputs.development_team }}
-        XCODEBUILD_TEST_ARTIFACT_DIR: ${{ inputs.artifact_directory }}
+        XCODEBUILD_TEST_ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
       # Kill hung test runs early instead of burning the job timeout:
       # run 34220128583 froze mid-test for 38 minutes on macos-latest
       # (runner-side testmanagerd stall, actions/runner-images#13096).
@@ -121,15 +121,15 @@ runs:
           exit 1
         fi
         MAX_ATTEMPTS=2
-        mkdir -p "$XCODEBUILD_TEST_ARTIFACT_DIR"
+        mkdir -p "$(dirname "$XCODEBUILD_TEST_ARTIFACT_PREFIX")"
         # TEST_HOST (DockBridge) is launched by testmanagerd outside this
         # step's process group. Snapshot PIDs that already existed so retry
         # cleanup can terminate only hosts we started, not other jobs on a
         # shared runner (issue #267).
         foreign_hosts=$(pgrep -x DockBridge 2>/dev/null | tr '\n' ',' || true)
         for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
-          log="${XCODEBUILD_TEST_ARTIFACT_DIR}/xcodebuild-test-attempt-${attempt}.log"
-          xcresult="${XCODEBUILD_TEST_ARTIFACT_DIR}/xcodebuild-test-attempt-${attempt}.xcresult"
+          log="${XCODEBUILD_TEST_ARTIFACT_PREFIX}-${attempt}.log"
+          xcresult="${XCODEBUILD_TEST_ARTIFACT_PREFIX}-${attempt}.xcresult"
           rm -rf "$xcresult"
           echo "::group::xcodebuild test (attempt ${attempt}/${MAX_ATTEMPTS})"
           rc=0
@@ -205,12 +205,12 @@ runs:
       if: success()
       shell: bash
       env:
-        XCODEBUILD_TEST_ARTIFACT_DIR: ${{ inputs.artifact_directory }}
+        XCODEBUILD_TEST_ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
       run: |
         set -u
         latest_xcresult=""
         latest_attempt=0
-        for xcresult in "$XCODEBUILD_TEST_ARTIFACT_DIR"/xcodebuild-test-attempt-*.xcresult; do
+        for xcresult in "$XCODEBUILD_TEST_ARTIFACT_PREFIX"-*.xcresult; do
           [ -d "$xcresult" ] || continue
           attempt_path="${xcresult%.xcresult}"
           attempt="${attempt_path##*-}"
@@ -220,7 +220,7 @@ runs:
           fi
         done
         if [ -z "$latest_xcresult" ]; then
-          echo "::error::No .xcresult bundle found in ${XCODEBUILD_TEST_ARTIFACT_DIR}"
+          echo "::error::No .xcresult bundle found for ${XCODEBUILD_TEST_ARTIFACT_PREFIX}-*.xcresult"
           exit 1
         fi
         python3 scripts/verify-macos-test-results.py --xcresult "$latest_xcresult"

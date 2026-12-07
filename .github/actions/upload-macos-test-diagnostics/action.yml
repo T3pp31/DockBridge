@@ -2,8 +2,8 @@ name: Upload macOS test diagnostics
 description: Summarize failed macOS XCTest cases and upload raw logs and .xcresult bundles after a test failure or timeout.
 
 inputs:
-  artifact_directory:
-    description: Directory shared with run-macos-tests containing test logs and .xcresult bundles
+  artifact_prefix:
+    description: Shared path prefix for test logs and .xcresult bundles, without the trailing attempt number or extension
     required: true
 
 runs:
@@ -14,10 +14,10 @@ runs:
     - name: List failed tests from xcresult
       shell: bash
       env:
-        XCODEBUILD_TEST_ARTIFACT_DIR: ${{ inputs.artifact_directory }}
+        XCODEBUILD_TEST_ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
       run: |
         set -u
-        for xcresult in "$XCODEBUILD_TEST_ARTIFACT_DIR"/xcodebuild-test-attempt-*.xcresult; do
+        for xcresult in "$XCODEBUILD_TEST_ARTIFACT_PREFIX"-*.xcresult; do
           [ -d "$xcresult" ] || continue
           echo "::group::Failed tests in ${xcresult}"
           xcrun xcresulttool get test-results summary --path "$xcresult" --format json 2>/dev/null \
@@ -31,8 +31,8 @@ runs:
       with:
         name: macos-test-artifacts
         path: |
-          ${{ inputs.artifact_directory }}/xcodebuild-test-attempt-*.log
-          ${{ inputs.artifact_directory }}/xcodebuild-test-attempt-*.xcresult
+          ${{ inputs.artifact_prefix }}-*.log
+          ${{ inputs.artifact_prefix }}-*.xcresult
         if-no-files-found: error
         retention-days: 14
         # .xcresult bundles are already compressed internally; re-compressing

@@ -110,16 +110,16 @@ class ReleaseGatingTests(unittest.TestCase):
 
         # Issue #1466: the producer/consumer artifact path is an explicit
         # workflow-level contract instead of a hidden /tmp naming convention.
-        self.assertIn("artifact_directory:", self.action)
-        self.assertIn("artifact_directory:", self.diag_action)
-        self.assertIn("XCODEBUILD_TEST_ARTIFACT_DIR", self.action)
-        self.assertIn("XCODEBUILD_TEST_ARTIFACT_DIR", self.diag_action)
+        self.assertIn("artifact_prefix:", self.action)
+        self.assertIn("artifact_prefix:", self.diag_action)
+        self.assertIn("XCODEBUILD_TEST_ARTIFACT_PREFIX", self.action)
+        self.assertIn("XCODEBUILD_TEST_ARTIFACT_PREFIX", self.diag_action)
         self.assertNotIn("/tmp/xcodebuild-test-attempt-", self.action)
         self.assertNotIn("/tmp/xcodebuild-test-attempt-", self.diag_action)
         self.assertNotIn("if-no-files-found: ignore", self.diag_action)
         for workflow_job in (self.ci["macos"], self.release["test"]):
-            self.assertIn("MACOS_TEST_ARTIFACT_DIR: ${{ runner.temp }}/dockbridge-macos-test-artifacts", workflow_job)
-            self.assertEqual(workflow_job.count("artifact_directory: ${{ env.MACOS_TEST_ARTIFACT_DIR }}"), 2)
+            self.assertIn("MACOS_TEST_ARTIFACT_PREFIX: /tmp/dockbridge-macos-test-attempt", workflow_job)
+            self.assertEqual(workflow_job.count("artifact_prefix: ${{ env.MACOS_TEST_ARTIFACT_PREFIX }}"), 2)
 
     def test_static_and_artifact_consistency_checks_match_ci(self):
         # Issue #1434: a tag push / workflow_dispatch does not run ci.yml, so

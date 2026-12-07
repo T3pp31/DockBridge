@@ -42,7 +42,7 @@ INPUT_TO_ENV = {
     "code_sign_required": "XCODEBUILD_CODE_SIGNING_REQUIRED",
     "code_sign_allowed": "XCODEBUILD_CODE_SIGNING_ALLOWED",
     "development_team": "XCODEBUILD_DEVELOPMENT_TEAM",
-    "artifact_directory": "XCODEBUILD_TEST_ARTIFACT_DIR",
+    "artifact_prefix": "XCODEBUILD_TEST_ARTIFACT_PREFIX",
 }
 
 
@@ -102,7 +102,7 @@ sys.exit(int(os.environ["XCODEBUILD_EXIT"]))
         self.calls.unlink(missing_ok=True)
         run, block = self.steps[name]
         input_values = {
-            "XCODEBUILD_TEST_ARTIFACT_DIR": str(self.directory),
+            "XCODEBUILD_TEST_ARTIFACT_PREFIX": str(self.directory / "xcodebuild-test-attempt"),
             **self.job_env,
             **(overrides or {}),
         }
