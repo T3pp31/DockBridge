@@ -133,14 +133,22 @@ where
 mod tests {
     use super::*;
 
-    struct TestHandler;
+    struct TestHandler {
+        max_packet_len: u32,
+    }
 
     impl Handler for TestHandler {
         type Error = crate::error::Error;
 
         fn max_packet_len(&self) -> u32 {
-            16
+            self.max_packet_len
         }
+    }
+
+    fn framed_version_packet() -> Vec<u8> {
+        Bytes::try_from(Packet::from(crate::protocol::Version::new()))
+            .unwrap()
+            .to_vec()
     }
 
     #[tokio::test]
@@ -151,7 +159,7 @@ mod tests {
         input.extend_from_slice(&vec![0; advertised_len as usize]);
 
         let mut stream = &input[..];
-        let mut handler = TestHandler;
+        let mut handler = TestHandler { max_packet_len };
         let error = process_handler(&mut stream, &mut handler)
             .await
             .unwrap_err();
@@ -160,6 +168,31 @@ mod tests {
             error,
             Error::BadMessage(message) if message == "packet length limit exceeded"
         ));
+    }
+
+    #[tokio::test]
+    async fn read_packet_rejects_oversized_length_before_reading_body() {
+        let input = u32::MAX.to_be_bytes();
+        let mut stream = &input[..];
+
+        let error = read_packet(&mut stream, 16).await.unwrap_err();
+
+        assert!(matches!(
+            error,
+            Error::BadMessage(message) if message == "packet length limit exceeded"
+        ));
+    }
+
+    #[tokio::test]
+    async fn process_handler_accepts_packet_at_configured_limit() {
+        let input = framed_version_packet();
+        let payload_len = u32::from_be_bytes(input[..4].try_into().unwrap());
+        let mut stream = &input[..];
+        let mut handler = TestHandler {
+            max_packet_len: payload_len,
+        };
+
+        process_handler(&mut stream, &mut handler).await.unwrap();
     }
 
     #[tokio::test]

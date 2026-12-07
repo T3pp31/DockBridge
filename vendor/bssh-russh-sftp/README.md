@@ -61,7 +61,7 @@ Upstream publishes **no git tags**, and marks releases with a `bump to <version>
 
 Patch state is detected with `git apply --check`, not `patch --dry-run`. Apple's bundled `patch` silently auto-corrects direction and exits 0 whether a patch applies, is reversed, or is already applied, so its exit status cannot distinguish "already upstream" from "not applied yet".
 
-Because the sync deletes `src/**/*.rs` before copying upstream over it, **a fork change with no patch file is silently lost**. Regenerate the patches with `./create-patch.sh <version>` after editing vendored code; it diffs every file listed in its `PATCH_TARGETS` and warns about any other file that drifts from upstream without an entry.
+Because the sync deletes `src/**/*.rs` before copying upstream over it, **a fork change with no patch file is silently lost**. Regenerate the patches with `./create-patch.sh <version>` after editing vendored code; it diffs every automatically maintained file listed in its `PATCH_TARGETS` and warns about any other file that drifts from upstream without an entry. `client/rawsession.rs` is the one manual exception because both the inbound-packet-limit and posix-rename patches touch it: `create-patch.sh` does not regenerate that patch, but it fails unless applying `client-inbound-packet-limit-rawsession.patch` followed by `posix-rename.patch` to upstream reproduces the current vendored file exactly.
 
 ## License
 

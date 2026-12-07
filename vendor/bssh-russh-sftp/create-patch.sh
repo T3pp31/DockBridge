@@ -106,11 +106,36 @@ for TARGET in "${PATCH_TARGETS[@]}"; do
     if [ "$MODE" = "manual" ]; then
         # posix-rename.patch also touches rawsession.rs, so a raw upstream diff
         # cannot distinguish the inbound-limit change from the extension change.
+        # Validate the manual patch by reproducing the same ordered patch
+        # application used by sync-upstream.sh and comparing the final file.
         if [ ! -s "$OUT" ]; then
             log_error "Manual patch target is missing or empty: $OUT"
             exit 1
         fi
-        log_info "Keeping manually maintained patch: $OUT"
+
+        if [ "$PATCH_NAME" = "client-inbound-packet-limit-rawsession.patch" ]; then
+            VERIFY_DIR="$TEMP_DIR/manual-verify-rawsession"
+            mkdir -p "$VERIFY_DIR"
+            cp -R "$UPSTREAM_SRC" "$VERIFY_DIR/src"
+
+            if ! (
+                cd "$VERIFY_DIR"
+                git apply -q -p1 "$OUT"
+                git apply -q -p1 "$PATCH_DIR/posix-rename.patch"
+            ); then
+                log_error "Manual patch chain does not apply to upstream for: $OUT"
+                exit 1
+            fi
+
+            if ! diff -q "$VERIFY_DIR/src/$REL" "$CURRENT_SRC/$REL" > /dev/null 2>&1; then
+                log_error "Manual patch chain does not reproduce current src/$REL"
+                log_error "Update $OUT (and posix-rename.patch when its hunks move) before syncing."
+                exit 1
+            fi
+            log_info "Manual patch validated against current source: $OUT"
+        else
+            log_info "Keeping manually maintained patch: $OUT"
+        fi
         continue
     fi
 

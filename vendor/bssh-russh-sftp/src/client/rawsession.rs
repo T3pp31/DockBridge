@@ -786,3 +786,52 @@ impl Drop for RawSftpSession {
         let _ = self.close_session();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn init_after_receiving_version(max_packet_len: u32) -> SftpResult<Version> {
+        let (client_stream, mut server_stream) = tokio::io::duplex(1 << 16);
+        let session = RawSftpSession::new_with_config(
+            client_stream,
+            Config {
+                max_packet_len,
+                request_timeout_secs: 1,
+                ..Config::default()
+            },
+        );
+        let version_packet = Bytes::try_from(Packet::from(Version::new())).unwrap();
+
+        let server_reply = async {
+            let init_len = server_stream.read_u32().await.unwrap();
+            let mut init_payload = vec![0; init_len as usize];
+            server_stream
+                .read_exact(&mut init_payload)
+                .await
+                .unwrap();
+            server_stream.write_all(&version_packet).await.unwrap();
+            u32::from_be_bytes(version_packet[..4].try_into().unwrap())
+        };
+
+        let (result, version_len) = tokio::join!(session.init(), server_reply);
+        assert!(max_packet_len <= version_len);
+        result
+    }
+
+    #[tokio::test]
+    async fn raw_session_applies_configured_max_packet_len_to_inbound_packets() {
+        let result = init_after_receiving_version(4).await;
+
+        assert!(matches!(result, Err(Error::Timeout)));
+    }
+
+    #[tokio::test]
+    async fn raw_session_accepts_configured_max_packet_len_boundary() {
+        let version_packet = Bytes::try_from(Packet::from(Version::new())).unwrap();
+        let version_len = u32::from_be_bytes(version_packet[..4].try_into().unwrap());
+
+        init_after_receiving_version(version_len).await.unwrap();
+    }
+}

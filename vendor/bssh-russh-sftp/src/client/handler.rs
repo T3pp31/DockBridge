@@ -9,6 +9,11 @@ pub trait Handler: Sized {
     type Error: Into<Error>;
 
     /// Maximum inbound packet size accepted by the read loop.
+    ///
+    /// The default is intentionally the crate default rather than `u32::MAX`
+    /// so custom [`run`](super::run) handlers are protected even when they do
+    /// not override this method. `RawSftpSession::new_with_config` overrides
+    /// it with the configured value.
     fn max_packet_len(&self) -> u32 {
         Config::default().max_packet_len
     }
