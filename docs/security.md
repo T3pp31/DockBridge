@@ -303,11 +303,16 @@ Do not remove Gatekeeper quarantine on public release DMGs. The dev-only helper 
 
 The Xcode preBuild phase runs `scripts/build-rust.sh` and
 `scripts/generate-uniffi.sh`, which invoke `cargo`. Cargo reaches the registry
-cache, git checkouts, and build-script temporary files outside any declared
-Xcode inputs, so `ENABLE_USER_SCRIPT_SANDBOXING` is disabled in
-`apps/macos/project.yml`; enabling it rejects those accesses and breaks every
-build (issue #1227). The consequence is that dependency `build.rs` files run
-with the developer's or CI runner's full permissions. Mitigations:
+cache, git checkouts, network endpoints, and build-script temporary files
+outside any declared Xcode inputs. Xcode user-script sandboxing is scoped to
+declared build inputs/outputs and is not a network or secret-isolation
+boundary, so enabling it cannot by itself contain a malicious dependency
+`build.rs`; a broad enough input/output list would also recreate most of the
+same access. `ENABLE_USER_SCRIPT_SANDBOXING` therefore remains intentionally
+disabled in `apps/macos/project.yml` (issue #1227), and dependency `build.rs`
+files must be treated as code execution with the developer's or CI runner's
+permissions. The selected mitigation is process and release-environment
+isolation rather than relying on the Xcode script sandbox:
 
 - Dependency updates arrive through Dependabot pull requests and are reviewed
   as code before merge; `Cargo.lock` pins the exact versions that run.
@@ -323,9 +328,11 @@ with the developer's or CI runner's full permissions. Mitigations:
   only job with OIDC/attestation write permissions, and a separate `publish`
   job is the only job with `contents: write`; publishing starts only after
   attestation succeeds (issue #1462).
-- Local builds remain developer-initiated; do not run untrusted dependency
-  sources locally and keep `cargo` configured to crates.io and the reviewed
-  vendored forks listed below.
+- Local builds remain developer-initiated. Review `Cargo.lock` and vendored
+  dependency changes before building, do not run untrusted dependency sources
+  locally, keep `cargo` configured to crates.io and the reviewed vendored
+  forks listed below, and avoid building unreviewed dependency updates on a
+  machine that holds unrelated signing credentials or production secrets.
 
 ### Software Bill of Materials (SBOM)
 

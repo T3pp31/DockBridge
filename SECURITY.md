@@ -53,3 +53,6 @@ Full details live in [`docs/security.md`](docs/security.md).
 
 - `known_hosts.json` is owner-only (`0600`); a drifted permission prevents the
   app from trusting hosts until repaired from Settings.
+- Xcode preBuild scripts can execute Cargo dependency build scripts with the
+  local user's permissions. Release signing secrets are isolated from those
+  scripts; local dependency updates must be reviewed before building.

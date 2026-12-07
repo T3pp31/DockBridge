@@ -32,6 +32,21 @@ class ReleaseSecurityDocsTests(unittest.TestCase):
                 text = (ROOT / name).read_text(encoding="utf-8")
                 self.assertRegex(section(text, headings[0]), rf"\[[^\]]+\]\({re.escape(POLICY)}\)")
 
+
+    def test_dependency_build_script_exception_is_documented(self):
+        canonical = (ROOT / "docs/security.md").read_text(encoding="utf-8")
+        project = (ROOT / "apps/macos/project.yml").read_text(encoding="utf-8")
+        public = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
+        macos_readme = (ROOT / "apps/macos/README.md").read_text(encoding="utf-8")
+
+        self.assertIn("ENABLE_USER_SCRIPT_SANDBOXING` therefore remains intentionally", canonical)
+        self.assertIn("zero** release secrets", canonical)
+        self.assertIn("Review `Cargo.lock` and vendored", canonical)
+        self.assertIn("ENABLE_USER_SCRIPT_SANDBOXING: NO", project)
+        self.assertIn("issue #1227", project)
+        self.assertIn("Xcode preBuild scripts can execute Cargo dependency build scripts", public)
+        self.assertIn("review dependency updates before building", macos_readme)
+
     def test_summaries_do_not_duplicate_signing_or_notarization_status(self):
         # Both affirmative and negative status claims belong only in the policy.
         # This catches the old "unsigned / not notarized" and "signed and

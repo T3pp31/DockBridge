@@ -27,7 +27,7 @@ Policy B (v0.1): commit `DockBridge/Generated/DockBridgeUniffi.swift` only. Do n
 
 1. Open the Xcode project and press Cmd+R.
 
-The DockBridge target **preBuild** phase runs `./scripts/build-rust.sh` and `./scripts/generate-uniffi.sh` on every build, so a normal Xcode build refreshes the Rust static library and local generated headers. After editing `crates/core` or `crates/uniffi`, run both scripts manually from the repository root (see [Build Rust + Swift bindings](#build-rust--swift-bindings)) before building or committing—this is faster to debug and ensures binding diffs are visible.
+The DockBridge target **preBuild** phase runs `./scripts/build-rust.sh` and `./scripts/generate-uniffi.sh` on every build, so a normal Xcode build refreshes the Rust static library and local generated headers. These scripts can execute Cargo dependency build scripts with the local user's permissions; review dependency updates before building and do not build unreviewed updates on a machine holding unrelated signing credentials or production secrets (see `docs/security.md`). After editing `crates/core` or `crates/uniffi`, run both scripts manually from the repository root (see [Build Rust + Swift bindings](#build-rust--swift-bindings)) before building or committing—this is faster to debug and ensures binding diffs are visible.
 
 ### When the Rust API changes
 
