@@ -49,7 +49,9 @@ jobs:
 
       - name: Resolve Xcode version
         id: xcode-version
-        run: echo "version=$(bash scripts/release-config.sh xcode_version)" >> "$GITHUB_OUTPUT"
+        run: |
+          version="$(bash scripts/release-config.sh xcode_version)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Pin Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90  # v1.7.0
@@ -165,7 +167,9 @@ jobs:
 
       - name: Resolve Xcode version
         id: xcode-version
-        run: echo "version=$(bash scripts/release-config.sh xcode_version)" >> "$GITHUB_OUTPUT"
+        run: |
+          version="$(bash scripts/release-config.sh xcode_version)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Pin Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90  # v1.7.0
@@ -335,7 +339,9 @@ jobs:
 
       - name: Resolve Xcode version
         id: xcode-version
-        run: echo "version=$(bash scripts/release-config.sh xcode_version)" >> "$GITHUB_OUTPUT"
+        run: |
+          version="$(bash scripts/release-config.sh xcode_version)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Pin Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90  # v1.7.0
