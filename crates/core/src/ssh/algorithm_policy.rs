@@ -45,22 +45,8 @@ static ALLOWED_HOST_KEY: std::sync::LazyLock<Vec<Algorithm>> = std::sync::LazyLo
         Algorithm::Rsa {
             hash: Some(HashAlg::Sha256),
         },
-        // OpenSSH host-certificate algorithms (issue #797). These come after raw
-        // key types so servers that accept both prefer the simpler names.
-        host_certificate_algorithm("ssh-ed25519-cert-v01@openssh.com"),
-        host_certificate_algorithm("ecdsa-sha2-nistp256-cert-v01@openssh.com"),
-        host_certificate_algorithm("ecdsa-sha2-nistp384-cert-v01@openssh.com"),
-        host_certificate_algorithm("ecdsa-sha2-nistp521-cert-v01@openssh.com"),
-        host_certificate_algorithm("rsa-sha2-512-cert-v01@openssh.com"),
-        host_certificate_algorithm("rsa-sha2-256-cert-v01@openssh.com"),
     ]
 });
-
-/// Wraps an OpenSSH certificate name in `Algorithm::Other` so russh sends
-/// the literal `*-cert-v01@openssh.com` string in KEXINIT (issue #797).
-fn host_certificate_algorithm(id: &str) -> Algorithm {
-    Algorithm::Other(ssh_key::AlgorithmName::new(id).expect("valid algorithm id"))
-}
 
 const ALLOWED_CIPHER: &[cipher::Name] = &[
     cipher::CHACHA20_POLY1305,
@@ -241,13 +227,23 @@ mod tests {
             "ecdsa-sha2-nistp521",
             "rsa-sha2-512",
             "rsa-sha2-256",
-            "ssh-ed25519-cert-v01@openssh.com",
         ] {
             assert!(
                 host_key_names.iter().any(|name| name == expected),
                 "expected host key `{expected}`, got {host_key_names:?}"
             );
         }
+
+        assert!(
+            host_key_names
+                .iter()
+                .all(|name| !name.ends_with("-cert-v01@openssh.com")),
+            "host certificate algorithms must not be advertised: {host_key_names:?}"
+        );
+        assert!(
+            preferred.host_key_certificates.is_empty(),
+            "host certificate trust is not implemented; certificate negotiation must stay disabled"
+        );
 
         let compression_names: Vec<&str> =
             preferred.compression.iter().map(AsRef::as_ref).collect();
