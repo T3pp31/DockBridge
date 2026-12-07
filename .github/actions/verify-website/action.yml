@@ -1,0 +1,13 @@
+name: Verify website
+description: Run the offline website download and install instruction checks.
+
+runs:
+  using: "composite"
+  steps:
+    - name: Test website download behavior (offline)
+      shell: bash
+      run: node --test scripts/test-website-download.cjs
+
+    - name: Test website install instructions
+      shell: bash
+      run: python3 scripts/test-website-install.py
