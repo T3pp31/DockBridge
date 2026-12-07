@@ -44,7 +44,7 @@ russh-sftp = { package = "bssh-russh-sftp", version = "=2.4.0" }
 # `cargo-metadata` is only needed by bindgen's CLI; the build script uses the
 # dedicated `build` feature below without pulling cargo_metadata into the
 # library dependency graph.
-uniffi = { version = "0.32", default-features = false }
+uniffi = { version = "0.33", default-features = false }
 
 # Local copy of the bssh-russh-sftp fork that additionally implements the
 # posix-rename@openssh.com extension (atomic Replace uploads on OpenSSH).
