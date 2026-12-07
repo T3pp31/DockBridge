@@ -4226,7 +4226,7 @@ mod tests {
     #[test]
     fn merge_openssh_on_connect_skips_unparseable_lines_and_continues() {
         // Given: merge enabled, an OpenSSH file with one unparseable line
-        //        (tab-separated, which ssh-key rejects) plus one valid line
+        //        plus one valid line
         // When: merge_openssh_on_connect is called
         // Then: the valid line is imported, the bad line is counted as skipped,
         //       and no error is returned
@@ -4237,7 +4237,7 @@ mod tests {
         let openssh_path = dir.path().join("known_hosts");
         write_test_file_mode_0600(
             &openssh_path,
-            format!("bad.line\t{openssh_key}\nexample.com {openssh_key}\n"),
+            format!("bad.line ssh-ed25519 AAAA\nexample.com {openssh_key}\n"),
         );
 
         let mut manager = KnownHostsManager::load(&path).unwrap();

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Upgrade `russh` to 0.66.1 and `ssh-key` to 0.7.0-rc.13 so the SSH dependency
+  graph uses fixed `rsa 0.10.0` instead of vulnerable 0.10.0-rc.18; the upgrade
+  also removes the obsolete transitive `chrono` dependency (#1477).
 - Update `curve25519-dalek` to 5.1.0, resolving RUSTSEC-2026-0620 in the
   AVX-512 backend used through the SSH dependency graph (#1458).
 - Run the localization, UI/UX tracking, and Settings scene guard script tests
