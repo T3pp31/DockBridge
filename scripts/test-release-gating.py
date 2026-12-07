@@ -23,6 +23,30 @@ def jobs(text):
     return {parts[i]: parts[i + 1] for i in range(1, len(parts), 2)}
 
 
+def permissions(job_text):
+    inline = re.search(r"(?m)^    permissions:[ \t]*(\S+)[ \t]*$", job_text)
+    if inline:
+        return {"*": inline.group(1)}
+    match = re.search(r"(?ms)^    permissions:\n(.*?)(?=^    (?:steps|outputs):|\Z)", job_text)
+    if match is None:
+        return None
+    return dict(re.findall(r"(?m)^      ([A-Za-z-]+): (\S+)$", match.group(1)))
+
+
+def block_lines(job_text, key):
+    match = re.search(rf"(?ms)^          {re.escape(key)}: \|\n((?:^            [^\n]+\n)+)", job_text)
+    if match is None:
+        raise AssertionError(f"block scalar {key!r} not found")
+    return [line.strip() for line in match.group(1).splitlines() if line.strip()]
+
+
+def needs_line(job_text):
+    match = re.search(r"(?m)^    needs: (.+)$", job_text)
+    if match is None:
+        raise AssertionError("needs not found")
+    return match.group(1)
+
+
 def step(job_text, name, indent="      "):
     match = re.search(
         rf"(?ms)^{indent}- name: {re.escape(name)}\n.*?(?=^{indent}- name: |\Z)", job_text
@@ -127,12 +151,69 @@ class ReleaseGatingTests(unittest.TestCase):
     def test_rust_test_command_matches_ci(self):
         self.assertIn("run: cargo test --workspace --all-targets", self.ci["macos"])
 
-    def test_publish_permissions_only_on_release_job(self):
-        for perm in ("contents: write", "id-token: write", "attestations: write"):
-            with self.subTest(permission=perm):
-                self.assertNotIn(perm, self.release["test"])
-                self.assertNotIn(perm, self.release["build"])
-                self.assertIn(perm, self.release["release"])
+    def test_publish_and_attestation_permissions_are_scoped(self):
+        expected = {
+            "test": {"contents": "read"},
+            "build": {"contents": "read"},
+            "release": {"contents": "read"},
+            "attest": {"id-token": "write", "attestations": "write"},
+            "publish": {"contents": "write"},
+        }
+        for job, expected_permissions in expected.items():
+            with self.subTest(job=job):
+                self.assertEqual(permissions(self.release[job]), expected_permissions)
+
+    def test_attestation_is_isolated_from_signing_and_publishing(self):
+        # Issue #1462: the signing script must not run in a job that can mint
+        # OIDC tokens, and publishing must wait for the separate attestation job.
+        release_job = self.release["release"]
+        self.assertNotIn("actions/attest-build-provenance", release_job)
+        self.assertNotIn("softprops/action-gh-release", release_job)
+        self.assertIn("name: signed-release-artifacts", release_job)
+
+        attest_job = self.release["attest"]
+        for dependency in ("release", "build"):
+            self.assertRegex(needs_line(attest_job), rf"\b{dependency}\b")
+        self.assertIn("actions/attest-build-provenance", attest_job)
+        self.assertNotIn("package-macos-release.sh", attest_job)
+        self.assertNotIn("actions/checkout", attest_job)
+        self.assertNotIn("\n        run:", attest_job)
+
+        publish_job = self.release["publish"]
+        for dependency in ("attest", "build"):
+            self.assertRegex(needs_line(publish_job), rf"\b{dependency}\b")
+        self.assertIn("softprops/action-gh-release", publish_job)
+        self.assertNotIn("package-macos-release.sh", publish_job)
+        self.assertNotIn("actions/checkout", publish_job)
+        self.assertNotIn("\n        run:", publish_job)
+
+    def test_attested_and_published_artifact_lists_cannot_drift(self):
+        attested = [
+            "${{ needs.build.outputs.dmg }}",
+            "${{ needs.build.outputs.cli }}",
+            "${{ needs.build.outputs.sbom }}",
+        ]
+        published = [
+            "${{ needs.build.outputs.dmg }}",
+            "${{ needs.build.outputs.sha256 }}",
+            "${{ needs.build.outputs.cli }}",
+            "${{ needs.build.outputs.cli_sha256 }}",
+            "${{ needs.build.outputs.sbom }}",
+            "${{ needs.build.outputs.sbom_sha256 }}",
+        ]
+        self.assertEqual(block_lines(self.release["attest"], "subject-path"), attested)
+        self.assertEqual(block_lines(self.release["publish"], "files"), published)
+        self.assertEqual(
+            block_lines(self.release["release"], "path"),
+            ["dist/release-notes.md", *published],
+        )
+
+        # The download jobs unpack signed-release-artifacts into dist/. The
+        # upload paths therefore must all stay under dist/ through the build
+        # outputs that produce them.
+        for output in ("dmg", "sha256", "cli", "cli_sha256", "sbom", "sbom_sha256"):
+            with self.subTest(output=output):
+                self.assertIn(f'echo "{output}=dist/', self.release["build"])
 
     def test_build_job_isolates_cargo_and_xcode_from_release_secrets(self):
         # Issue #1227: Rust/Cargo/Xcode builds must run on a separate runner
