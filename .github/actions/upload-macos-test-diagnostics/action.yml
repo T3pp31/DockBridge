@@ -1,6 +1,11 @@
 name: Upload macOS test diagnostics
 description: Summarize failed macOS XCTest cases and upload raw logs and .xcresult bundles after a test failure or timeout.
 
+inputs:
+  artifact_prefix:
+    description: Shared path prefix for test logs and .xcresult bundles, without the trailing attempt number or extension
+    required: true
+
 runs:
   using: "composite"
   steps:
@@ -8,9 +13,11 @@ runs:
     # with the runner, leaving no record of where the tests got to (issue #266).
     - name: List failed tests from xcresult
       shell: bash
+      env:
+        XCODEBUILD_TEST_ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
       run: |
         set -u
-        for xcresult in /tmp/xcodebuild-test-attempt-*.xcresult; do
+        for xcresult in "$XCODEBUILD_TEST_ARTIFACT_PREFIX"-*.xcresult; do
           [ -d "$xcresult" ] || continue
           echo "::group::Failed tests in ${xcresult}"
           xcrun xcresulttool get test-results summary --path "$xcresult" --format json 2>/dev/null \
@@ -24,9 +31,9 @@ runs:
       with:
         name: macos-test-artifacts
         path: |
-          /tmp/xcodebuild-test-attempt-*.log
-          /tmp/xcodebuild-test-attempt-*.xcresult
-        if-no-files-found: ignore
+          ${{ inputs.artifact_prefix }}-*.log
+          ${{ inputs.artifact_prefix }}-*.xcresult
+        if-no-files-found: error
         retention-days: 14
         # .xcresult bundles are already compressed internally; re-compressing
         # them is wasted CPU. The plain-text logs are small, so leaving them

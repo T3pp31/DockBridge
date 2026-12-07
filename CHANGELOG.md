@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Update `curve25519-dalek` to 5.1.0, resolving RUSTSEC-2026-0620 in the
+  AVX-512 backend used through the SSH dependency graph (#1458).
 - Run the localization, UI/UX tracking, and Settings scene guard script tests
   in CI so regressions in their verification logic fail the build (#1366).
 - Replace `chrono` with `time` in the vendored `bssh-russh-sftp` fork, since

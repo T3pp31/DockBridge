@@ -6,7 +6,7 @@
 - [ ] `cargo test --workspace`
 - [ ] `cargo fmt --all -- --check`
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings`
-- [ ] `xcodebuild -scheme DockBridge -destination 'platform=macOS' build test`（macOS / Swift 変更時）
+- [ ] `xcodebuild -scheme DockBridge -destination 'platform=macOS' build-for-testing` と `xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building`（macOS / Swift 変更時。CI の run-macos-tests action と同じ分割手順）
 - [ ] `./scripts/generate-uniffi.sh`（UniFFI 境界を変更した場合。生成物の差分もコミット）
 - [ ] `./scripts/e2e-verify.sh`（該当する場合）
 - [ ] CHANGELOG.md の `[Unreleased]` を更新（ユーザーに見える変更）

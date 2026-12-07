@@ -19,10 +19,6 @@ concurrency:
 
 permissions: {}
 
-env:
-  # Single source for the Xcode version used by the test and release jobs.
-  XCODE_VERSION: '16.4'
-
 jobs:
   # Gate publishing on the same test suites CI runs. A tag push does not run
   # ci.yml (it only triggers on main/pull_request), so without this job a
@@ -33,6 +29,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    env:
+      MACOS_TEST_ARTIFACT_PREFIX: /tmp/dockbridge-macos-test-attempt
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -51,13 +49,21 @@ jobs:
       - name: Guard Settings scene state wiring
         run: python3 scripts/test-settings-scene.py
 
+      - name: Resolve Xcode version
+        id: xcode-version
+        run: |
+          version="$(bash scripts/release-config.sh xcode_version)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
       - name: Pin Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90  # v1.7.0
         with:
-          xcode-version: ${{ env.XCODE_VERSION }}
+          xcode-version: ${{ steps.xcode-version.outputs.version }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87  # stable (tag via rust-toolchain.toml)
+        with:
+          components: rustfmt, clippy
 
       - name: Cache Rust
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
@@ -65,8 +71,19 @@ jobs:
           shared-key: release-test
           cache-bin: false
 
-      - name: Test Rust workspace (all targets)
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test workspace (all targets)
         run: cargo test --workspace --all-targets
+
+      - name: Test vendored SFTP crate and hardened CLI feature
+        run: |
+          cargo test -p bssh-russh-sftp --lib
+          cargo test -p dockbridge-cli --features disable-cli-password
 
       - name: Build Rust static library
         run: ./scripts/build-rust.sh "" debug
@@ -114,12 +131,16 @@ jobs:
       - name: Build and test macOS app
         timeout-minutes: 33
         uses: ./.github/actions/run-macos-tests
+        with:
+          artifact_prefix: ${{ env.MACOS_TEST_ARTIFACT_PREFIX }}
 
       # Keep diagnostics outside the timed-out composite step so a step timeout
       # or Verify macOS test result counts failure still uploads logs/.xcresult (#266).
       - name: Upload macOS test diagnostics
         if: failure()
         uses: ./.github/actions/upload-macos-test-diagnostics
+        with:
+          artifact_prefix: ${{ env.MACOS_TEST_ARTIFACT_PREFIX }}
 
   build:
     # Build all Rust binaries, unsigned macOS app, and SBOM in an isolated job
@@ -150,10 +171,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Resolve Xcode version
+        id: xcode-version
+        run: |
+          version="$(bash scripts/release-config.sh xcode_version)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
       - name: Pin Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90  # v1.7.0
         with:
-          xcode-version: ${{ env.XCODE_VERSION }}
+          xcode-version: ${{ steps.xcode-version.outputs.version }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87  # stable (tag via rust-toolchain.toml)
@@ -300,26 +327,32 @@ jobs:
           retention-days: 1
 
   release:
-    # Sign, notarize, package DMG, attest, and publish on a clean runner that
-    # never executes Cargo, dependency build scripts, or Xcode builds (issue #1227).
-    name: Sign, notarize, and publish release
+    # Sign, notarize, package the DMG, and stage signed artifacts on a clean
+    # runner that never executes Cargo, dependency build scripts, or Xcode
+    # builds (issue #1227). This job deliberately has no OIDC or release-write
+    # permission because it executes the packaging script (issue #1462).
+    name: Sign, notarize, and stage release
     needs: [test, build]
     runs-on: macos-15
     timeout-minutes: 45
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
+      - name: Resolve Xcode version
+        id: xcode-version
+        run: |
+          version="$(bash scripts/release-config.sh xcode_version)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
       - name: Pin Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90  # v1.7.0
         with:
-          xcode-version: ${{ env.XCODE_VERSION }}
+          xcode-version: ${{ steps.xcode-version.outputs.version }}
 
       - name: Download unsigned release build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
@@ -394,6 +427,39 @@ jobs:
           SIGN_AND_NOTARIZE: "true"
         run: ./scripts/package-macos-release.sh
 
+      - name: Upload signed release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: signed-release-artifacts
+          path: |
+            dist/release-notes.md
+            ${{ needs.build.outputs.dmg }}
+            ${{ needs.build.outputs.sha256 }}
+            ${{ needs.build.outputs.cli }}
+            ${{ needs.build.outputs.cli_sha256 }}
+            ${{ needs.build.outputs.sbom }}
+            ${{ needs.build.outputs.sbom_sha256 }}
+          if-no-files-found: error
+          retention-days: 1
+
+  attest:
+    # Only this small, script-free job can mint OIDC tokens and write
+    # attestations. It handles the signed artifacts as data and never runs the
+    # signing or packaging scripts (issue #1462).
+    name: Attest release artifacts
+    needs: [release, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download signed release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: signed-release-artifacts
+          path: dist
+
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
@@ -402,8 +468,25 @@ jobs:
             ${{ needs.build.outputs.cli }}
             ${{ needs.build.outputs.sbom }}
 
+  publish:
+    # Publishing is separate from signing so the packaging script never has
+    # access to a repository-write token. This job only downloads staged files
+    # and calls the release API after attestation succeeds (issue #1462).
+    name: Publish GitHub release
+    needs: [attest, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - name: Download signed release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: signed-release-artifacts
+          path: dist
+
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3  # v3.0.4
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60  # v3.0.5
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', needs.build.outputs.version) || github.ref_name }}
           target_commitish: ${{ github.sha }}
