@@ -49,9 +49,6 @@ final class ConnectionStore: @unchecked Sendable {
     /// to hold it, and public methods that take it must never be called while
     /// it is held. Trust-store calls are made outside this lock where possible.
     private let mutationLock = NSLock()
-    /// Clock used to stamp legacy-migration backups. Injectable so tests can
-    /// force same-second backup name collisions.
-    var backupClock: () -> Date = { Date() }
     private let fileName = "profiles.json"
 
     init(
@@ -90,8 +87,8 @@ final class ConnectionStore: @unchecked Sendable {
     }
 
     func loadProfilesWithEndpointCheck() throws -> ProfileLoadResult {
-        // A legacy plaintext store is migrated (backed up and rewritten) on
-        // read, so reads must serialize with upsert/delete too; otherwise a
+        // A legacy plaintext store is migrated to encrypted storage on read,
+        // so reads must serialize with upsert/delete too; otherwise a
         // concurrent mutation can be overwritten by the migration write
         // (issue #1149). Reading may also persist refreshed private-key
         // bookmarks (issue #1146), so that write needs the same serialization.
@@ -260,6 +257,7 @@ final class ConnectionStore: @unchecked Sendable {
                         )
                     }
                 }
+                try removeLegacyPlaintextBackups()
                 return profiles
             } catch let error as ProfileEncryptionError {
                 switch error {
@@ -280,10 +278,6 @@ final class ConnectionStore: @unchecked Sendable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         if let legacyProfiles = try? decoder.decode([ConnectionProfile].self, from: data) {
-            // Keep a timestamped backup before the one-way legacy -> encrypted
-            // migration so the plaintext is recoverable if the master key is
-            // later lost.
-            try backupProfilesFileIfPresent()
             // Refresh stale private-key bookmarks before the one-way migration
             // so the encrypted store starts with usable bookmark data
             // (issue #1146).
@@ -303,6 +297,11 @@ final class ConnectionStore: @unchecked Sendable {
             } catch {
                 throw ConnectionStoreError.writeFailed(error.localizedDescription)
             }
+            do {
+                try removeLegacyPlaintextBackups()
+            } catch {
+                throw ConnectionStoreError.writeFailed(error.localizedDescription)
+            }
             return stored.map { $0.toConnectionProfile() }
         }
 
@@ -311,34 +310,18 @@ final class ConnectionStore: @unchecked Sendable {
         )
     }
 
-    /// Copies `profiles.json` to `profiles.json.bak-<timestamp>` when the file
-    /// exists. Used before the legacy plaintext → encrypted migration.
-    private func backupProfilesFileIfPresent() throws {
-        let url = profilesURL
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        // Colon and '+' are both replaced so the stamp stays filesystem-safe
-        // on every platform (offset renders as e.g. `+09-00` otherwise).
-        let stamp = formatter.string(from: backupClock())
-            .replacingOccurrences(of: ":", with: "-")
-            .replacingOccurrences(of: "+", with: "-")
-        let directory = url.deletingLastPathComponent()
-        var backup = directory.appendingPathComponent(
-            "profiles.json.bak-\(stamp)",
-            isDirectory: false
-        )
-        // Two migrations within the same second would collide on the stamp and
-        // fail with fileExists; add a suffix until the name is free.
-        var suffix = 1
-        while FileManager.default.fileExists(atPath: backup.path) {
-            backup = directory.appendingPathComponent(
-                "profiles.json.bak-\(stamp)-\(suffix)",
-                isDirectory: false
-            )
-            suffix += 1
+    /// Removes plaintext migration backups created by earlier releases after
+    /// the encrypted store is readable. These files are app-owned recovery
+    /// artifacts; keeping them would bypass the encrypted-store guarantee.
+    /// The caller must hold `mutationLock`.
+    private func removeLegacyPlaintextBackups() throws {
+        let directory = profilesBaseDirectory
+        guard FileManager.default.fileExists(atPath: directory.path) else { return }
+        let backupNames = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            .filter { $0.hasPrefix("profiles.json.bak-") }
+        for name in backupNames {
+            try FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
-        try FileManager.default.copyItem(at: url, to: backup)
     }
 
     private func writeEncryptedProfiles(

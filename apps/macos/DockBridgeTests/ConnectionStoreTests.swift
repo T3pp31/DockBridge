@@ -491,9 +491,9 @@ final class ConnectionStoreTests: XCTestCase {
         XCTAssertTrue(onDisk.contains(EncryptedProfilesEnvelope.formatIdentifier))
     }
 
-    func testConcurrentLegacyMigrationBacksUpWithoutColliding() throws {
-        // Given: a legacy plaintext store and many concurrent readers, all of
-        // which may enter the one-way migration in the same second
+    func testConcurrentLegacyMigrationLeavesNoPlaintextBackup() throws {
+        // Given: a legacy plaintext store and many concurrent readers that may
+        // enter the one-way migration together
         let profileID = UUID()
         let legacyJSON = """
         [{"id": "\(profileID.uuidString)", "name": "Legacy",
@@ -519,8 +519,8 @@ final class ConnectionStoreTests: XCTestCase {
             }
         }
 
-        // Then: no reader fails on a backup-name collision and the store is
-        // migrated exactly once.
+        // Then: every reader succeeds, the store is migrated exactly once,
+        // and no plaintext migration backup remains.
         XCTAssertEqual(errors.values, [])
         let onDisk = try String(contentsOf: URL(fileURLWithPath: storeProfilesPath), encoding: .utf8)
         XCTAssertTrue(onDisk.contains(EncryptedProfilesEnvelope.formatIdentifier))
@@ -528,7 +528,7 @@ final class ConnectionStoreTests: XCTestCase {
         let backups = try FileManager.default
             .contentsOfDirectory(atPath: baseDirectory.path)
             .filter { $0.hasPrefix("profiles.json.bak-") }
-        XCTAssertEqual(backups.count, 1)
+        XCTAssertTrue(backups.isEmpty)
     }
 
     func testLegacyMigrationDoesNotLoseConcurrentUpsertsOrDeletes() throws {
@@ -580,39 +580,60 @@ final class ConnectionStoreTests: XCTestCase {
         XCTAssertFalse(onDisk.contains("legacy.example.com"))
     }
 
-    func testLegacyMigrationBackupAddsSuffixOnSameSecondCollision() throws {
-        // Given: a fixed clock so two migrations produce the same stamp
-        let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
-        store.backupClock = { fixedDate }
+    func testLegacyMigrationDeletesExistingPlaintextBackups() throws {
+        let profileID = UUID()
         let legacyJSON = """
-        [{"id": "\(UUID().uuidString)", "name": "Legacy",
+        [{"id": "\(profileID.uuidString)", "name": "Legacy",
           "host": "legacy.example.com", "port": 22, "username": "legacy-user",
           "authType": "password"}]
         """
         try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
         let url = URL(fileURLWithPath: storeProfilesPath)
-
-        // When: the legacy store is migrated twice within the same "second"
-        for _ in 0..<2 {
-            try legacyJSON.write(to: url, atomically: true, encoding: .utf8)
-            _ = try store.loadProfiles()
+        try legacyJSON.write(to: url, atomically: true, encoding: .utf8)
+        for name in ["profiles.json.bak-old", "profiles.json.bak-older-1"] {
+            try legacyJSON.write(
+                to: baseDirectory.appendingPathComponent(name),
+                atomically: true,
+                encoding: .utf8
+            )
         }
 
-        // Then: both backups exist, the second one suffixed, and each holds
-        // the pre-migration plaintext
+        _ = try store.loadProfiles()
+
         let backups = try FileManager.default
             .contentsOfDirectory(atPath: baseDirectory.path)
             .filter { $0.hasPrefix("profiles.json.bak-") }
-            .sorted()
-        XCTAssertEqual(backups.count, 2)
-        XCTAssertEqual(backups.filter { $0.hasSuffix("-1") }.count, 1)
-        for name in backups {
-            let contents = try String(
-                contentsOf: baseDirectory.appendingPathComponent(name),
-                encoding: .utf8
-            )
-            XCTAssertEqual(contents, legacyJSON)
-        }
+        XCTAssertTrue(backups.isEmpty)
+        let onDisk = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(onDisk.contains(EncryptedProfilesEnvelope.formatIdentifier))
+        XCTAssertFalse(onDisk.contains("legacy.example.com"))
+    }
+
+    func testEncryptedStoreLoadDeletesLegacyPlaintextBackups() throws {
+        let profile = ConnectionProfile(
+            name: "Encrypted",
+            host: "encrypted.example.com",
+            username: "user",
+            authType: .password
+        )
+        try store.saveProfiles([profile])
+        let plaintextBackup = """
+        [{"id": "\(UUID().uuidString)", "name": "Legacy",
+          "host": "legacy-backup.example.com", "port": 22, "username": "legacy-user",
+          "authType": "password"}]
+        """
+        try plaintextBackup.write(
+            to: baseDirectory.appendingPathComponent("profiles.json.bak-previous-migration"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        XCTAssertEqual(try store.loadProfiles().map(\.id), [profile.id])
+
+        let backups = try FileManager.default
+            .contentsOfDirectory(atPath: baseDirectory.path)
+            .filter { $0.hasPrefix("profiles.json.bak-") }
+        XCTAssertTrue(backups.isEmpty)
     }
 
     private final class Errors: @unchecked Sendable {

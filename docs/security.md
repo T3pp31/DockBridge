@@ -161,9 +161,10 @@ DockBridge automatically upgrades legacy plaintext `profiles.json` files (pre-v0
 1. Read and decode the legacy array.
 2. Strip `privateKeyPath` from the persisted payload.
 3. Re-encrypt and atomically rewrite `profiles.json`.
-4. Leave Keychain credentials unchanged.
+4. Remove app-created plaintext `profiles.json.bak-*` migration backups once the encrypted store is readable, including backups left by older versions.
+5. Leave Keychain credentials unchanged.
 
-Operators who back up profiles must back up **both** `profiles.json` and the DockBridge Keychain items (master key and per-profile credentials).
+Operators who back up profiles must back up **both** `profiles.json` and the DockBridge Keychain items (master key and per-profile credentials). DockBridge does not keep plaintext migration backups because they would bypass this encryption model.
 
 ### Corrupt store recovery
 
