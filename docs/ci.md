@@ -76,8 +76,8 @@ Docker / SSH を使用する E2E テスト（`ManualTestPlanVerificationTests` �
 
 テストステップが失敗・ハングした場合、各 attempt のログと `.xcresult` を artifact として保存します（#266）。`tee` によりコンソールにもリアルタイム出力されます。初回とリトライは attempt 番号で区別できます。
 
-- ログ: `/tmp/xcodebuild-test-attempt-{N}.log`
-- 結果バンドル: `/tmp/xcodebuild-test-attempt-{N}.xcresult`
+- ログ: `/tmp/dockbridge-macos-test-attempt-{N}.log`
+- 結果バンドル: `/tmp/dockbridge-macos-test-attempt-{N}.xcresult`
 
 失敗時は `xcresulttool` で `.xcresult` 内の失敗テスト一覧もコンソールに出します。
 
