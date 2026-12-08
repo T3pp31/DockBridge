@@ -209,10 +209,13 @@ impl TransferManager {
             self.restore_removed_task(task, overwrite_policy);
             return Err(TransferError::TaskStillRunning { task_id });
         }
-        // The cancellation token is *not* removed here: it is removed by
-        // `finalize_task_result` when the original future completes. Removing
-        // it early would let the still-running transfer (which checks the
-        // captured clone) be revived by a re-issued id lookup.
+        // Once the original future has settled, its cancellation token cannot
+        // belong to a live transfer. Remove any stale entry left by a task that
+        // was cancelled before it started; captured clones still retain their
+        // cancellation state independently of this map.
+        if let Ok(mut tokens) = self.cancellation_tokens.lock() {
+            tokens.remove(&task_id);
+        }
 
         match task.direction {
             TransferDirection::Upload => {
@@ -1310,6 +1313,7 @@ impl TransferManager {
         tokio::time::timeout(delay, cancellation.cancelled())
             .await
             .is_ok()
+            || cancellation.is_cancelled()
     }
 
     async fn run_download_with_retries(
@@ -1677,10 +1681,11 @@ mod tests {
         // Given: a task with a registered cancellation token
         let manager = TransferManager::new(&AppConfig::default());
         manager.register_cancellation_token(21);
-        manager.request_cancellation(21);
 
-        // A running transfer captures the token once (issue #307).
+        // A running transfer captures the token once (issue #307), then the
+        // manager signals cancellation through the same shared token.
         let captured = manager.cancellation_token(21);
+        manager.request_cancellation(21);
         assert!(captured.is_cancelled());
 
         // When: the task becomes terminal and the map entry is removed
@@ -1709,6 +1714,38 @@ mod tests {
         manager.remove_cancellation_token(22);
 
         assert!(manager.sleep_backoff(captured, 1).await);
+    }
+
+    #[tokio::test]
+    async fn sleep_backoff_wakes_when_cancelled_during_wait() {
+        let mut manager = TransferManager::new(&AppConfig::default());
+        manager.backoff_override_ms = Some(60_000);
+        let cancellation = CancellationToken::new();
+
+        let backoff = manager.sleep_backoff(cancellation.clone(), 1);
+        let backoff_started = &manager.backoff_started;
+        let cancel_during_wait = {
+            let cancellation = cancellation.clone();
+            async move {
+                backoff_started.notified().await;
+                cancellation.cancel();
+            }
+        };
+        let (cancelled, ()) = tokio::time::timeout(Duration::from_secs(1), async {
+            tokio::join!(backoff, cancel_during_wait)
+        })
+        .await
+        .expect("cancellation must interrupt the 60-second backoff");
+
+        assert!(cancelled);
+    }
+
+    #[tokio::test]
+    async fn sleep_backoff_returns_false_when_not_cancelled() {
+        let mut manager = TransferManager::new(&AppConfig::default());
+        manager.backoff_override_ms = Some(0);
+
+        assert!(!manager.sleep_backoff(CancellationToken::new(), 1).await);
     }
 
     #[test]
@@ -3001,6 +3038,55 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn retry_transfer_after_pending_cancellation_uses_fresh_uncancelled_task() {
+        let server = TestSftpServer::start().await;
+        let session = server.connect_session().await;
+        let manager = TransferManager::new(&AppConfig::default());
+        let local_dir = tempfile::tempdir().unwrap();
+        let local_path = local_dir.path().join("retry-pending.txt");
+        tokio::fs::write(&local_path, b"retry payload")
+            .await
+            .unwrap();
+
+        let prepared = manager
+            .prepare_upload_entry_for_session_with_policy(
+                &session,
+                42,
+                &local_path,
+                "/target",
+                TransferOverwritePolicy::Replace,
+            )
+            .await
+            .unwrap();
+        let original_id = prepared.tasks[0].id;
+        manager.cancel_transfer(original_id).unwrap();
+        assert!(manager.is_cancelled(original_id));
+
+        let retried = manager
+            .retry_transfer(&session, original_id)
+            .await
+            .expect("retrying a pending cancellation must start a fresh transfer");
+
+        assert_ne!(retried.id, original_id);
+        assert!(matches!(retried.status, TransferStatus::Completed));
+        assert!(!manager.is_cancelled(retried.id));
+        assert!(
+            !manager
+                .cancellation_tokens
+                .lock()
+                .unwrap()
+                .contains_key(&original_id),
+            "the stale token for the cancelled pending task must be removed"
+        );
+        assert_eq!(
+            tokio::fs::read(server.root.join("target/retry-pending.txt"))
+                .await
+                .unwrap(),
+            b"retry payload"
+        );
     }
 
     #[tokio::test]

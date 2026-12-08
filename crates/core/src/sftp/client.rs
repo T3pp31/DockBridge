@@ -3049,6 +3049,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pipelinable_writer_rejects_new_write_after_cancellation() {
+        let local_dir = tempfile::tempdir().unwrap();
+        let local_path = local_dir.path().join("writer-cancelled");
+        let writer_file = tokio::fs::File::create(&local_path).await.unwrap();
+        let cancellation = CancellationToken::new();
+        let progress_calls = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let progress_calls_in_callback = Arc::clone(&progress_calls);
+        let mut on_progress = move |_| {
+            progress_calls_in_callback.fetch_add(1, Ordering::Relaxed);
+        };
+        let mut writer =
+            PipelinableTransferWriter::new(writer_file, cancellation.clone(), &mut on_progress);
+        cancellation.cancel();
+
+        let err = writer
+            .write_all(b"payload")
+            .await
+            .expect_err("a cancelled writer must reject new write buffers");
+
+        assert!(writer.cancelled);
+        assert!(
+            err.to_string().contains("transfer was cancelled"),
+            "unexpected error: {err}"
+        );
+        assert_eq!(progress_calls.load(Ordering::Relaxed), 0);
+        assert_eq!(writer.transferred, 0);
+        assert_eq!(tokio::fs::read(&local_path).await.unwrap(), b"");
+    }
+
+    #[tokio::test]
     async fn download_cancellable_clamps_zero_pipeline_depth_and_succeeds() {
         // Issue #839 F47: production `download_cancellable` clamps pipeline_depth=0
         // to the minimum valid depth instead of failing.
