@@ -67,7 +67,7 @@ struct ConnectionListView: View {
                 String(localized: "Connection endpoint changed"),
                 isPresented: $viewModel.showEndpointChangeWarning,
                 presenting: viewModel.pendingEndpointChange
-            ) { change in
+            ) { _ in
                 Button(String(localized: "Restore Previous"), role: .cancel) {
                     viewModel.restoreTrustedEndpoint()
                 }

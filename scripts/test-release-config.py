@@ -12,7 +12,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 KEYS = (
     "version", "app_name", "asset_name_template", "cli_name_template",
     "sbom_name_template", "cargo_cyclonedx_version", "xcode_version",
-    "xcodegen_version", "xcodegen_sha256",
+    "xcodegen_version", "xcodegen_sha256", "swiftlint_version",
+    "swiftlint_linux_sha256",
 )
 CONFIG = '''[release]
 version = "1.2.3"
@@ -24,6 +25,8 @@ cargo_cyclonedx_version = "0.5.9"
 xcode_version = "16.4"
 xcodegen_version = "2.45.4"
 xcodegen_sha256 = "''' + "a" * 64 + '''"
+swiftlint_version = "0.62.2"
+swiftlint_linux_sha256 = "''' + "b" * 64 + '''"
 '''
 
 
@@ -314,6 +317,28 @@ class ReleaseConfigTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(f"Invalid {key}", result.stdout)
                     self.assertEqual(self.output.read_text(), "")
+
+
+    def test_swiftlint_validation_still_precedes_download(self):
+        # Stop unconditionally at curl; these tests never download or install tools.
+        self.env.update(RUNNER_TEMP=str(self.root), GITHUB_PATH=str(self.output))
+        preamble = 'curl() { echo download > "$GITHUB_OUTPUT"; return 99; }\n'
+        self.output.write_text("")
+        self.config.write_text(CONFIG)
+        result = self.run_step("ci.yml", "Install pinned SwiftLint", preamble=preamble)
+        self.assertEqual(result.returncode, 99, result.stdout + result.stderr)
+        self.assertEqual(self.output.read_text(), "download\n")
+        for key in ("swiftlint_version", "swiftlint_linux_sha256"):
+            with self.subTest(key=key):
+                self.output.write_text("")
+                self.config.write_text(re.sub(
+                    rf'^{key} = .*$', f'{key} = "invalid"', CONFIG, flags=re.MULTILINE))
+                result = self.run_step(
+                    "ci.yml", "Install pinned SwiftLint",
+                    preamble='curl() { echo unexpected > "$GITHUB_OUTPUT"; return 99; }\n')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"Invalid {key}", result.stdout)
+                self.assertEqual(self.output.read_text(), "")
 
     def test_workflows_use_shared_reader(self):
         used_keys = set()
