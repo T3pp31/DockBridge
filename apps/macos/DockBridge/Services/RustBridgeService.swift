@@ -519,6 +519,8 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         _ operation: @escaping @Sendable (any DockBridgeClientProtocol, UInt64) throws -> T
     ) async throws -> T {
         try await runOnBridgeAsync { client, sessionId in
+            // Synchronous UniFFI methods park the calling thread on Rust's
+            // block_on, so they must stay off the caller's executor (issue #286).
             try await Task.detached(priority: .userInitiated) {
                 try operation(client, sessionId)
             }.value

@@ -286,6 +286,10 @@ pub trait HostKeyHandler: Send + Sync {
 }
 
 /// Callback invoked when an active SSH/SFTP session is lost.
+///
+/// Implementations must not call blocking `DockBridgeClient` methods from this
+/// callback: async export paths may invoke it on a Tokio runtime thread.
+/// Dispatch UI updates or follow-up work asynchronously instead.
 #[uniffi::export(callback_interface)]
 pub trait ConnectionEventHandler: Send + Sync {
     fn on_session_disconnected(&self, session_id: u64, reason: String);
@@ -373,6 +377,10 @@ impl HostKeyPrompt for UniffiHostKeyPrompt {
 /// (issue #286). Transfer methods return immediately after enqueuing on the
 /// shared Tokio runtime, so their progress is observed via
 /// `get_transfer_queue` polling.
+///
+/// Methods exported with `async_runtime = "tokio"` (currently
+/// `list_directory`) are the exception: they do not park the calling thread
+/// and should be awaited directly rather than wrapped in a detached task.
 #[derive(uniffi::Object)]
 pub struct DockBridgeClient {
     config: AppConfig,
@@ -944,6 +952,11 @@ impl DockBridgeClient {
         self.sessions.lock().await.remove(&session_id).is_some()
     }
 
+    async fn remove_session_state_async(&self, session_id: u64) -> bool {
+        self.transfer_manager.cancel_session_transfers(session_id);
+        self.remove_session_inner(session_id).await
+    }
+
     fn notify_session_removed(&self, session_id: u64, removed: bool, notify: bool, reason: String) {
         // Removing the session claims the disconnect event, even if aborting
         // a monitor that is already running its cleanup is too late.
@@ -959,15 +972,13 @@ impl DockBridgeClient {
         notify: bool,
         reason: String,
     ) -> Result<(), DockBridgeError> {
-        self.transfer_manager.cancel_session_transfers(session_id);
-        let removed = block_on(self.remove_session_inner(session_id))?;
+        let removed = block_on(self.remove_session_state_async(session_id))?;
         self.notify_session_removed(session_id, removed, notify, reason);
         Ok(())
     }
 
     async fn remove_session_async(&self, session_id: u64, notify: bool, reason: String) {
-        self.transfer_manager.cancel_session_transfers(session_id);
-        let removed = self.remove_session_inner(session_id).await;
+        let removed = self.remove_session_state_async(session_id).await;
         self.notify_session_removed(session_id, removed, notify, reason);
     }
 
@@ -1329,6 +1340,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn list_directory_connection_lost_removes_session_and_notifies_once() {
+        let server = TestSftpServer::start().await;
+        server
+            .failures
+            .fail_opendir_connection_lost
+            .store(true, Ordering::SeqCst);
+        let handler = Arc::new(RecordingDisconnectHandler::default());
+        let client = client_with_session(server.connect_session().await, handler.clone());
+
+        let err = match client.list_directory(1, "/list".to_string()).await {
+            Ok(_) => panic!("connection-lost OPENDIR must fail the listing"),
+            Err(err) => err,
+        };
+
+        assert!(
+            err.to_string().contains("connection lost")
+                || err.to_string().contains("Connection lost"),
+            "unexpected error: {err}"
+        );
+        assert!(!client.sessions.lock().await.contains_key(&1));
+        let events = handler.events.lock().unwrap().clone();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].0, 1);
+        assert!(events[0].1.to_lowercase().contains("connection lost"));
+    }
+
+    #[tokio::test]
+    async fn list_directory_unknown_session_errors_without_cleanup() {
+        let server = TestSftpServer::start().await;
+        let handler = Arc::new(RecordingDisconnectHandler::default());
+        let client = client_with_session(server.connect_session().await, handler.clone());
+
+        let err = match client.list_directory(999, "/".to_string()).await {
+            Ok(_) => panic!("an unknown session id must fail the listing"),
+            Err(err) => err,
+        };
+
+        assert!(err.to_string().contains("session 999 not found"));
+        assert!(client.sessions.lock().await.contains_key(&1));
+        assert!(handler.events.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn async_connection_lost_result_removes_session_without_blocking_runtime() {
         let server = TestSftpServer::start().await;
         let handler = Arc::new(RecordingDisconnectHandler::default());
@@ -1352,6 +1406,49 @@ mod tests {
             *handler.events.lock().unwrap(),
             vec![(1, "connection lost during operation".to_string())]
         );
+    }
+
+    #[tokio::test]
+    async fn async_other_connection_lost_message_removes_session() {
+        let server = TestSftpServer::start().await;
+        let handler = Arc::new(RecordingDisconnectHandler::default());
+        let client = client_with_session(server.connect_session().await, handler.clone());
+
+        let result = client
+            .handle_session_result_async::<()>(
+                1,
+                Err(DockBridgeError::Other {
+                    message: "SFTP error: connection lost".to_string(),
+                }),
+            )
+            .await;
+
+        assert!(matches!(result, Err(DockBridgeError::Other { .. })));
+        assert!(!client.sessions.lock().await.contains_key(&1));
+        assert_eq!(
+            *handler.events.lock().unwrap(),
+            vec![(1, "SFTP error: connection lost".to_string())]
+        );
+    }
+
+    #[tokio::test]
+    async fn async_non_connection_error_keeps_session_without_notification() {
+        let server = TestSftpServer::start().await;
+        let handler = Arc::new(RecordingDisconnectHandler::default());
+        let client = client_with_session(server.connect_session().await, handler.clone());
+
+        let result = client
+            .handle_session_result_async::<()>(
+                1,
+                Err(DockBridgeError::Other {
+                    message: "permission denied".to_string(),
+                }),
+            )
+            .await;
+
+        assert!(matches!(result, Err(DockBridgeError::Other { .. })));
+        assert!(client.sessions.lock().await.contains_key(&1));
+        assert!(handler.events.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

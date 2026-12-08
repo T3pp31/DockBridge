@@ -620,6 +620,10 @@ fileprivate struct FfiConverterString: FfiConverter {
  * (issue #286). Transfer methods return immediately after enqueuing on the
  * shared Tokio runtime, so their progress is observed via
  * `get_transfer_queue` polling.
+ *
+ * Methods exported with `async_runtime = "tokio"` (currently
+ * `list_directory`) are the exception: they do not park the calling thread
+ * and should be awaited directly rather than wrapped in a detached task.
  */
 public protocol DockBridgeClientProtocol: AnyObject, Sendable {
     
@@ -710,6 +714,10 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
  * (issue #286). Transfer methods return immediately after enqueuing on the
  * shared Tokio runtime, so their progress is observed via
  * `get_transfer_queue` polling.
+ *
+ * Methods exported with `async_runtime = "tokio"` (currently
+ * `list_directory`) are the exception: they do not park the calling thread
+ * and should be awaited directly rather than wrapped in a detached task.
  */
 open class DockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -2462,6 +2470,10 @@ public func FfiConverterTypeTransferStatusRecord_lift(_ buf: RustBuffer) throws 
 
 /**
  * Callback invoked when an active SSH/SFTP session is lost.
+ *
+ * Implementations must not call blocking `DockBridgeClient` methods from this
+ * callback: async export paths may invoke it on a Tokio runtime thread.
+ * Dispatch UI updates or follow-up work asynchronously instead.
  */
 public protocol ConnectionEventHandler: AnyObject, Sendable {
     
