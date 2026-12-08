@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 description = "DockBridge SSH/SFTP core library"
 
+[lints]
+workspace = true
+
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true

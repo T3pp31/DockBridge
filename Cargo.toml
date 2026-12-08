@@ -13,6 +13,12 @@ rust-version = "1.91"
 license = "MIT"
 repository = "https://github.com/T3pp31/DockBridge"
 
+[workspace.lints.clippy]
+todo = "deny"
+unimplemented = "deny"
+exit = "deny"
+undocumented_unsafe_blocks = "deny"
+
 [workspace.dependencies]
 anyhow = "1"
 async-trait = "0.1"

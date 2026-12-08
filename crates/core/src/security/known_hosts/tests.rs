@@ -2635,6 +2635,7 @@ fn load_rejects_file_with_wrong_owner_when_chown_available() {
     // When: load is called
     // Then: KnownHostsReadFailed is returned
     assert_eq!(
+            // SAFETY: geteuid has no pointer inputs or memory-safety failure modes.
             unsafe { libc::geteuid() },
             0,
             "this capability-gated test must run as root so chown is exercised rather than silently skipped"

@@ -18,6 +18,9 @@ required-features = ["cli"]
 [features]
 cli = ["uniffi/cli", "uniffi/cargo-metadata"]
 
+[lints]
+workspace = true
+
 [dependencies]
 dockbridge-core = { path = "../core" }
 tokio.workspace = true

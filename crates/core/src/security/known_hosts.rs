@@ -1221,6 +1221,7 @@ fn acquire_store_lock(path: &Path) -> Result<File, SecurityError> {
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
+        // SAFETY: geteuid has no pointer inputs, ownership requirements, or memory-safety failure modes.
         let effective_uid = unsafe { libc::geteuid() };
         if metadata.uid() != effective_uid {
             return Err(SecurityError::KnownHostsWriteFailed {
@@ -1296,6 +1297,7 @@ fn backup_store_if_present(path: &Path) -> Result<Option<PathBuf>, SecurityError
                     path: path.display().to_string(),
                     message: err.to_string(),
                 })?;
+        // SAFETY: geteuid has no pointer inputs, ownership requirements, or memory-safety failure modes.
         let effective_uid = unsafe { libc::geteuid() };
         if source_metadata.uid() != effective_uid {
             return Err(SecurityError::KnownHostsReadFailed {
@@ -1369,6 +1371,7 @@ fn repair_store_permissions(path: &Path) -> Result<(), SecurityError> {
             message: "known hosts store is not a regular file".to_string(),
         });
     }
+    // SAFETY: geteuid has no pointer inputs, ownership requirements, or memory-safety failure modes.
     let effective_uid = unsafe { libc::geteuid() };
     if metadata.uid() != effective_uid {
         return Err(SecurityError::KnownHostsWriteFailed {
@@ -1759,6 +1762,7 @@ fn validate_known_hosts_fd_metadata(
         })?;
 
     let file_uid = metadata.uid();
+    // SAFETY: geteuid has no pointer inputs, ownership requirements, or memory-safety failure modes.
     let effective_uid = unsafe { libc::geteuid() };
     if file_uid != effective_uid {
         return Err(SecurityError::KnownHostsReadFailed {
