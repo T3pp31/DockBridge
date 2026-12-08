@@ -5,6 +5,7 @@ members = [
     "crates/uniffi",
     "crates/cli",
     "crates/xtask",
+    "crates/fixture",
 ]
 
 [workspace.package]
