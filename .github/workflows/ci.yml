@@ -172,7 +172,7 @@ jobs:
             --proto '=https' --tlsv1.2 \
             --output "$archive" \
             "https://github.com/realm/SwiftLint/releases/download/${version}/swiftlint_linux_amd64.zip"
-          printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check
+          printf '%s  %s\n' "$checksum" "$archive" | shasum -a 256 --check
           mkdir -p "${RUNNER_TEMP}/swiftlint-linux"
           unzip -q "$archive" -d "${RUNNER_TEMP}/swiftlint-linux"
           if [[ ! -x "${RUNNER_TEMP}/swiftlint-linux/swiftlint-static" ]]; then
