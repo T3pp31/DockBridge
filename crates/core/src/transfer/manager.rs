@@ -1,10 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use rand::RngExt as _;
+use tokio_util::sync::CancellationToken;
 
 use crate::config::{AppConfig, DirectoryWalkLimits};
 use crate::error::{RemoteStatusCode, SftpError, TransferError};
@@ -77,7 +78,7 @@ pub struct TransferManager {
     directory_walk_limits: DirectoryWalkLimits,
     tasks: Mutex<Vec<TransferTask>>,
     overwrite_policies: Mutex<HashMap<u64, TransferOverwritePolicy>>,
-    cancellation_flags: Mutex<HashMap<u64, Arc<AtomicBool>>>,
+    cancellation_tokens: Mutex<HashMap<u64, CancellationToken>>,
     /// Task ids whose transfer future has not finished yet. `retry_transfer`
     /// refuses to retry a task while it is in this set, so a cancelled task
     /// cannot be re-enqueued while its original future is still unwinding
@@ -106,7 +107,7 @@ impl TransferManager {
             directory_walk_limits: config.directory_walk_limits(),
             tasks: Mutex::new(Vec::new()),
             overwrite_policies: Mutex::new(HashMap::new()),
-            cancellation_flags: Mutex::new(HashMap::new()),
+            cancellation_tokens: Mutex::new(HashMap::new()),
             in_flight: Mutex::new(HashSet::new()),
             removed_task_ids: Mutex::new(HashSet::new()),
             #[cfg(test)]
@@ -157,7 +158,7 @@ impl TransferManager {
             .lock()
             .map_err(|_| TransferError::TaskNotFound { task_id: 0 })?;
         let mut flags = self
-            .cancellation_flags
+            .cancellation_tokens
             .lock()
             .map_err(|_| TransferError::TaskNotFound { task_id: 0 })?;
 
@@ -170,8 +171,8 @@ impl TransferManager {
             }
             flags
                 .entry(task.id)
-                .or_insert_with(|| Arc::new(AtomicBool::new(false)))
-                .store(true, Ordering::Relaxed);
+                .or_insert_with(CancellationToken::new)
+                .cancel();
             task.status = TransferStatus::Cancelled;
         }
         if let Ok(mut removed) = self.removed_task_ids.lock() {
@@ -208,10 +209,13 @@ impl TransferManager {
             self.restore_removed_task(task, overwrite_policy);
             return Err(TransferError::TaskStillRunning { task_id });
         }
-        // The cancellation flag is *not* removed here: it is removed by
-        // `finalize_task_result` when the original future completes. Removing
-        // it early would let the still-running closure (which checks the
-        // captured Arc) be revived by a re-issued id lookup.
+        // Once the original future has settled, its cancellation token cannot
+        // belong to a live transfer. Remove any stale entry left by a task that
+        // was cancelled before it started; captured clones still retain their
+        // cancellation state independently of this map.
+        if let Ok(mut tokens) = self.cancellation_tokens.lock() {
+            tokens.remove(&task_id);
+        }
 
         match task.direction {
             TransferDirection::Upload => {
@@ -321,7 +325,7 @@ impl TransferManager {
         let Ok(mut tasks) = self.tasks.lock() else {
             return;
         };
-        let Ok(mut flags) = self.cancellation_flags.lock() else {
+        let Ok(mut flags) = self.cancellation_tokens.lock() else {
             return;
         };
         let Ok(removed) = self.removed_task_ids.lock() else {
@@ -335,9 +339,7 @@ impl TransferManager {
             if removed.contains(&task.id) {
                 continue;
             }
-            flags
-                .entry(task.id)
-                .or_insert_with(|| Arc::new(AtomicBool::new(false)));
+            flags.entry(task.id).or_insert_with(CancellationToken::new);
             policies.insert(task.id, overwrite_policy);
             tasks.push(task.clone());
         }
@@ -429,45 +431,42 @@ impl TransferManager {
             .and_then(|tasks| tasks.iter().find(|task| task.id == task_id).cloned())
     }
 
-    fn register_cancellation_flag(&self, task_id: u64) {
-        if let Ok(mut flags) = self.cancellation_flags.lock() {
-            flags
-                .entry(task_id)
-                .or_insert_with(|| Arc::new(AtomicBool::new(false)));
+    fn register_cancellation_token(&self, task_id: u64) {
+        if let Ok(mut flags) = self.cancellation_tokens.lock() {
+            flags.entry(task_id).or_insert_with(CancellationToken::new);
         }
     }
 
     #[cfg(test)]
-    fn remove_cancellation_flag(&self, task_id: u64) {
-        if let Ok(mut flags) = self.cancellation_flags.lock() {
+    fn remove_cancellation_token(&self, task_id: u64) {
+        if let Ok(mut flags) = self.cancellation_tokens.lock() {
             flags.remove(&task_id);
         }
     }
 
-    /// Returns the cancellation flag Arc for a task, or a fresh uncancelled
-    /// flag when the task has not registered one. Callers should capture this
-    /// Arc once and check it directly (via [`AtomicBool::load`]) rather than
-    /// re-looking-up by id: a removed map entry would otherwise silently
-    /// revive the cancellation state (issue #307).
-    fn cancellation_flag(&self, task_id: u64) -> Arc<AtomicBool> {
-        self.cancellation_flags
+    /// Returns the cancellation token for a task, or a fresh uncancelled
+    /// token when the task has not registered one. Callers capture this clone
+    /// once rather than re-looking-up by id: a removed map entry would
+    /// otherwise silently revive the cancellation state (issue #307).
+    fn cancellation_token(&self, task_id: u64) -> CancellationToken {
+        self.cancellation_tokens
             .lock()
             .ok()
-            .and_then(|flags| flags.get(&task_id).cloned())
-            .unwrap_or_else(|| Arc::new(AtomicBool::new(false)))
+            .and_then(|tokens| tokens.get(&task_id).cloned())
+            .unwrap_or_default()
     }
 
     fn request_cancellation(&self, task_id: u64) {
-        if let Ok(mut flags) = self.cancellation_flags.lock() {
-            let flag = flags
+        if let Ok(mut tokens) = self.cancellation_tokens.lock() {
+            tokens
                 .entry(task_id)
-                .or_insert_with(|| Arc::new(AtomicBool::new(false)));
-            flag.store(true, Ordering::Relaxed);
+                .or_insert_with(CancellationToken::new)
+                .cancel();
         }
     }
 
     fn is_cancelled(&self, task_id: u64) -> bool {
-        self.cancellation_flag(task_id).load(Ordering::Relaxed)
+        self.cancellation_token(task_id).is_cancelled()
     }
 
     fn mark_in_flight(&self, task_id: u64) {
@@ -495,7 +494,7 @@ impl TransferManager {
             .lock()
             .map_err(|_| TransferError::TaskNotFound { task_id })?;
         let mut flags = self
-            .cancellation_flags
+            .cancellation_tokens
             .lock()
             .map_err(|_| TransferError::TaskNotFound { task_id })?;
         let mut in_flight = self
@@ -505,7 +504,7 @@ impl TransferManager {
 
         let was_cancelled = flags
             .get(&task_id)
-            .map(|flag| flag.load(Ordering::Relaxed))
+            .map(CancellationToken::is_cancelled)
             .unwrap_or(false);
         flags.remove(&task_id);
         in_flight.remove(&task_id);
@@ -647,7 +646,7 @@ impl TransferManager {
         if self.find_task(task_id).is_none() {
             return Err(TransferError::TaskNotFound { task_id });
         }
-        self.register_cancellation_flag(task_id);
+        self.register_cancellation_token(task_id);
         self.mark_in_flight(task_id);
         self.update_task_status(task_id, TransferStatus::InProgress);
 
@@ -749,7 +748,7 @@ impl TransferManager {
         if self.find_task(task_id).is_none() {
             return Err(TransferError::TaskNotFound { task_id });
         }
-        self.register_cancellation_flag(task_id);
+        self.register_cancellation_token(task_id);
         self.mark_in_flight(task_id);
         self.update_task_status(task_id, TransferStatus::InProgress);
 
@@ -1222,11 +1221,10 @@ impl TransferManager {
             .unwrap_or(0);
         self.set_task_total_bytes(task_id, total_bytes);
 
-        // Capture the cancellation flag once. The closure must NOT re-lookup
-        // by task id: `retry_transfer` removes the map entry for terminal
-        // tasks, and an id-based check would revive a cancelled transfer
-        // (issue #307).
-        let cancel_flag = self.cancellation_flag(task_id);
+        // Capture the cancellation token once. Callers must not re-lookup by
+        // task id: `retry_transfer` removes the map entry for terminal tasks,
+        // and an id-based check would revive a cancelled transfer (issue #307).
+        let cancellation = self.cancellation_token(task_id);
 
         // `retry_count` config means the number of RETRIES after the first
         // attempt (issue #310): `transfer_retry_count = 3` performs 3
@@ -1237,7 +1235,7 @@ impl TransferManager {
 
         let mut retry_index = 0_u32;
         for current in 1..=attempts {
-            if cancel_flag.load(Ordering::Relaxed) {
+            if cancellation.is_cancelled() {
                 return Err(TransferError::Cancelled);
             }
 
@@ -1249,19 +1247,14 @@ impl TransferManager {
                     remote_path,
                     self.chunk_size,
                     overwrite_policy,
-                    {
-                        let cancel_flag = Arc::clone(&cancel_flag);
-                        move || cancel_flag.load(Ordering::Relaxed)
-                    },
+                    cancellation.clone(),
                     |transferred| self.update_task_progress(task_id, transferred),
                 )
                 .await
             {
                 Ok(()) => return Ok(()),
                 Err(SftpError::Cancelled) => return Err(TransferError::Cancelled),
-                Err(SftpError::CleanupFailed { message, .. })
-                    if cancel_flag.load(Ordering::Relaxed) =>
-                {
+                Err(SftpError::CleanupFailed { message, .. }) if cancellation.is_cancelled() => {
                     // Only a genuine partial-cleanup failure is labeled as one;
                     // other errors that race a cancel propagate as themselves.
                     return Err(TransferError::CleanupFailed { message });
@@ -1275,10 +1268,7 @@ impl TransferManager {
                         // Exponential backoff with jitter between retries;
                         // still abortable while waiting.
                         retry_index = retry_index.saturating_add(1);
-                        if self
-                            .sleep_backoff(Arc::clone(&cancel_flag), retry_index)
-                            .await
-                        {
+                        if self.sleep_backoff(cancellation.clone(), retry_index).await {
                             return Err(TransferError::Cancelled);
                         }
                         tracing::warn!(
@@ -1303,7 +1293,7 @@ impl TransferManager {
     /// Sleeps with exponential backoff + jitter (1s, 2s, 4s, ... capped at 30s)
     /// between retry attempts. Returns `true` when the transfer was cancelled
     /// during the wait (so the caller aborts immediately).
-    async fn sleep_backoff(&self, cancel_flag: Arc<AtomicBool>, retry_index: u32) -> bool {
+    async fn sleep_backoff(&self, cancellation: CancellationToken, retry_index: u32) -> bool {
         #[cfg(test)]
         let delay = Duration::from_millis(
             self.backoff_override_ms
@@ -1320,16 +1310,10 @@ impl TransferManager {
         #[cfg(test)]
         self.backoff_started.notify_one();
 
-        tokio::time::timeout(delay, async {
-            loop {
-                if cancel_flag.load(Ordering::Relaxed) {
-                    return true;
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-        })
-        .await
-        .is_ok_and(|cancelled| cancelled)
+        tokio::time::timeout(delay, cancellation.cancelled())
+            .await
+            .is_ok()
+            || cancellation.is_cancelled()
     }
 
     async fn run_download_with_retries(
@@ -1344,8 +1328,8 @@ impl TransferManager {
         let total_bytes = client.remote_file_size(remote_path).await.unwrap_or(0);
         self.set_task_total_bytes(task_id, total_bytes);
 
-        // Capture the cancellation flag once; see run_upload_with_retries.
-        let cancel_flag = self.cancellation_flag(task_id);
+        // Capture the cancellation token once; see run_upload_with_retries.
+        let cancellation = self.cancellation_token(task_id);
 
         // `retry_count` config means the number of RETRIES after the first
         // attempt (issue #310).
@@ -1355,7 +1339,7 @@ impl TransferManager {
 
         let mut retry_index = 0_u32;
         for current in 1..=attempts {
-            if cancel_flag.load(Ordering::Relaxed) {
+            if cancellation.is_cancelled() {
                 return Err(TransferError::Cancelled);
             }
 
@@ -1368,19 +1352,14 @@ impl TransferManager {
                     self.chunk_size,
                     self.download_pipeline_depth,
                     overwrite_policy,
-                    {
-                        let cancel_flag = Arc::clone(&cancel_flag);
-                        move || cancel_flag.load(Ordering::Relaxed)
-                    },
+                    cancellation.clone(),
                     |transferred| self.update_task_progress(task_id, transferred),
                 )
                 .await
             {
                 Ok(()) => return Ok(()),
                 Err(SftpError::Cancelled) => return Err(TransferError::Cancelled),
-                Err(SftpError::CleanupFailed { message, .. })
-                    if cancel_flag.load(Ordering::Relaxed) =>
-                {
+                Err(SftpError::CleanupFailed { message, .. }) if cancellation.is_cancelled() => {
                     // Only a genuine partial-cleanup failure is labeled as one;
                     // other errors that race a cancel propagate as themselves.
                     return Err(TransferError::CleanupFailed { message });
@@ -1394,10 +1373,7 @@ impl TransferManager {
                         // Exponential backoff with jitter between retries;
                         // still abortable while waiting.
                         retry_index = retry_index.saturating_add(1);
-                        if self
-                            .sleep_backoff(Arc::clone(&cancel_flag), retry_index)
-                            .await
-                        {
+                        if self.sleep_backoff(cancellation.clone(), retry_index).await {
                             return Err(TransferError::Cancelled);
                         }
                         tracing::warn!(
@@ -1491,6 +1467,8 @@ fn transfer_error_from_message(message: String) -> TransferError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::sync::Arc;
 
     use crate::sftp::test_server::TestSftpServer;
 
@@ -1636,7 +1614,7 @@ mod tests {
     }
 
     #[test]
-    fn cancel_in_progress_task_sets_cancel_flag() {
+    fn cancel_in_progress_task_sets_cancel_token() {
         let manager = TransferManager::new(&AppConfig::default());
         let task = TransferTask {
             id: 8,
@@ -1650,7 +1628,7 @@ mod tests {
         };
 
         manager.insert_task(task);
-        manager.register_cancellation_flag(8);
+        manager.register_cancellation_token(8);
         manager.cancel_transfer(8).unwrap();
 
         assert!(manager.is_cancelled(8));
@@ -1699,42 +1677,75 @@ mod tests {
     }
 
     #[test]
-    fn cancellation_flag_is_captured_and_survives_map_removal() {
-        // Given: a task with a registered cancellation flag
+    fn cancellation_token_is_captured_and_survives_map_removal() {
+        // Given: a task with a registered cancellation token
         let manager = TransferManager::new(&AppConfig::default());
-        manager.register_cancellation_flag(21);
-        manager.request_cancellation(21);
+        manager.register_cancellation_token(21);
 
-        // A running transfer captures the Arc once (issue #307).
-        let captured = manager.cancellation_flag(21);
-        assert!(captured.load(Ordering::Relaxed));
+        // A running transfer captures the token once (issue #307), then the
+        // manager signals cancellation through the same shared token.
+        let captured = manager.cancellation_token(21);
+        manager.request_cancellation(21);
+        assert!(captured.is_cancelled());
 
         // When: the task becomes terminal and the map entry is removed
-        manager.remove_cancellation_flag(21);
+        manager.remove_cancellation_token(21);
         assert!(
             !manager.is_cancelled(21),
             "id-based lookup now returns false"
         );
 
-        // Then: the captured Arc still reflects the original cancellation, so
-        // a cancelled future cannot be revived by the flag's removal.
+        // Then: the captured clone still reflects the original cancellation, so
+        // a cancelled future cannot be revived by the token's removal.
         assert!(
-            captured.load(Ordering::Relaxed),
-            "the captured flag must stay cancelled after map removal"
+            captured.is_cancelled(),
+            "the captured token must stay cancelled after map removal"
         );
     }
 
     #[tokio::test]
-    async fn sleep_backoff_uses_captured_cancellation_flag() {
+    async fn sleep_backoff_uses_captured_cancellation_token() {
         let mut manager = TransferManager::new(&AppConfig::default());
         manager.backoff_override_ms = Some(0);
-        manager.register_cancellation_flag(22);
+        manager.register_cancellation_token(22);
         manager.request_cancellation(22);
 
-        let captured = manager.cancellation_flag(22);
-        manager.remove_cancellation_flag(22);
+        let captured = manager.cancellation_token(22);
+        manager.remove_cancellation_token(22);
 
         assert!(manager.sleep_backoff(captured, 1).await);
+    }
+
+    #[tokio::test]
+    async fn sleep_backoff_wakes_when_cancelled_during_wait() {
+        let mut manager = TransferManager::new(&AppConfig::default());
+        manager.backoff_override_ms = Some(60_000);
+        let cancellation = CancellationToken::new();
+
+        let backoff = manager.sleep_backoff(cancellation.clone(), 1);
+        let backoff_started = &manager.backoff_started;
+        let cancel_during_wait = {
+            let cancellation = cancellation.clone();
+            async move {
+                backoff_started.notified().await;
+                cancellation.cancel();
+            }
+        };
+        let (cancelled, ()) = tokio::time::timeout(Duration::from_secs(1), async {
+            tokio::join!(backoff, cancel_during_wait)
+        })
+        .await
+        .expect("cancellation must interrupt the 60-second backoff");
+
+        assert!(cancelled);
+    }
+
+    #[tokio::test]
+    async fn sleep_backoff_returns_false_when_not_cancelled() {
+        let mut manager = TransferManager::new(&AppConfig::default());
+        manager.backoff_override_ms = Some(0);
+
+        assert!(!manager.sleep_backoff(CancellationToken::new(), 1).await);
     }
 
     #[test]
@@ -1786,7 +1797,7 @@ mod tests {
                     );
                     let task_id = task.id;
                     manager.insert_task(task);
-                    manager.register_cancellation_flag(task_id);
+                    manager.register_cancellation_token(task_id);
                     manager.mark_in_flight(task_id);
                     manager.update_task_status(task_id, TransferStatus::InProgress);
 
@@ -1812,7 +1823,7 @@ mod tests {
 
                     assert_eq!(error.to_string(), expected);
                     assert!(!manager.is_in_flight(task_id));
-                    assert!(manager.cancellation_flags.lock().unwrap().is_empty());
+                    assert!(manager.cancellation_tokens.lock().unwrap().is_empty());
                     assert!(manager.get_transfer_queue().is_empty());
                 }
             }
@@ -1832,7 +1843,7 @@ mod tests {
                 );
                 let task_id = original.id;
                 manager.insert_task(original.clone());
-                manager.register_cancellation_flag(task_id);
+                manager.register_cancellation_token(task_id);
                 manager.mark_in_flight(task_id);
                 manager.update_task_status(task_id, TransferStatus::InProgress);
                 manager.set_task_total_bytes(task_id, 1024);
@@ -1857,13 +1868,13 @@ mod tests {
                 assert_eq!(finalized.total_bytes, 1024);
                 assert_eq!(finalized.bytes_transferred, 1024);
                 assert!(!manager.is_in_flight(task_id));
-                assert!(manager.cancellation_flags.lock().unwrap().is_empty());
+                assert!(manager.cancellation_tokens.lock().unwrap().is_empty());
             }
         }
     }
 
     #[test]
-    fn finalize_task_result_clears_cancel_flag() {
+    fn finalize_task_result_clears_cancel_token() {
         let manager = TransferManager::new(&AppConfig::default());
         manager.insert_task(TransferTask {
             id: 24,
@@ -1875,7 +1886,7 @@ mod tests {
             bytes_transferred: 0,
             total_bytes: 0,
         });
-        manager.register_cancellation_flag(24);
+        manager.register_cancellation_token(24);
         manager.mark_in_flight(24);
 
         manager.finalize_task_result(24, Ok(())).unwrap();
@@ -1885,7 +1896,7 @@ mod tests {
     }
 
     #[test]
-    fn finalize_task_result_marks_completed_when_transfer_succeeds_despite_cancel_flag() {
+    fn finalize_task_result_marks_completed_when_transfer_succeeds_despite_cancel_token() {
         let manager = TransferManager::new(&AppConfig::default());
         let task = TransferTask {
             id: 11,
@@ -1899,7 +1910,7 @@ mod tests {
         };
 
         manager.insert_task(task);
-        manager.register_cancellation_flag(11);
+        manager.register_cancellation_token(11);
         manager.request_cancellation(11);
 
         manager
@@ -1925,7 +1936,7 @@ mod tests {
         };
 
         manager.insert_task(task);
-        manager.register_cancellation_flag(12);
+        manager.register_cancellation_token(12);
         manager.request_cancellation(12);
 
         let err = manager
@@ -2015,7 +2026,7 @@ mod tests {
             total_bytes: 1000,
         };
         manager.insert_task(task);
-        manager.register_cancellation_flag(14);
+        manager.register_cancellation_token(14);
         manager.request_cancellation(14);
 
         let raced_error = TransferError::RetriesExhausted {
@@ -2062,7 +2073,7 @@ mod tests {
             total_bytes: 1000,
         };
         manager.insert_task(task);
-        manager.register_cancellation_flag(15);
+        manager.register_cancellation_token(15);
         manager.request_cancellation(15);
 
         let cleanup_error = TransferError::CleanupFailed {
@@ -2084,9 +2095,9 @@ mod tests {
     }
 
     #[test]
-    fn finalize_cancelled_error_without_cancel_flag_marks_cancelled() {
+    fn finalize_cancelled_error_without_cancel_token_marks_cancelled() {
         // Given: a task whose transfer returned Cancelled, but whose cancel
-        // flag was not/is no longer set (e.g. late Detection after the flag
+        // token was not/is no longer set (e.g. late detection after the token
         // was consumed).
         let manager = TransferManager::new(&AppConfig::default());
         let task = TransferTask {
@@ -2291,7 +2302,7 @@ mod tests {
             bytes_transferred: 0,
             total_bytes: 10,
         });
-        manager.register_cancellation_flag(1);
+        manager.register_cancellation_token(1);
 
         manager.clear_all_transfers().unwrap();
 
@@ -2315,7 +2326,7 @@ mod tests {
                 // The first task has been inserted, but the second has not.
                 // Neither clear nor cancel may observe this partial batch.
                 assert!(manager_ref.tasks.try_lock().is_err());
-                assert!(manager_ref.cancellation_flags.try_lock().is_err());
+                assert!(manager_ref.cancellation_tokens.try_lock().is_err());
                 started_tx.send(()).unwrap();
                 manager_ref.clear_all_transfers().unwrap();
             });
@@ -2354,16 +2365,16 @@ mod tests {
     }
 
     #[test]
-    fn prepared_registration_preserves_existing_cancellation_flag() {
+    fn prepared_registration_preserves_existing_cancellation_token() {
         let manager = TransferManager::new(&AppConfig::default());
         let task = manager.make_task(42, TransferDirection::Upload, Path::new("local"), "/remote");
         manager.request_cancellation(task.id);
-        let captured = manager.cancellation_flag(task.id);
+        let captured = manager.cancellation_token(task.id);
 
         manager.register_prepared_tasks(std::iter::once(&task), TransferOverwritePolicy::Replace);
 
-        assert!(Arc::ptr_eq(&captured, &manager.cancellation_flag(task.id)));
-        assert!(captured.load(Ordering::Relaxed));
+        assert!(captured.is_cancelled());
+        assert!(manager.cancellation_token(task.id).is_cancelled());
     }
 
     #[tokio::test]
@@ -2514,7 +2525,7 @@ mod tests {
     #[tokio::test]
     async fn retry_transfer_is_rejected_while_original_future_is_in_flight() {
         // Given: a task that was cancelled; the transfer future is still
-        // unwinding (in_flight) and the cancellation flag is still set.
+        // unwinding (in_flight) and the cancellation token is still set.
         let server = TestSftpServer::start().await;
         let session = server.connect_session().await;
         let manager = TransferManager::new(&AppConfig::default());
@@ -2534,7 +2545,7 @@ mod tests {
             total_bytes: 0,
         };
         manager.insert_task(task);
-        manager.register_cancellation_flag(42);
+        manager.register_cancellation_token(42);
         manager.mark_in_flight(42);
         manager.request_cancellation(42);
 
@@ -2581,9 +2592,9 @@ mod tests {
             total_bytes: 0,
         };
         manager.insert_task(task.clone());
-        manager.register_cancellation_flag(43);
+        manager.register_cancellation_token(43);
         // The original future has fully settled: not in-flight anymore, and
-        // finalize_task_result removed the flag.
+        // finalize_task_result removed the token.
         manager
             .finalize_task_result(43, Err(TransferError::Cancelled))
             .unwrap_err();
@@ -2974,7 +2985,7 @@ mod tests {
                 let queue = manager.get_transfer_queue();
                 assert_eq!(queue.len(), names.len());
                 assert_eq!(
-                    manager.cancellation_flags.lock().unwrap().len(),
+                    manager.cancellation_tokens.lock().unwrap().len(),
                     names.len()
                 );
                 for task in &queue {
@@ -3027,6 +3038,55 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn retry_transfer_after_pending_cancellation_uses_fresh_uncancelled_task() {
+        let server = TestSftpServer::start().await;
+        let session = server.connect_session().await;
+        let manager = TransferManager::new(&AppConfig::default());
+        let local_dir = tempfile::tempdir().unwrap();
+        let local_path = local_dir.path().join("retry-pending.txt");
+        tokio::fs::write(&local_path, b"retry payload")
+            .await
+            .unwrap();
+
+        let prepared = manager
+            .prepare_upload_entry_for_session_with_policy(
+                &session,
+                42,
+                &local_path,
+                "/target",
+                TransferOverwritePolicy::Replace,
+            )
+            .await
+            .unwrap();
+        let original_id = prepared.tasks[0].id;
+        manager.cancel_transfer(original_id).unwrap();
+        assert!(manager.is_cancelled(original_id));
+
+        let retried = manager
+            .retry_transfer(&session, original_id)
+            .await
+            .expect("retrying a pending cancellation must start a fresh transfer");
+
+        assert_ne!(retried.id, original_id);
+        assert!(matches!(retried.status, TransferStatus::Completed));
+        assert!(!manager.is_cancelled(retried.id));
+        assert!(
+            !manager
+                .cancellation_tokens
+                .lock()
+                .unwrap()
+                .contains_key(&original_id),
+            "the stale token for the cancelled pending task must be removed"
+        );
+        assert_eq!(
+            tokio::fs::read(server.root.join("target/retry-pending.txt"))
+                .await
+                .unwrap(),
+            b"retry payload"
+        );
     }
 
     #[tokio::test]

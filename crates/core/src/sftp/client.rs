@@ -15,6 +15,7 @@ use russh_sftp::client::fs::File as RemoteFileHandle;
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::{FileAttributes, OpenFlags};
 use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio_util::sync::CancellationToken;
 
 use crate::config::{
     clamp_transfer_chunk_size, clamp_transfer_download_pipeline_depth, DirectoryWalkLimits,
@@ -376,13 +377,13 @@ impl<'a> SftpClient<'a> {
             remote_path,
             default_chunk_size(),
             TransferOverwritePolicy::default(),
-            || false,
+            CancellationToken::new(),
             |_| {},
         )
         .await
     }
 
-    /// Uploads a local file in chunks, monitoring `is_cancelled` during resume
+    /// Uploads a local file in chunks, monitoring `cancellation` during resume
     /// verification and before each chunk.
     pub async fn upload_cancellable(
         &self,
@@ -390,7 +391,7 @@ impl<'a> SftpClient<'a> {
         remote_path: &str,
         chunk_size: usize,
         overwrite_policy: TransferOverwritePolicy,
-        is_cancelled: impl Fn() -> bool + Send,
+        cancellation: CancellationToken,
         mut on_progress: impl FnMut(u64) + Send,
     ) -> Result<(), SftpError> {
         let remote_path = normalize_remote_path(remote_path)?;
@@ -432,10 +433,10 @@ impl<'a> SftpClient<'a> {
             Some(size) => {
                 let offset = tokio::select! {
                     biased;
-                    () = cancel_watch(&is_cancelled) => return Err(SftpError::Cancelled),
+                    () = cancellation.cancelled() => return Err(SftpError::Cancelled),
                     offset = self.find_resumable_upload_offset(size, &parent, &local, &remote) => offset,
                 };
-                if is_cancelled() {
+                if cancellation.is_cancelled() {
                     return Err(SftpError::Cancelled);
                 }
                 offset?
@@ -503,14 +504,14 @@ impl<'a> SftpClient<'a> {
             &mut local_file,
             &mut partial,
             chunk_size,
-            &is_cancelled,
+            &cancellation,
             &mut |progress| on_progress(base_offset + progress),
             &local,
             &remote,
         )
         .await?;
 
-        if is_cancelled() {
+        if cancellation.is_cancelled() {
             // Cleanup must not replace the caller's cancellation result.
             if let Err(err) = partial.abort(true).await {
                 tracing::warn!(
@@ -600,14 +601,14 @@ impl<'a> SftpClient<'a> {
             default_chunk_size(),
             DEFAULT_TRANSFER_DOWNLOAD_PIPELINE_DEPTH,
             TransferOverwritePolicy::default(),
-            || false,
+            CancellationToken::new(),
             |_| {},
         )
         .await
     }
 
     /// Downloads a remote file using concurrent pipelined READ requests,
-    /// checking `is_cancelled` between chunks.
+    /// checking `cancellation` between chunks.
     ///
     /// `pipeline_depth` is the caller's preferred concurrency. Actual in-flight
     /// READs are scaled with [`pipeline_depth_for_chunk_budget`] so peak memory
@@ -624,7 +625,7 @@ impl<'a> SftpClient<'a> {
         chunk_size: usize,
         pipeline_depth: usize,
         overwrite_policy: TransferOverwritePolicy,
-        is_cancelled: impl Fn() -> bool + Send,
+        cancellation: CancellationToken,
         mut on_progress: impl FnMut(u64) + Send,
     ) -> Result<(), SftpError> {
         let remote_path = normalize_remote_path(remote_path)?;
@@ -675,10 +676,10 @@ impl<'a> SftpClient<'a> {
                 Some(size) => {
                     let offset = tokio::select! {
                         biased;
-                        () = cancel_watch(&is_cancelled) => return Err(SftpError::Cancelled),
+                        () = cancellation.cancelled() => return Err(SftpError::Cancelled),
                         offset = find_resumable_download_offset(&mut remote_file, local_parent, size, &local, &remote) => offset,
                     };
-                    if is_cancelled() {
+                    if cancellation.is_cancelled() {
                         return Err(SftpError::Cancelled);
                     }
                     offset
@@ -742,7 +743,7 @@ impl<'a> SftpClient<'a> {
                 })?;
 
         let mut writer =
-            PipelinableTransferWriter::new(writer_file, &is_cancelled, &mut on_progress);
+            PipelinableTransferWriter::new(writer_file, cancellation.clone(), &mut on_progress);
         #[cfg(test)]
         if self.fail_next_local_download_write {
             writer = writer.with_fail_next_write();
@@ -774,7 +775,7 @@ impl<'a> SftpClient<'a> {
             });
         }
 
-        if is_cancelled() {
+        if cancellation.is_cancelled() {
             if let Err(err) = partial.abort(true, &mut remote_file).await {
                 tracing::warn!(
                     remote = %remote,
@@ -1290,7 +1291,7 @@ async fn upload_from_reader(
     reader: &mut (impl AsyncReadExt + Unpin),
     partial: &mut PartialRemoteTransfer<'_>,
     chunk_size: usize,
-    is_cancelled: &impl Fn() -> bool,
+    cancellation: &CancellationToken,
     on_progress: &mut impl FnMut(u64),
     local: &str,
     remote: &str,
@@ -1304,7 +1305,7 @@ async fn upload_from_reader(
     let max_unacknowledged = (partial.client.session.upload_pipeline_depth() as u64)
         .saturating_mul(DEFAULT_TRANSFER_CHUNK_SIZE_BYTES as u64);
     loop {
-        if is_cancelled() {
+        if cancellation.is_cancelled() {
             partial.abort(true).await?;
             return Err(SftpError::Cancelled);
         }
@@ -1341,7 +1342,7 @@ async fn upload_from_reader(
 
         let result = tokio::select! {
             biased;
-            () = cancel_watch(is_cancelled) => {
+            () = cancellation.cancelled() => {
                 let _ = partial.abort(false).await;
                 return Err(SftpError::Cancelled);
             }
@@ -1352,7 +1353,7 @@ async fn upload_from_reader(
         };
         // A cancellation racing the request timeout must still be classified
         // as Cancelled (issue #654).
-        if is_cancelled() {
+        if cancellation.is_cancelled() {
             let _ = partial.abort(false).await;
             return Err(SftpError::Cancelled);
         }
@@ -1390,7 +1391,7 @@ async fn upload_from_reader(
         }
     }
 
-    if is_cancelled() {
+    if cancellation.is_cancelled() {
         partial.abort(true).await?;
         return Err(SftpError::Cancelled);
     }
@@ -1399,7 +1400,7 @@ async fn upload_from_reader(
         let mut shutdown = Box::pin(partial.shutdown());
         tokio::select! {
             result = &mut shutdown => Some(result),
-            () = cancel_watch(is_cancelled) => None,
+            () = cancellation.cancelled() => None,
         }
     };
     let Some(shutdown_result) = shutdown_result else {
@@ -1422,18 +1423,6 @@ async fn upload_from_reader(
     }
 
     Ok(())
-}
-
-/// Awaits the transfer's cancellation flag becoming set. Used with
-/// [`tokio::select!`] so blocked pipelined SFTP writes can be interrupted
-/// promptly (issue #306).
-async fn cancel_watch(is_cancelled: &impl Fn() -> bool) {
-    loop {
-        if is_cancelled() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
 }
 
 /// Error returned when a pipelined download flow fails.
@@ -1500,13 +1489,10 @@ fn pipeline_depth_for_chunk_budget(pipeline_depth: usize, chunk_size: usize) -> 
 /// helper classifies the resulting error from that flag (the SFTP crate
 /// collapses `io::Error` into a string-only `Error::IO`, so kinds are not
 /// preserved across the boundary).
-struct PipelinableTransferWriter<'a, F>
-where
-    F: Fn() -> bool + Send + 'a,
-{
+struct PipelinableTransferWriter<'a> {
     file: Option<tokio::fs::File>,
     write_pos: u64,
-    is_cancelled: &'a F,
+    cancellation: CancellationToken,
     on_progress: &'a mut (dyn FnMut(u64) + Send),
     transferred: u64,
     pending_write: Option<Pin<Box<dyn Future<Output = PendingWriteOutput> + Send + 'a>>>,
@@ -1519,19 +1505,16 @@ where
     fail_next_write: bool,
 }
 
-impl<'a, F> PipelinableTransferWriter<'a, F>
-where
-    F: Fn() -> bool + Send + 'a,
-{
+impl<'a> PipelinableTransferWriter<'a> {
     fn new(
         file: tokio::fs::File,
-        is_cancelled: &'a F,
+        cancellation: CancellationToken,
         on_progress: &'a mut (dyn FnMut(u64) + Send),
     ) -> Self {
         Self {
             file: Some(file),
             write_pos: 0,
-            is_cancelled,
+            cancellation,
             on_progress,
             transferred: 0,
             pending_write: None,
@@ -1632,10 +1615,7 @@ where
     }
 }
 
-impl<'a, F> AsyncWrite for PipelinableTransferWriter<'a, F>
-where
-    F: Fn() -> bool + Send + 'a,
-{
+impl AsyncWrite for PipelinableTransferWriter<'_> {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -1661,7 +1641,7 @@ where
         }
 
         // Idle: reject new buffers when cancelled (progress already up to date).
-        if (self.is_cancelled)() {
+        if self.cancellation.is_cancelled() {
             return self.reject_cancelled();
         }
 
@@ -1699,14 +1679,11 @@ where
 /// concurrent SFTP READ requests (pipelined reads hide per-request
 /// round-trip latency). Errors are classified into cancellation vs. write
 /// failures for the caller to translate.
-async fn download_pipelined_to_writer<'a, F>(
+async fn download_pipelined_to_writer(
     remote_file: &mut RemoteFileHandle,
-    writer: &mut PipelinableTransferWriter<'a, F>,
+    writer: &mut PipelinableTransferWriter<'_>,
     pipeline_depth: usize,
-) -> Result<(), DownloadFlowError>
-where
-    F: Fn() -> bool + Send + 'a,
-{
+) -> Result<(), DownloadFlowError> {
     match remote_file
         .read_to_writer_pipelined(writer, pipeline_depth)
         .await
@@ -2941,11 +2918,12 @@ mod tests {
     use std::task::{Context, Poll};
     use std::time::{Duration, Instant};
 
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::Ordering;
     use std::sync::Arc;
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
+    use tokio_util::sync::CancellationToken;
 
     use super::{
         append_cleanup_context, apply_downloaded_metadata, classify_sftp_client_error,
@@ -3025,7 +3003,7 @@ mod tests {
                 DEFAULT_TRANSFER_CHUNK_SIZE_BYTES,
                 8,
                 TransferOverwritePolicy::Replace,
-                || false,
+                CancellationToken::new(),
                 |_| {},
             )
             .await
@@ -3052,7 +3030,11 @@ mod tests {
         let local_path = local_dir.path().join("writer-partial");
         let writer_file = tokio::fs::File::create(&local_path).await.unwrap();
         let mut noop_progress = |_| {};
-        let mut writer = PipelinableTransferWriter::new(writer_file, &|| false, &mut noop_progress);
+        let mut writer = PipelinableTransferWriter::new(
+            writer_file,
+            CancellationToken::new(),
+            &mut noop_progress,
+        );
         writer.file = None;
 
         let err = writer
@@ -3064,6 +3046,36 @@ mod tests {
             err.to_string().contains("partial file handle missing"),
             "unexpected error: {err}"
         );
+    }
+
+    #[tokio::test]
+    async fn pipelinable_writer_rejects_new_write_after_cancellation() {
+        let local_dir = tempfile::tempdir().unwrap();
+        let local_path = local_dir.path().join("writer-cancelled");
+        let writer_file = tokio::fs::File::create(&local_path).await.unwrap();
+        let cancellation = CancellationToken::new();
+        let progress_calls = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let progress_calls_in_callback = Arc::clone(&progress_calls);
+        let mut on_progress = move |_| {
+            progress_calls_in_callback.fetch_add(1, Ordering::Relaxed);
+        };
+        let mut writer =
+            PipelinableTransferWriter::new(writer_file, cancellation.clone(), &mut on_progress);
+        cancellation.cancel();
+
+        let err = writer
+            .write_all(b"payload")
+            .await
+            .expect_err("a cancelled writer must reject new write buffers");
+
+        assert!(writer.cancelled);
+        assert!(
+            err.to_string().contains("transfer was cancelled"),
+            "unexpected error: {err}"
+        );
+        assert_eq!(progress_calls.load(Ordering::Relaxed), 0);
+        assert_eq!(writer.transferred, 0);
+        assert_eq!(tokio::fs::read(&local_path).await.unwrap(), b"");
     }
 
     #[tokio::test]
@@ -3086,7 +3098,7 @@ mod tests {
                 DEFAULT_TRANSFER_CHUNK_SIZE_BYTES,
                 0,
                 TransferOverwritePolicy::Replace,
-                || false,
+                CancellationToken::new(),
                 |_| {},
             )
             .await
@@ -3131,7 +3143,11 @@ mod tests {
             .await
             .expect("partial file should clone");
         let mut noop_progress = |_| {};
-        let mut writer = PipelinableTransferWriter::new(writer_file, &|| false, &mut noop_progress);
+        let mut writer = PipelinableTransferWriter::new(
+            writer_file,
+            CancellationToken::new(),
+            &mut noop_progress,
+        );
         let result = download_pipelined_to_writer(&mut remote_file, &mut writer, 0).await;
         assert!(
             matches!(result, Err(DownloadFlowError::Write(_))),
@@ -3232,7 +3248,7 @@ mod tests {
                         DEFAULT_TRANSFER_CHUNK_SIZE_BYTES,
                         1,
                         policy,
-                        || false,
+                        CancellationToken::new(),
                         |bytes| transferred = bytes,
                     )
                     .await
@@ -3399,12 +3415,11 @@ mod tests {
         let client = SftpClient::new(&session);
         let local_dir = tempfile::tempdir().unwrap();
         let local_path = local_dir.path().join("cancel.bin");
-        let cancel_after = Arc::new(AtomicBool::new(false));
+        let cancellation = CancellationToken::new();
         let last_progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
 
         // When: the transfer is cancelled partway (after the first reported
         // progress), the pipelined writer surfaces the cancellation
-        let cancel_flag = Arc::clone(&cancel_after);
         let err = client
             .download_cancellable(
                 "/download/cancel.bin",
@@ -3412,14 +3427,14 @@ mod tests {
                 262_144,
                 64,
                 TransferOverwritePolicy::Replace,
-                move || cancel_flag.load(Ordering::Relaxed),
+                cancellation.clone(),
                 {
-                    let cancel_flag = Arc::clone(&cancel_after);
+                    let cancellation = cancellation.clone();
                     let last_progress = Arc::clone(&last_progress);
                     move |transferred| {
                         last_progress.store(transferred, Ordering::Relaxed);
                         if transferred >= 1024 * 1024 {
-                            cancel_flag.store(true, Ordering::Relaxed);
+                            cancellation.cancel();
                         }
                     }
                 },
@@ -3466,7 +3481,7 @@ mod tests {
                 262_144,
                 1,
                 TransferOverwritePolicy::Replace,
-                || false,
+                CancellationToken::new(),
                 |_| {},
             )
             .await
@@ -3491,26 +3506,25 @@ mod tests {
         let payload = vec![0x7E_u8; 16 * 1024 * 1024];
         let local_path = local_dir.path().join("cancel.bin");
         tokio::fs::write(&local_path, &payload).await.unwrap();
-        let cancel_after = Arc::new(AtomicBool::new(false));
+        let cancellation = CancellationToken::new();
         let last_progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
 
         // When: the transfer is cancelled partway (after the first reported
         // progress), the pipelined reader surfaces the cancellation
-        let cancel_flag = Arc::clone(&cancel_after);
         let err = client
             .upload_cancellable(
                 &local_path,
                 "/upload/cancel.bin",
                 262_144,
                 TransferOverwritePolicy::Replace,
-                move || cancel_flag.load(Ordering::Relaxed),
+                cancellation.clone(),
                 {
-                    let cancel_flag = Arc::clone(&cancel_after);
+                    let cancellation = cancellation.clone();
                     let last_progress = Arc::clone(&last_progress);
                     move |transferred| {
                         last_progress.store(transferred, Ordering::Relaxed);
                         if transferred >= 1024 * 1024 {
-                            cancel_flag.store(true, Ordering::Relaxed);
+                            cancellation.cancel();
                         }
                     }
                 },
@@ -3558,7 +3572,7 @@ mod tests {
                 "/upload/depth1.bin",
                 262_144,
                 TransferOverwritePolicy::Replace,
-                || false,
+                CancellationToken::new(),
                 move |transferred| {
                     progress_values.lock().unwrap().push(transferred);
                 },
@@ -3604,7 +3618,7 @@ mod tests {
                 "/upload/progress.bin",
                 262_144,
                 TransferOverwritePolicy::Replace,
-                || false,
+                CancellationToken::new(),
                 move |transferred| {
                     progress_values.lock().unwrap().push(transferred);
                 },
@@ -3633,7 +3647,7 @@ mod tests {
             // final check rather than a check inside upload_from_reader.
             let payload = b"fully acknowledged upload";
             tokio::fs::write(&local_path, payload).await.unwrap();
-            let cancel = AtomicBool::new(false);
+            let cancellation = CancellationToken::new();
             let mut progress = Vec::new();
 
             let err = client
@@ -3642,7 +3656,7 @@ mod tests {
                     remote_path,
                     DEFAULT_TRANSFER_CHUNK_SIZE_BYTES,
                     TransferOverwritePolicy::Replace,
-                    || cancel.load(Ordering::SeqCst),
+                    cancellation.clone(),
                     |transferred| {
                         progress.push(transferred);
                         if transferred == payload.len() as u64 {
@@ -3650,7 +3664,7 @@ mod tests {
                                 .failures
                                 .fail_remote_remove
                                 .store(fail_cleanup, Ordering::SeqCst);
-                            cancel.store(true, Ordering::SeqCst);
+                            cancellation.cancel();
                         }
                     },
                 )
@@ -3734,7 +3748,7 @@ mod tests {
             &mut reader,
             &mut partial,
             16,
-            &|| false,
+            &CancellationToken::new(),
             &mut |_| {},
             &local_path.display().to_string(),
             "/upload/file.txt",
@@ -3846,14 +3860,13 @@ mod tests {
         tokio::fs::write(&local_path, &payload).await.unwrap();
 
         server.failures.hang_write.store(true, Ordering::SeqCst);
-        let cancel = Arc::new(AtomicBool::new(false));
-        let cancel_flag = Arc::clone(&cancel);
-        let stop_cancel = Arc::clone(&cancel);
+        let cancellation = CancellationToken::new();
+        let cancel_in_task = cancellation.clone();
         let failures = Arc::clone(&server.failures);
 
         let cancel_handle = tokio::spawn(async move {
             failures.write_started.notified().await;
-            cancel_flag.store(true, Ordering::SeqCst);
+            cancel_in_task.cancel();
         });
 
         let err = tokio::time::timeout(
@@ -3863,7 +3876,7 @@ mod tests {
                 "/upload/hang-cancel.bin",
                 262_144,
                 TransferOverwritePolicy::default(),
-                move || stop_cancel.load(Ordering::SeqCst),
+                cancellation.clone(),
                 |_| {},
             ),
         )
@@ -4091,7 +4104,7 @@ mod tests {
                         remote_path,
                         DEFAULT_TRANSFER_CHUNK_SIZE_BYTES,
                         overwrite_policy,
-                        || false,
+                        CancellationToken::new(),
                         |_| {},
                     )
                     .await
@@ -4696,20 +4709,19 @@ mod tests {
         let total_bytes = payload.len() as u64;
 
         // When: all bytes are transferred and cancel is requested before rename
-        let cancel = Arc::new(AtomicBool::new(false));
-        let cancel_flag = Arc::clone(&cancel);
+        let cancellation = CancellationToken::new();
         let err = client
             .upload_cancellable(
                 &local_path,
                 "/upload/file.txt",
                 16,
                 TransferOverwritePolicy::default(),
-                move || cancel_flag.load(Ordering::Relaxed),
+                cancellation.clone(),
                 {
-                    let cancel_flag = Arc::clone(&cancel);
+                    let cancellation = cancellation.clone();
                     move |transferred| {
                         if transferred >= total_bytes {
-                            cancel_flag.store(true, Ordering::Relaxed);
+                            cancellation.cancel();
                         }
                     }
                 },
@@ -5017,8 +5029,7 @@ mod tests {
         let total_bytes = payload.len() as u64;
 
         // When: all bytes are transferred and cancel is requested before rename
-        let cancel = Arc::new(AtomicBool::new(false));
-        let cancel_flag = Arc::clone(&cancel);
+        let cancellation = CancellationToken::new();
         let err = client
             .download_cancellable(
                 "/download/file.txt",
@@ -5026,12 +5037,12 @@ mod tests {
                 16,
                 64,
                 TransferOverwritePolicy::default(),
-                move || cancel_flag.load(Ordering::Relaxed),
+                cancellation.clone(),
                 {
-                    let cancel_flag = Arc::clone(&cancel);
+                    let cancellation = cancellation.clone();
                     move |transferred| {
                         if transferred >= total_bytes {
-                            cancel_flag.store(true, Ordering::Relaxed);
+                            cancellation.cancel();
                         }
                     }
                 },
@@ -5391,7 +5402,7 @@ mod tests {
                 262_144,
                 64,
                 TransferOverwritePolicy::Replace,
-                || false,
+                CancellationToken::new(),
                 |_| {},
             )
             .await
@@ -5426,7 +5437,7 @@ mod tests {
                 262_144,
                 64,
                 TransferOverwritePolicy::Replace,
-                || false,
+                CancellationToken::new(),
                 |bytes| {
                     *last_reported.lock().unwrap() = bytes;
                 },
@@ -5589,7 +5600,8 @@ mod tests {
         let out_path = local_dir.path().join("out-of-order.bin");
         let file = tokio::fs::File::create(&out_path).await.unwrap();
         let mut noop_progress = |_| {};
-        let mut writer = PipelinableTransferWriter::new(file, &|| false, &mut noop_progress);
+        let mut writer =
+            PipelinableTransferWriter::new(file, CancellationToken::new(), &mut noop_progress);
         tokio::time::timeout(
             Duration::from_secs(5),
             download_pipelined_to_writer(&mut remote_file, &mut writer, 8),
@@ -5969,7 +5981,7 @@ mod tests {
                 "/bench/warmup.bin",
                 chunk_size,
                 TransferOverwritePolicy::Replace,
-                || false,
+                CancellationToken::new(),
                 |_| {},
             )
             .await
@@ -5983,7 +5995,7 @@ mod tests {
                 "/bench/payload.bin",
                 chunk_size,
                 TransferOverwritePolicy::Replace,
-                || false,
+                CancellationToken::new(),
                 |_| {},
             )
             .await
@@ -6021,15 +6033,14 @@ mod tests {
                 "/bench/warmup.bin",
                 chunk_size,
                 TransferOverwritePolicy::Replace,
-                || false,
+                CancellationToken::new(),
                 |_| {},
             )
             .await
             .unwrap();
         let transferred = std::sync::Mutex::new(0_u64);
-        let cancelled = std::sync::Mutex::new(false);
 
-        // When: the 32 MiB file is uploaded while locking Mutex on every progress/cancel check
+        // When: the 32 MiB file is uploaded while locking Mutex on every progress check
         let started = std::time::Instant::now();
         client
             .upload_cancellable(
@@ -6037,11 +6048,7 @@ mod tests {
                 "/bench/payload-mutex.bin",
                 chunk_size,
                 TransferOverwritePolicy::Replace,
-                || {
-                    *cancelled
-                        .lock()
-                        .expect("cancel mutex should not be poisoned")
-                },
+                CancellationToken::new(),
                 |bytes| {
                     *transferred
                         .lock()
@@ -6085,7 +6092,7 @@ mod tests {
                 chunk_size,
                 pipeline_depth,
                 TransferOverwritePolicy::Replace,
-                || false,
+                CancellationToken::new(),
                 |_| {},
             )
             .await
@@ -6125,7 +6132,7 @@ mod tests {
                 chunk_size,
                 1,
                 TransferOverwritePolicy::Replace,
-                || false,
+                CancellationToken::new(),
                 |_| {},
             )
             .await
@@ -6168,7 +6175,7 @@ mod tests {
                 chunk_size,
                 1,
                 TransferOverwritePolicy::Replace,
-                || false,
+                CancellationToken::new(),
                 |_| {},
             )
             .await
@@ -6214,7 +6221,7 @@ mod tests {
                 chunk_size,
                 pipeline_depth,
                 TransferOverwritePolicy::Replace,
-                || false,
+                CancellationToken::new(),
                 |_| {},
             )
             .await
@@ -6344,7 +6351,7 @@ mod tests {
                     &depth8_remote,
                     chunk_size,
                     TransferOverwritePolicy::Replace,
-                    || false,
+                    CancellationToken::new(),
                     |_| {},
                 )
                 .await
@@ -6367,7 +6374,7 @@ mod tests {
                     &depth64_remote,
                     chunk_size,
                     TransferOverwritePolicy::Replace,
-                    || false,
+                    CancellationToken::new(),
                     |_| {},
                 )
                 .await
@@ -6416,7 +6423,7 @@ mod tests {
                 chunk_size,
                 64,
                 TransferOverwritePolicy::Replace,
-                || false,
+                CancellationToken::new(),
                 |_| {},
             )
             .await
@@ -6435,7 +6442,7 @@ mod tests {
                         chunk_size,
                         depth,
                         TransferOverwritePolicy::Replace,
-                        || false,
+                        CancellationToken::new(),
                         |_| {},
                     )
                     .await
@@ -7238,23 +7245,24 @@ mod tests {
             .failures
             .read_delay_ms
             .store(10_000, Ordering::SeqCst);
-        let cancelled = AtomicBool::new(false);
+        let cancellation = CancellationToken::new();
         let transfer = client.upload_cancellable(
             &local_path,
             remote,
             DEFAULT_TRANSFER_CHUNK_SIZE_BYTES,
             TransferOverwritePolicy::Replace,
-            || cancelled.load(Ordering::SeqCst),
+            cancellation.clone(),
             |_| panic!("verification must not upload bytes"),
         );
-        let cancel_during_read = async {
-            tokio::time::timeout(
-                Duration::from_secs(1),
-                server.failures.read_started.notified(),
-            )
-            .await
-            .expect("verification must reach the server READ handler");
-            cancelled.store(true, Ordering::SeqCst);
+        let cancel_during_read = {
+            let cancellation = cancellation.clone();
+            let failures = Arc::clone(&server.failures);
+            async move {
+                tokio::time::timeout(Duration::from_secs(1), failures.read_started.notified())
+                    .await
+                    .expect("verification must reach the server READ handler");
+                cancellation.cancel();
+            }
         };
         let (result, ()) = tokio::time::timeout(Duration::from_secs(2), async {
             tokio::join!(transfer, cancel_during_read)
@@ -7294,6 +7302,8 @@ mod tests {
             .read_delay_ms
             .store(10_000, Ordering::SeqCst);
 
+        let cancellation = CancellationToken::new();
+        cancellation.cancel();
         let result = tokio::time::timeout(
             Duration::from_secs(2),
             client.upload_cancellable(
@@ -7301,7 +7311,7 @@ mod tests {
                 remote,
                 DEFAULT_TRANSFER_CHUNK_SIZE_BYTES,
                 TransferOverwritePolicy::Replace,
-                || true,
+                cancellation,
                 |_| panic!("a cancelled upload must not report progress"),
             ),
         )
@@ -7688,7 +7698,7 @@ mod tests {
                 DEFAULT_TRANSFER_CHUNK_SIZE_BYTES,
                 1,
                 overwrite_policy,
-                || false,
+                CancellationToken::new(),
                 |_| {},
             );
             let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
@@ -7747,7 +7757,7 @@ mod tests {
                 DEFAULT_TRANSFER_CHUNK_SIZE_BYTES,
                 1,
                 TransferOverwritePolicy::Replace,
-                || false,
+                CancellationToken::new(),
                 |bytes| transferred = bytes,
             )
             .await
@@ -7883,24 +7893,27 @@ mod tests {
             .failures
             .read_delay_ms
             .store(10_000, Ordering::SeqCst);
-        let cancelled = AtomicBool::new(false);
+        let cancellation = CancellationToken::new();
         let transfer = client.download_cancellable(
             "/download/file.bin",
             &local_path,
             DEFAULT_TRANSFER_CHUNK_SIZE_BYTES,
             1,
             TransferOverwritePolicy::Replace,
-            || cancelled.load(Ordering::SeqCst),
+            cancellation.clone(),
             |_| panic!("verification must not write download bytes"),
         );
-        let cancel_during_read = async {
-            tokio::time::timeout(
-                Duration::from_secs(1),
-                server.failures.read_started.notified(),
-            )
-            .await
-            .expect("verification must reach the server READ handler");
-            cancelled.store(true, Ordering::SeqCst);
+        let cancel_during_read = {
+            let cancellation = cancellation.clone();
+            async move {
+                tokio::time::timeout(
+                    Duration::from_secs(1),
+                    server.failures.read_started.notified(),
+                )
+                .await
+                .expect("verification must reach the server READ handler");
+                cancellation.cancel();
+            }
         };
         let (result, ()) = tokio::time::timeout(Duration::from_secs(2), async {
             tokio::join!(transfer, cancel_during_read)
