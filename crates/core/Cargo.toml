@@ -39,6 +39,7 @@ test-support = ["dep:tempfile"]
 
 [dev-dependencies]
 base64.workspace = true
+proptest = "1"
 rand = "0.10"
 ssh-key.workspace = true
 tempfile = "3"

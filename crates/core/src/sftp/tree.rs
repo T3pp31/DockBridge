@@ -1029,6 +1029,52 @@ mod tests {
         assert!(matches!(err, SftpError::InvalidRemotePath { .. }));
     }
 
+    mod normalize_properties {
+        use super::super::normalize_remote_path;
+        use crate::sftp::ensure_remote_path_within_root;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn normalize_remote_path_is_idempotent_and_canonical(
+                segments in prop::collection::vec("[A-Za-z0-9_-]{1,16}", 0..8),
+                duplicate_leading_slashes in 0..4usize,
+                trailing_slashes in 0..4usize,
+            ) {
+                let input = format!(
+                    "{}{}{}",
+                    "/".repeat(duplicate_leading_slashes + 1),
+                    segments.join("/"),
+                    "/".repeat(trailing_slashes),
+                );
+                let normalized = normalize_remote_path(&input).expect("safe path should normalize");
+
+                prop_assert_eq!(
+                    normalize_remote_path(&normalized).expect("normalized path should normalize"),
+                    normalized.clone(),
+                );
+                prop_assert!(normalized.starts_with('/'));
+                prop_assert!(!normalized.contains("//"));
+                prop_assert!(normalized == "/" || !normalized.ends_with('/'));
+            }
+
+            #[test]
+            fn generated_children_remain_within_their_root(
+                root_segments in prop::collection::vec("[A-Za-z0-9_-]{1,16}", 1..5),
+                child_segments in prop::collection::vec("[A-Za-z0-9_-]{1,16}", 0..5),
+            ) {
+                let root = format!("/{}", root_segments.join("/"));
+                let child = if child_segments.is_empty() {
+                    root.clone()
+                } else {
+                    format!("{root}/{}", child_segments.join("/"))
+                };
+
+                prop_assert!(ensure_remote_path_within_root(&root, &child).is_ok());
+            }
+        }
+    }
+
     #[test]
     fn normalize_remote_path_adds_leading_slash() {
         assert_eq!(normalize_remote_path("remote/dir").unwrap(), "/remote/dir");
