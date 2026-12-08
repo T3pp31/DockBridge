@@ -14,13 +14,14 @@ Use the verification CLI instead of manually reconstructing checks:
 ```bash
 cargo xtask verify quick
 cargo xtask feature-map --check
+cargo xtask fixture sftp
 ```
 
 When a change alters generated artifacts, regenerate and commit the generated output instead of editing it by hand. Feature or user-facing behavior changes must keep `docs/feature-map.toml` and its verification commands current.
 
 ## Local SFTP verification
 
-Use only disposable local fixtures and credentials. Do not read, overwrite, or delete the developer's normal `known_hosts` store. The detailed OpenSSH fixture procedure is in `docs/local-sftp-verification.md`.
+Use `cargo xtask fixture sftp` for a loopback disposable server when OpenSSH-specific auth behavior is not required. Use only disposable local fixtures and credentials. Do not read, overwrite, or delete the developer's normal `known_hosts` store. The detailed OpenSSH fixture procedure is in `docs/local-sftp-verification.md`.
 
 Operational facts that are easy to get wrong:
 

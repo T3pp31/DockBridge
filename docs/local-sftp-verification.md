@@ -47,6 +47,16 @@ Use a disposable environment; stop the demo daemon after testing with
 `sudo kill "$(cat /tmp/sftpdemo/sshd.pid)"`, then remove the dedicated account
 with `sudo userdel --remove dockbridge-demo` and delete `/tmp/sftpdemo`.
 
+### Disposable in-process fixture
+
+For Rust CLI smoke tests that do not need OpenSSH-specific authentication or host-key behavior, run:
+
+```bash
+cargo xtask fixture sftp
+```
+
+The command prints one line of JSON containing the loopback host, port, disposable local root, credential values accepted by the fixture, upload/download remote paths, and the fixture's isolated known-hosts path. Keep the process running while using the fixture and stop it with Ctrl-C. This fixture accepts the printed test credentials without modelling real server authentication, so use the OpenSSH procedure above for auth, host-key, or server-compatibility verification.
+
 Optional private-key authentication: the setup above only provisions password authentication.
 Before using this example, authorize your public key for the account and set `KEY_PASSPHRASE`
 to your encrypted private key's passphrase in the **same shell invocation** as the command below.
