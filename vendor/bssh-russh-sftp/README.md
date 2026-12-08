@@ -27,6 +27,12 @@ Re-applied on sync from `patches/server-readahead-write-coalescing.patch`.
 
 Re-applied on sync from `patches/posix-rename.patch`.
 
+### Client: inbound packet length enforcement (`src/client/{mod,handler,rawsession}.rs`)
+
+The client read loop enforces `Config::max_packet_len` for inbound frames instead of accepting server-controlled lengths up to `u32::MAX`. This backports the upstream `russh-sftp` 4.x hardening while the fork remains on the 2.4.0 base, preventing a malicious server from forcing a multi-GiB allocation with one length prefix.
+
+Re-applied on sync from `patches/client-inbound-packet-limit*.patch`.
+
 ### Dependency: replace unmaintained `chrono` with `time` (`src/utils.rs`, `src/protocol/file.rs`)
 
 Upstream depends on `chrono` only for UNIX timestamp conversion and the `longname` date format. `chrono` is unmaintained (RUSTSEC-2026-0543), so the fork uses `time` instead (`Cargo.toml` is edited directly and preserved across syncs). `utils::unix` computes seconds from `SystemTime` without a date library; `File::longname` formats the month/day/year/time with `OffsetDateTime` and the same `%b %d %Y %H:%M` layout.
@@ -55,7 +61,7 @@ Upstream publishes **no git tags**, and marks releases with a `bump to <version>
 
 Patch state is detected with `git apply --check`, not `patch --dry-run`. Apple's bundled `patch` silently auto-corrects direction and exits 0 whether a patch applies, is reversed, or is already applied, so its exit status cannot distinguish "already upstream" from "not applied yet".
 
-Because the sync deletes `src/**/*.rs` before copying upstream over it, **a fork change with no patch file is silently lost**. Regenerate the patches with `./create-patch.sh <version>` after editing vendored code; it diffs every file listed in its `PATCH_TARGETS` and warns about any other file that drifts from upstream without an entry.
+Because the sync deletes `src/**/*.rs` before copying upstream over it, **a fork change with no patch file is silently lost**. Regenerate the patches with `./create-patch.sh <version>` after editing vendored code; it diffs every automatically maintained file listed in its `PATCH_TARGETS` and warns about any other file that drifts from upstream without an entry. `client/rawsession.rs` is the one manual exception because both the inbound-packet-limit and posix-rename patches touch it: `create-patch.sh` does not regenerate that patch, but it fails unless applying `client-inbound-packet-limit-rawsession.patch` followed by `posix-rename.patch` to upstream reproduces the current vendored file exactly.
 
 ## License
 
