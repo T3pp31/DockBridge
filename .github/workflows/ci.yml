@@ -136,6 +136,8 @@ jobs:
         run: python3 scripts/test-security-audit-workflow.py
       - name: Test vendored SFTP fork version check
         run: python3 scripts/test-verify-vendored-sftp-fork.py
+      - name: Test comment ratchet
+        run: python3 scripts/test-comments.py
 
       - name: Verify the vendored SFTP fork is resolved
         run: python3 scripts/verify-vendored-sftp-fork.py
@@ -149,6 +151,9 @@ jobs:
             exit 1
           fi
           echo "version=$cargo_version"
+
+      - name: Check non-doc comment ratchet
+        run: python3 scripts/check-comments.py
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
