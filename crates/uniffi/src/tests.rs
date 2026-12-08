@@ -25,16 +25,18 @@ impl ConnectionEventHandler for RecordingDisconnectHandler {
 
 struct NoopHostKeyHandler;
 
+#[async_trait::async_trait]
 impl HostKeyHandler for NoopHostKeyHandler {
-    fn prompt_unknown_host(&self, _: HostKeyChallenge) -> bool {
+    async fn prompt_unknown_host(&self, _: HostKeyChallenge) -> bool {
         false
     }
 }
 
 struct NoopAuthPromptHandler;
 
+#[async_trait::async_trait]
 impl KeyboardInteractivePromptHandler for NoopAuthPromptHandler {
-    fn prompt(
+    async fn prompt(
         &self,
         _: String,
         _: String,
@@ -628,4 +630,150 @@ fn map_app_error_classifies_known_categories() {
         }
         other => panic!("expected ConnectionLost, got {other:?}"),
     }
+}
+
+type RecordedHostKeyChallenge = (String, u16, String, Option<String>);
+
+struct RecordingHostKeyHandler {
+    accept: bool,
+    challenges: std::sync::Mutex<Vec<RecordedHostKeyChallenge>>,
+}
+
+#[async_trait::async_trait]
+impl HostKeyHandler for RecordingHostKeyHandler {
+    async fn prompt_unknown_host(&self, challenge: HostKeyChallenge) -> bool {
+        self.challenges.lock().unwrap().push((
+            challenge.host,
+            challenge.port,
+            challenge.fingerprint_sha256,
+            challenge.expected_fingerprint_sha256,
+        ));
+        self.accept
+    }
+}
+
+#[tokio::test]
+async fn host_key_prompt_adapter_preserves_mismatch_fields() {
+    let handler = Arc::new(RecordingHostKeyHandler {
+        accept: true,
+        challenges: std::sync::Mutex::new(Vec::new()),
+    });
+    let prompt = UniffiHostKeyPrompt {
+        handler: handler.clone(),
+    };
+
+    let accepted = dockbridge_core::HostKeyPrompt::prompt_mismatch_host(
+        &prompt,
+        "example.com",
+        2222,
+        "SHA256:expected",
+        "SHA256:actual",
+    )
+    .await;
+
+    assert!(accepted);
+    let challenges = handler.challenges.lock().unwrap();
+    assert_eq!(
+        challenges.as_slice(),
+        &[(
+            "example.com".to_string(),
+            2222,
+            "SHA256:actual".to_string(),
+            Some("SHA256:expected".to_string()),
+        )]
+    );
+}
+
+#[tokio::test]
+async fn host_key_prompt_adapter_marks_unknown_host_without_expected_fingerprint() {
+    let handler = Arc::new(RecordingHostKeyHandler {
+        accept: false,
+        challenges: std::sync::Mutex::new(Vec::new()),
+    });
+    let prompt = UniffiHostKeyPrompt {
+        handler: handler.clone(),
+    };
+
+    let accepted = dockbridge_core::HostKeyPrompt::prompt_unknown_host(
+        &prompt,
+        "example.com",
+        22,
+        "SHA256:unknown",
+    )
+    .await;
+
+    assert!(!accepted);
+    let challenges = handler.challenges.lock().unwrap();
+    assert_eq!(
+        challenges.as_slice(),
+        &[(
+            "example.com".to_string(),
+            22,
+            "SHA256:unknown".to_string(),
+            None,
+        )]
+    );
+}
+
+type RecordedAuthChallenge = (String, String, Vec<(String, bool)>);
+
+struct RecordingAuthPromptHandler {
+    answers: Vec<Option<String>>,
+    challenges: std::sync::Mutex<Vec<RecordedAuthChallenge>>,
+}
+
+#[async_trait::async_trait]
+impl KeyboardInteractivePromptHandler for RecordingAuthPromptHandler {
+    async fn prompt(
+        &self,
+        name: String,
+        instructions: String,
+        prompts: Vec<KbdInteractivePromptRecord>,
+    ) -> Vec<Option<String>> {
+        self.challenges.lock().unwrap().push((
+            name,
+            instructions,
+            prompts
+                .into_iter()
+                .map(|prompt| (prompt.text, prompt.echo))
+                .collect(),
+        ));
+        self.answers.clone()
+    }
+}
+
+#[tokio::test]
+async fn auth_prompt_adapter_preserves_prompts_and_answers() {
+    let handler = Arc::new(RecordingAuthPromptHandler {
+        answers: vec![Some("otp".to_string()), None],
+        challenges: std::sync::Mutex::new(Vec::new()),
+    });
+    let prompt = UniffiAuthPrompt {
+        handler: handler.clone(),
+    };
+    let challenge = vec![
+        dockbridge_core::KbdInteractivePrompt {
+            text: "Password:".to_string(),
+            echo: false,
+        },
+        dockbridge_core::KbdInteractivePrompt {
+            text: "OTP:".to_string(),
+            echo: true,
+        },
+    ];
+
+    let answers =
+        dockbridge_core::AuthPromptHandler::prompt(&prompt, "pam", "enter factors", &challenge)
+            .await;
+
+    assert_eq!(answers, vec![Some("otp".to_string()), None]);
+    let challenges = handler.challenges.lock().unwrap();
+    assert_eq!(
+        challenges.as_slice(),
+        &[(
+            "pam".to_string(),
+            "enter factors".to_string(),
+            vec![("Password:".to_string(), false), ("OTP:".to_string(), true),],
+        )]
+    );
 }

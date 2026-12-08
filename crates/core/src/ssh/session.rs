@@ -18,17 +18,18 @@ use crate::security::{fingerprint_sha256, HostKeyCheckResult, KnownHostsManager}
 
 /// Callback invoked when a host key is not yet trusted.
 ///
-/// Implementations are synchronous and may block until the user responds.
-/// The connection deadline is extended only after the prompt returns, so the
-/// prompt itself must not yield to the Tokio runtime.
+/// Implementations are asynchronous and may wait for user input. While a
+/// prompt is active the connection deadline is paused, then resumed with its
+/// remaining budget when the prompt completes.
+#[async_trait::async_trait]
 pub trait HostKeyPrompt: Send + Sync {
     /// Prompts the user to accept or reject an unknown host key.
-    fn prompt_unknown_host(&self, host: &str, port: u16, fingerprint_sha256: &str) -> bool;
+    async fn prompt_unknown_host(&self, host: &str, port: u16, fingerprint_sha256: &str) -> bool;
 
     /// Prompts the user to accept or reject a changed host key.
     ///
     /// The default implementation rejects mismatches.
-    fn prompt_mismatch_host(
+    async fn prompt_mismatch_host(
         &self,
         host: &str,
         port: u16,
@@ -55,13 +56,14 @@ pub struct KbdInteractivePrompt {
 /// Callback invoked when the server requests keyboard-interactive input
 /// (PAM/2FA challenges, `KbdInteractiveAuthentication yes` servers).
 ///
-/// Implementations are synchronous and may block until the user responds.
-/// As with host-key prompts, the deadline is extended after the prompt returns,
-/// so the prompt itself must not yield to the Tokio runtime.
+/// Implementations are asynchronous and may wait for user input. As with
+/// host-key prompts, the connection deadline is paused while the prompt is
+/// active and resumed with its remaining budget when it completes.
+#[async_trait::async_trait]
 pub trait AuthPromptHandler: Send + Sync {
     /// Shows the challenge to the user and returns one answer per prompt.
     /// `None` answers mean the user cancelled; authentication is abandoned.
-    fn prompt(
+    async fn prompt(
         &self,
         name: &str,
         instructions: &str,
@@ -239,14 +241,17 @@ impl client::Handler for SshClientHandler {
                 expected_fingerprint,
                 actual_fingerprint,
             } => {
-                let prompt_started_at = TokioInstant::now();
-                let accept = self.prompt.prompt_mismatch_host(
-                    &self.host,
-                    self.port,
-                    &expected_fingerprint,
-                    &actual_fingerprint,
-                );
-                self.prompt_deadline.extend_by(prompt_started_at.elapsed());
+                let accept = {
+                    let _pause = self.prompt_deadline.pause();
+                    self.prompt
+                        .prompt_mismatch_host(
+                            &self.host,
+                            self.port,
+                            &expected_fingerprint,
+                            &actual_fingerprint,
+                        )
+                        .await
+                };
 
                 if !accept {
                     return Err(SecurityError::HostKeyMismatch {
@@ -265,11 +270,12 @@ impl client::Handler for SshClientHandler {
                 Ok(true)
             }
             HostKeyCheckResult::Unknown => {
-                let prompt_started_at = TokioInstant::now();
-                let accept = self
-                    .prompt
-                    .prompt_unknown_host(&self.host, self.port, &fingerprint);
-                self.prompt_deadline.extend_by(prompt_started_at.elapsed());
+                let accept = {
+                    let _pause = self.prompt_deadline.pause();
+                    self.prompt
+                        .prompt_unknown_host(&self.host, self.port, &fingerprint)
+                        .await
+                };
 
                 if !accept {
                     return Err(SecurityError::HostKeyRejected {
@@ -295,16 +301,24 @@ impl From<SecurityError> for ConnectionError {
     }
 }
 
-/// A deadline that can be extended after synchronous user prompts.
+/// A deadline that pauses while asynchronous user prompts are active.
 #[derive(Debug)]
 struct PromptAwareDeadline {
-    deadline: std::sync::Mutex<TokioInstant>,
+    state: std::sync::Mutex<PromptDeadlineState>,
+}
+
+#[derive(Debug)]
+enum PromptDeadlineState {
+    Active(TokioInstant),
+    Paused { remaining: Duration, count: usize },
 }
 
 impl PromptAwareDeadline {
     fn from_duration(duration: Duration) -> Self {
         Self {
-            deadline: std::sync::Mutex::new(TokioInstant::now() + duration),
+            state: std::sync::Mutex::new(PromptDeadlineState::Active(
+                TokioInstant::now() + duration,
+            )),
         }
     }
 
@@ -312,13 +326,60 @@ impl PromptAwareDeadline {
         Self::from_duration(Duration::from_secs(secs))
     }
 
-    fn extend_by(&self, elapsed: Duration) {
-        let mut deadline = self.deadline.lock().expect("prompt deadline lock poisoned");
-        *deadline += elapsed;
+    fn pause(self: &Arc<Self>) -> PromptDeadlinePause {
+        let mut state = self.state.lock().expect("prompt deadline lock poisoned");
+        match *state {
+            PromptDeadlineState::Active(deadline) => {
+                let remaining = deadline.saturating_duration_since(TokioInstant::now());
+                *state = PromptDeadlineState::Paused {
+                    remaining,
+                    count: 1,
+                };
+            }
+            PromptDeadlineState::Paused { ref mut count, .. } => {
+                *count += 1;
+            }
+        }
+        PromptDeadlinePause {
+            deadline: Arc::clone(self),
+        }
+    }
+
+    fn resume(&self) {
+        let mut state = self.state.lock().expect("prompt deadline lock poisoned");
+        match *state {
+            PromptDeadlineState::Paused { remaining, count } if count > 1 => {
+                *state = PromptDeadlineState::Paused {
+                    remaining,
+                    count: count - 1,
+                };
+            }
+            PromptDeadlineState::Paused { remaining, .. } => {
+                *state = PromptDeadlineState::Active(TokioInstant::now() + remaining);
+            }
+            PromptDeadlineState::Active(_) => {}
+        }
+    }
+
+    fn current_deadline(&self) -> Option<TokioInstant> {
+        match *self.state.lock().expect("prompt deadline lock poisoned") {
+            PromptDeadlineState::Active(deadline) => Some(deadline),
+            PromptDeadlineState::Paused { .. } => None,
+        }
     }
 }
 
-/// Applies a timeout whose deadline can be extended while a prompt blocks the future.
+struct PromptDeadlinePause {
+    deadline: Arc<PromptAwareDeadline>,
+}
+
+impl Drop for PromptDeadlinePause {
+    fn drop(&mut self) {
+        self.deadline.resume();
+    }
+}
+
+/// Applies a timeout whose deadline pauses while a user prompt is active.
 struct PromptAwareTimeout<F> {
     future: std::pin::Pin<Box<F>>,
     deadline: Arc<PromptAwareDeadline>,
@@ -327,10 +388,7 @@ struct PromptAwareTimeout<F> {
 
 impl<F: std::future::Future> PromptAwareTimeout<F> {
     fn new(future: F, deadline: Arc<PromptAwareDeadline>) -> Self {
-        let initial_deadline = *deadline
-            .deadline
-            .lock()
-            .expect("prompt deadline lock poisoned");
+        let initial_deadline = deadline.current_deadline().expect("deadline starts active");
         Self {
             future: Box::pin(future),
             deadline,
@@ -350,11 +408,9 @@ impl<F: std::future::Future> std::future::Future for PromptAwareTimeout<F> {
             return std::task::Poll::Ready(Ok(output));
         }
 
-        let current_deadline = *self
-            .deadline
-            .deadline
-            .lock()
-            .expect("prompt deadline lock poisoned");
+        let Some(current_deadline) = self.deadline.current_deadline() else {
+            return std::task::Poll::Pending;
+        };
         if self.sleep.as_ref().get_ref().deadline() != current_deadline {
             self.sleep = Box::pin(tokio::time::sleep_until(current_deadline));
         }
@@ -516,7 +572,7 @@ async fn authenticate(
     host: &str,
     port: u16,
     auth_prompt: Option<&Arc<dyn AuthPromptHandler>>,
-    prompt_deadline: &PromptAwareDeadline,
+    prompt_deadline: &Arc<PromptAwareDeadline>,
 ) -> Result<bool, crate::error::AppError> {
     match auth {
         AuthType::Password { password } => {
@@ -659,7 +715,7 @@ async fn keyboard_interactive_auth(
     host: &str,
     port: u16,
     auth_prompt: &Arc<dyn AuthPromptHandler>,
-    prompt_deadline: &PromptAwareDeadline,
+    prompt_deadline: &Arc<PromptAwareDeadline>,
 ) -> Result<bool, crate::error::AppError> {
     let connect_failed = |err: russh::Error| ConnectionError::ConnectFailed {
         host: host.to_string(),
@@ -691,9 +747,10 @@ async fn keyboard_interactive_auth(
                 echo: prompt.echo,
             })
             .collect();
-        let prompt_started_at = TokioInstant::now();
-        let mut answers = auth_prompt.prompt(&name, &instructions, &challenge);
-        prompt_deadline.extend_by(prompt_started_at.elapsed());
+        let mut answers = {
+            let _pause = prompt_deadline.pause();
+            auth_prompt.prompt(&name, &instructions, &challenge).await
+        };
         if answers.len() != challenge.len() || answers.iter().any(Option::is_none) {
             // Cancelled: abandon the round instead of sending partial answers.
             answers.zeroize();
@@ -815,7 +872,7 @@ mod tests {
         let future = {
             let deadline = deadline.clone();
             async move {
-                deadline.extend_by(Duration::from_secs(1));
+                let _pause = deadline.pause();
                 tokio::time::sleep(Duration::from_millis(1500)).await;
             }
         };
@@ -851,8 +908,9 @@ mod tests {
 
     struct TrustTestHost;
 
+    #[async_trait::async_trait]
     impl HostKeyPrompt for TrustTestHost {
-        fn prompt_unknown_host(&self, _: &str, _: u16, _: &str) -> bool {
+        async fn prompt_unknown_host(&self, _: &str, _: u16, _: &str) -> bool {
             true
         }
     }
@@ -990,8 +1048,9 @@ mod tests {
         }
     }
 
+    #[async_trait::async_trait]
     impl AuthPromptHandler for DelayedAuthPrompt {
-        fn prompt(
+        async fn prompt(
             &self,
             _name: &str,
             _instructions: &str,
@@ -999,9 +1058,9 @@ mod tests {
         ) -> Vec<Option<String>> {
             assert_eq!(prompts.len(), 1);
             self.called.store(true, Ordering::SeqCst);
-            // Match the synchronous user callback, without yielding to Tokio.
-            // The wait alone exceeds the entire post-handshake timeout.
-            std::thread::sleep(Duration::from_secs(AUTH_PROMPT_TEST_TIMEOUT_SECS + 1));
+            // The asynchronous wait alone exceeds the entire post-handshake
+            // timeout, so success proves prompt time is excluded.
+            tokio::time::sleep(Duration::from_secs(AUTH_PROMPT_TEST_TIMEOUT_SECS + 1)).await;
             self.answers.clone()
         }
     }

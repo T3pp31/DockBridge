@@ -727,6 +727,7 @@ name = "dockbridge-cli"
 version = "0.1.6"
 dependencies = [
  "anyhow",
+ "async-trait",
  "clap",
  "dockbridge-core",
  "serde",
@@ -770,6 +771,7 @@ dependencies = [
 name = "dockbridge-uniffi"
 version = "0.1.6"
 dependencies = [
+ "async-trait",
  "dockbridge-core",
  "tokio",
  "uniffi",

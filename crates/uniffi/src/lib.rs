@@ -41,10 +41,10 @@ pub use secret::SecretCredential;
 
 /// Main DockBridge client exposed to Swift.
 ///
-/// Callers must not invoke its methods on the main thread: several methods
-/// park the calling thread on `block_on` (connect, host-key prompts) and a
-/// parked main thread deadlocks the synchronous prompt callbacks
-/// (issue #286). Transfer methods return immediately after enqueuing on the
+/// Callers must not invoke synchronous methods on the main thread: several
+/// methods park the calling thread on `block_on` (including connect), and a
+/// parked main thread prevents the async MainActor prompt callbacks from
+/// making progress (issue #286). Transfer methods return immediately after enqueuing on the
 /// shared Tokio runtime, so their progress is observed via
 /// `get_transfer_queue` polling.
 ///

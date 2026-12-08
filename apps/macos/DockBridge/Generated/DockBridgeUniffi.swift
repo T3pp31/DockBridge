@@ -614,10 +614,10 @@ fileprivate struct FfiConverterString: FfiConverter {
 /**
  * Main DockBridge client exposed to Swift.
  *
- * Callers must not invoke its methods on the main thread: several methods
- * park the calling thread on `block_on` (connect, host-key prompts) and a
- * parked main thread deadlocks the synchronous prompt callbacks
- * (issue #286). Transfer methods return immediately after enqueuing on the
+ * Callers must not invoke synchronous methods on the main thread: several
+ * methods park the calling thread on `block_on` (including connect), and a
+ * parked main thread prevents the async MainActor prompt callbacks from
+ * making progress (issue #286). Transfer methods return immediately after enqueuing on the
  * shared Tokio runtime, so their progress is observed via
  * `get_transfer_queue` polling.
  *
@@ -708,10 +708,10 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
 /**
  * Main DockBridge client exposed to Swift.
  *
- * Callers must not invoke its methods on the main thread: several methods
- * park the calling thread on `block_on` (connect, host-key prompts) and a
- * parked main thread deadlocks the synchronous prompt callbacks
- * (issue #286). Transfer methods return immediately after enqueuing on the
+ * Callers must not invoke synchronous methods on the main thread: several
+ * methods park the calling thread on `block_on` (including connect), and a
+ * parked main thread prevents the async MainActor prompt callbacks from
+ * making progress (issue #286). Transfer methods return immediately after enqueuing on the
  * shared Tokio runtime, so their progress is observed via
  * `get_transfer_queue` polling.
  *
@@ -2616,10 +2616,14 @@ public func FfiConverterCallbackInterfaceConnectionEventHandler_lift(_ handle: U
 
 /**
  * Callback invoked when a host key is not yet trusted.
+ *
+ * Keep `uniffi::export` outside `async_trait`: UniFFI must first record the
+ * async foreign-callback signature, then `async_trait` makes the Rust trait
+ * object-safe for the adapter below.
  */
 public protocol HostKeyHandler: AnyObject, Sendable {
     
-    func promptUnknownHost(challenge: HostKeyChallenge)  -> Bool
+    func promptUnknownHost(challenge: HostKeyChallenge) async  -> Bool
     
 }
 
@@ -2649,27 +2653,45 @@ fileprivate struct UniffiCallbackInterfaceHostKeyHandler {
         promptUnknownHost: { (
             uniffiHandle: UInt64,
             challenge: RustBuffer,
-            uniffiOutReturn: UnsafeMutablePointer<Int8>,
-            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteI8,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
         ) in
             nonisolated(unsafe) let challenge = challenge
 
-            let makeCall: @Sendable () throws -> Bool = {
-                () throws -> Bool in
+            let makeCall: @Sendable () async throws -> Bool = {
+                () async throws -> Bool in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceHostKeyHandler.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
-                return uniffiObj.promptUnknownHost(
+                return await uniffiObj.promptUnknownHost(
                      challenge: try FfiConverterTypeHostKeyChallenge_lift(challenge)
                 )
             }
 
-            
-            let writeReturn = { uniffiOutReturn.pointee = FfiConverterBool.lower($0) }
-            uniffiTraitInterfaceCall(
-                callStatus: uniffiCallStatus,
+            let uniffiHandleSuccess: @Sendable (Bool) -> () = { (returnValue) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultI8(
+                        returnValue: FfiConverterBool.lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError: @Sendable (Int8, RustBuffer) -> () = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultI8(
+                        returnValue: 0,
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsync(
                 makeCall: makeCall,
-                writeReturn: writeReturn
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                droppedCallback: uniffiOutDroppedCallback
             )
         }
     )
@@ -2757,10 +2779,13 @@ public func FfiConverterCallbackInterfaceHostKeyHandler_lift(_ handle: UInt64) t
 /**
  * Callback invoked when the server requests keyboard-interactive input
  * (PAM/2FA challenges). Returns one answer per prompt; `None` cancels.
+ *
+ * The attribute order follows `HostKeyHandler` so UniFFI exports an async
+ * foreign callback while the Rust trait remains object-safe.
  */
 public protocol KeyboardInteractivePromptHandler: AnyObject, Sendable {
     
-    func prompt(name: String, instructions: String, prompts: [KbdInteractivePromptRecord])  -> [String?]
+    func prompt(name: String, instructions: String, prompts: [KbdInteractivePromptRecord]) async  -> [String?]
     
 }
 
@@ -2792,31 +2817,49 @@ fileprivate struct UniffiCallbackInterfaceKeyboardInteractivePromptHandler {
             name: RustBuffer,
             instructions: RustBuffer,
             prompts: RustBuffer,
-            uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
-            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
         ) in
             nonisolated(unsafe) let name = name
             nonisolated(unsafe) let instructions = instructions
             nonisolated(unsafe) let prompts = prompts
 
-            let makeCall: @Sendable () throws -> [String?] = {
-                () throws -> [String?] in
+            let makeCall: @Sendable () async throws -> [String?] = {
+                () async throws -> [String?] in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceKeyboardInteractivePromptHandler.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
-                return uniffiObj.prompt(
+                return await uniffiObj.prompt(
                      name: try FfiConverterString.lift(name),
                      instructions: try FfiConverterString.lift(instructions),
                      prompts: try FfiConverterSequenceTypeKbdInteractivePromptRecord.lift(prompts)
                 )
             }
 
-            
-            let writeReturn = { uniffiOutReturn.pointee = FfiConverterSequenceOptionString.lower($0) }
-            uniffiTraitInterfaceCall(
-                callStatus: uniffiCallStatus,
+            let uniffiHandleSuccess: @Sendable ([String?]) -> () = { (returnValue) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: FfiConverterSequenceOptionString.lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError: @Sendable (Int8, RustBuffer) -> () = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: RustBuffer.empty(),
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsync(
                 makeCall: makeCall,
-                writeReturn: writeReturn
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                droppedCallback: uniffiOutDroppedCallback
             )
         }
     )
@@ -3255,6 +3298,96 @@ fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: In
         print("uniffiFutureContinuationCallback invalid handle")
     }
 }
+private func uniffiTraitInterfaceCallAsync<T>(
+    makeCall: @escaping @Sendable () async throws -> T,
+    handleSuccess: @escaping @Sendable (T) -> (),
+    handleError: @escaping @Sendable (Int8, RustBuffer) -> (),
+    droppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+) {
+    let task = Task {
+        // Note: it's important we call either `handleSuccess` or `handleError` exactly once.  Each
+        // call consumes an Arc reference, which means there should be no possibility of a double
+        // call.  The following code is structured so that will will never call both `handleSuccess`
+        // and `handleError`, even in the face of weird errors.
+        //
+        // On platforms that need extra machinery to make C-ABI calls, like JNA or ctypes, it's
+        // possible that we fail to make either call.  However, it doesn't seem like this is
+        // possible on Swift since swift can just make the C call directly.
+        var callResult: T
+        do {
+            callResult = try await makeCall()
+        } catch {
+            handleError(CALL_UNEXPECTED_ERROR, FfiConverterString.lower(String(describing: error)))
+            return
+        }
+        handleSuccess(callResult)
+    }
+    let handle = UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.insert(obj: task)
+    droppedCallback.pointee = UniffiForeignFutureDroppedCallbackStruct(
+        handle: handle,
+        free: uniffiForeignFutureDroppedCallback
+    )
+}
+
+private func uniffiTraitInterfaceCallAsyncWithError<T, E>(
+    makeCall: @escaping @Sendable () async throws -> T,
+    handleSuccess: @escaping @Sendable (T) -> (),
+    handleError: @escaping @Sendable (Int8, RustBuffer) -> (),
+    lowerError: @escaping @Sendable (E) -> RustBuffer,
+    droppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+) {
+    let task = Task {
+        // See the note in uniffiTraitInterfaceCallAsync for details on `handleSuccess` and
+        // `handleError`.
+        var callResult: T
+        do {
+            callResult = try await makeCall()
+        } catch let error as E {
+            handleError(CALL_ERROR, lowerError(error))
+            return
+        } catch {
+            handleError(CALL_UNEXPECTED_ERROR, FfiConverterString.lower(String(describing: error)))
+            return
+        }
+        handleSuccess(callResult)
+    }
+    let handle = UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.insert(obj: task)
+    droppedCallback.pointee = UniffiForeignFutureDroppedCallbackStruct(
+        handle: handle,
+        free: uniffiForeignFutureDroppedCallback
+    )
+}
+
+// Borrow the callback handle map implementation to store foreign future handles
+// TODO: consolidate the handle-map code (https://github.com/mozilla/uniffi-rs/pull/1823)
+fileprivate let UNIFFI_FOREIGN_FUTURE_HANDLE_MAP = UniffiHandleMap<UniffiForeignFutureTask>()
+
+// Protocol for tasks that handle foreign futures.
+//
+// Defining a protocol allows all tasks to be stored in the same handle map.  This can't be done
+// with the task object itself, since has generic parameters.
+fileprivate protocol UniffiForeignFutureTask {
+    func cancel()
+}
+
+extension Task: UniffiForeignFutureTask {}
+
+private func uniffiForeignFutureDroppedCallback(handle: UInt64) {
+    do {
+        let task = try UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.remove(handle: handle)
+        // Set the cancellation flag on the task.  If it's still running, the code can check the
+        // cancellation flag or call `Task.checkCancellation()`.  If the task has completed, this is
+        // a no-op.
+        task.cancel()
+    } catch {
+        print("uniffiForeignFutureDroppedCallback: handle missing from handlemap")
+    }
+}
+
+// For testing
+public func uniffiForeignFutureHandleCountDockbridgeUniffi() -> Int {
+    UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.count
+}
 public func inspectPrivateKeyAlgorithm(keyPath: String, passphrase: SecretCredential?)throws  -> PrivateKeyAlgorithmRecord  {
     return try  FfiConverterTypePrivateKeyAlgorithmRecord_lift(try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
         uniffiCallStatus in
@@ -3367,10 +3500,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_dockbridge_uniffi_checksum_method_connectioneventhandler_on_session_disconnected() != 42337) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_hostkeyhandler_prompt_unknown_host() != 1015) {
+    if (uniffi_dockbridge_uniffi_checksum_method_hostkeyhandler_prompt_unknown_host() != 37857) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_keyboardinteractiveprompthandler_prompt() != 27475) {
+    if (uniffi_dockbridge_uniffi_checksum_method_keyboardinteractiveprompthandler_prompt() != 46122) {
         return InitializationResult.apiChecksumMismatch
     }
 
