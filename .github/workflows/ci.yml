@@ -311,7 +311,7 @@ jobs:
             -verify_arch x86_64
 
       - name: Test Rust workspace (all targets)
-        run: cargo test --workspace --all-targets
+        run: cargo test --workspace --all-targets --locked
 
       - name: Install pinned XcodeGen
         run: |
