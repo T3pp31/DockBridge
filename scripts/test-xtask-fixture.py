@@ -49,7 +49,7 @@ class XtaskFixtureTests(unittest.TestCase):
                 pass
         finally:
             try:
-                os.killpg(process.pid, signal.SIGTERM)
+                os.killpg(process.pid, signal.SIGINT)
             except ProcessLookupError:
                 pass
             try:
