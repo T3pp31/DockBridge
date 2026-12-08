@@ -59,6 +59,9 @@ pub struct FailureConfig {
     /// When set, `realpath` reports a connection-lost style failure so tests
     /// can exercise health-monitor cleanup.
     pub fail_realpath_connection_lost: AtomicBool,
+    /// When set, `opendir` reports a connection-lost style failure so tests
+    /// can exercise error-driven session cleanup through directory listing.
+    pub fail_opendir_connection_lost: AtomicBool,
     pub fail_setstat: AtomicBool,
     pub fail_mkdir: AtomicBool,
     pub opendir_count: AtomicU64,
@@ -772,6 +775,13 @@ impl russh_sftp::server::Handler for SftpHandler {
 
     async fn opendir(&mut self, id: u32, path: String) -> Result<Handle, Self::Error> {
         self.failures.opendir_count.fetch_add(1, Ordering::Relaxed);
+        if self
+            .failures
+            .fail_opendir_connection_lost
+            .load(Ordering::SeqCst)
+        {
+            return Err(StatusCode::ConnectionLost);
+        }
         let should_fail = {
             let mut target = self.failures.fail_opendir_path.lock().unwrap();
             match target.as_ref() {

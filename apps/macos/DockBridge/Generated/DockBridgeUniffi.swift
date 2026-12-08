@@ -620,6 +620,10 @@ fileprivate struct FfiConverterString: FfiConverter {
  * (issue #286). Transfer methods return immediately after enqueuing on the
  * shared Tokio runtime, so their progress is observed via
  * `get_transfer_queue` polling.
+ *
+ * Methods exported with `async_runtime = "tokio"` (currently
+ * `list_directory`) are the exception: they do not park the calling thread
+ * and should be awaited directly rather than wrapped in a detached task.
  */
 public protocol DockBridgeClientProtocol: AnyObject, Sendable {
     
@@ -664,7 +668,7 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
     
     func knownHostsStatus()  -> KnownHostsStatusRecord
     
-    func listDirectory(sessionId: UInt64, path: String) throws  -> [RemoteFileRecord]
+    func listDirectory(sessionId: UInt64, path: String) async throws  -> [RemoteFileRecord]
     
     /**
      * Resolves the target of a remote symlink (SFTP READLINK).
@@ -710,6 +714,10 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
  * (issue #286). Transfer methods return immediately after enqueuing on the
  * shared Tokio runtime, so their progress is observed via
  * `get_transfer_queue` polling.
+ *
+ * Methods exported with `async_runtime = "tokio"` (currently
+ * `list_directory`) are the exception: they do not park the calling thread
+ * and should be awaited directly rather than wrapped in a detached task.
  */
 open class DockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -948,15 +956,20 @@ open func knownHostsStatus() -> KnownHostsStatusRecord  {
 })
 }
     
-open func listDirectory(sessionId: UInt64, path: String)throws  -> [RemoteFileRecord]  {
-    return try  FfiConverterSequenceTypeRemoteFileRecord.lift(try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_list_directory(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),
-        FfiConverterString.lower(path),uniffiCallStatus
-    )
-})
+open func listDirectory(sessionId: UInt64, path: String)async throws  -> [RemoteFileRecord]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_list_directory(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId),FfiConverterString.lower(path)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeRemoteFileRecord.lift,
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
     /**
@@ -2457,6 +2470,10 @@ public func FfiConverterTypeTransferStatusRecord_lift(_ buf: RustBuffer) throws 
 
 /**
  * Callback invoked when an active SSH/SFTP session is lost.
+ *
+ * Implementations must not call blocking `DockBridgeClient` methods from this
+ * callback: async export paths may invoke it on a Tokio runtime thread.
+ * Dispatch UI updates or follow-up work asynchronously instead.
  */
 public protocol ConnectionEventHandler: AnyObject, Sendable {
     
@@ -3190,6 +3207,54 @@ public func FfiConverterTypeSecretCredential_lift(_ value: RustBuffer) throws ->
     return FfiConverterTypeSecretCredential.lower(value)
 }
 
+private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
+private let UNIFFI_RUST_FUTURE_POLL_WAKE: Int8 = 1
+
+fileprivate let uniffiContinuationHandleMap = UniffiHandleMap<UnsafeContinuation<Int8, Never>>()
+
+fileprivate func uniffiRustCallAsync<F, T>(
+    rustFutureFunc: () -> UInt64,
+    pollFunc: (UInt64, @escaping UniffiRustFutureContinuationCallback, UInt64) -> (),
+    completeFunc: (UInt64, UnsafeMutablePointer<RustCallStatus>) -> F,
+    freeFunc: (UInt64) -> (),
+    liftFunc: (F) throws -> T,
+    errorHandler: ((RustBuffer) throws -> Swift.Error)?
+) async throws -> T {
+    // Make sure to call the ensure init function since future creation doesn't have a
+    // RustCallStatus param, so doesn't use makeRustCall()
+    uniffiEnsureDockbridgeUniffiInitialized()
+    let rustFuture = rustFutureFunc()
+    defer {
+        freeFunc(rustFuture)
+    }
+    var pollResult: Int8;
+    repeat {
+        pollResult = await withUnsafeContinuation {
+            pollFunc(
+                rustFuture,
+                { handle, pollResult in
+                    uniffiFutureContinuationCallback(handle: handle, pollResult: pollResult)
+                },
+                uniffiContinuationHandleMap.insert(obj: $0)
+            )
+        }
+    } while pollResult != UNIFFI_RUST_FUTURE_POLL_READY
+
+    return try liftFunc(makeRustCall(
+        { completeFunc(rustFuture, $0) },
+        errorHandler: errorHandler
+    ))
+}
+
+// Callback handlers for an async calls.  These are invoked by Rust when the future is ready.  They
+// lift the return value or error and resume the suspended function.
+fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: Int8) {
+    if let continuation = try? uniffiContinuationHandleMap.remove(handle: handle) {
+        continuation.resume(returning: pollResult)
+    } else {
+        print("uniffiFutureContinuationCallback invalid handle")
+    }
+}
 public func inspectPrivateKeyAlgorithm(keyPath: String, passphrase: SecretCredential?)throws  -> PrivateKeyAlgorithmRecord  {
     return try  FfiConverterTypePrivateKeyAlgorithmRecord_lift(try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
         uniffiCallStatus in
@@ -3269,7 +3334,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_status() != 36214) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_list_directory() != 7971) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_list_directory() != 47076) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_read_link() != 44658) {
