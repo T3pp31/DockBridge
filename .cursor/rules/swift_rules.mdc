@@ -8,11 +8,7 @@ alwaysApply: false
 
 ## 自動化済みの禁止事項
 
-以下は `.swiftlint.yml` と `scripts/check-swift-patterns.py` で強制されるため、このファイルではなく機械的チェックを正本にする。
-
-* force unwrap / force cast / force try / unused closure parameter
-* encapsulation boundary外での直接 `Task.detached`
-* `print`、TODO/FIXME/HACK、empty catch
+機械的チェックを正本とし、対象範囲は `.swiftlint.yml` と `scripts/check-swift-patterns.py` を参照する。代表例はforce unwrap / force cast / force try、boundary外の直接 `Task.detached`、`print`、TODO/FIXME/HACK、empty catchであり、この列挙は網羅的ではない。
 
 Lint違反をコメントで無効化して回避しない。生成済み設定でカバーできない安全性問題は、まずLint・型・テストで強制できないか検討する。
 
@@ -30,6 +26,10 @@ Lint違反をコメントで無効化して回避しない。生成済み設定�
 * 新しい層やprotocolは、テスト容易性・依存逆転・責務分離に明確な利点がある場合だけ追加する。
 * 小さな機能に過度な抽象化を導入しない。
 * グローバル状態、singleton、静的可変プロパティは最小限にする。
+* 永続化処理はUI層から分離する。
+* 外部APIや永続化形式のDTOと、UI/ドメインで扱うmodelは必要に応じて分離する。
+* アクセス制御は必要最小限にし、外部公開が不要なものは`private`にする。
+* `extension`は責務ごとに分け、protocol conformanceは専用extensionに分離する。
 
 ## Concurrency / State
 
@@ -38,6 +38,7 @@ Lint違反をコメントで無効化して回避しない。生成済み設定�
 * `Task`は呼び出し元のキャンセル、ライフサイクル、エラー伝播を考慮して作る。
 * `Sendable`警告を無視せず、型設計を見直す。`@unchecked Sendable`は安全性の根拠がある最終手段に限る。
 * 重い同期I/OやCPU処理をメインスレッドで実行しない。blocking workは承認されたboundary経由にする。
+* `Task.detached`は`BlockingWork` / `RustBridgeActor`などのencapsulation boundary内に限定し、新しいboundaryではactor isolation、Sendable、安全性の根拠を実装へ明示する。
 
 ## Error / Optional設計
 
@@ -74,3 +75,4 @@ Lint違反をコメントで無効化して回避しない。生成済み設定�
 * 新しい依存を追加する前に、標準ライブラリ・Foundation・既存依存で解決できるか確認し、理由と影響範囲を明示する。
 * 生成コードや外部コードは原則編集しない。
 * コメントは「何をしているか」ではなく「なぜそうしているか」を説明する。自明なコメントや場当たり的な正当化コメントを追加しない。
+* Public API、複雑な仕様、非自明な制約にはドキュメントコメントを付ける。
