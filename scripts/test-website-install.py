@@ -2,74 +2,152 @@
 """Content regressions for the macOS 15+ download site's install instructions."""
 from html.parser import HTMLParser
 from pathlib import Path
+import re
+import subprocess
 import unittest
 
 
-PAGE = Path(__file__).resolve().parents[1] / "website" / "index.html"
+ROOT = Path(__file__).resolve().parents[1]
+PAGE = ROOT / "website" / "index.html"
+README = ROOT / "README.md"
 
 
-class InstallStepsParser(HTMLParser):
+def normalized(text):
+    return " ".join(text.split())
+
+
+class InstallSectionParser(HTMLParser):
     def __init__(self):
         super().__init__()
         self.in_install = False
+        self.section_depth = 0
         self.current_step = None
+        self.current_pre = None
         self.steps = []
+        self.pre_blocks = []
+        self.install_text_parts = []
+        self.page_text_parts = []
 
     def handle_starttag(self, tag, attrs):
-        if tag == "section" and dict(attrs).get("id") == "install":
+        if not self.in_install and tag == "section" and dict(attrs).get("id") == "install":
             self.in_install = True
+            self.section_depth = 1
+        elif self.in_install and tag == "section":
+            self.section_depth += 1
+
         if self.in_install and tag == "li":
             self.current_step = []
+        if self.in_install and tag == "pre":
+            self.current_pre = []
 
     def handle_data(self, data):
+        self.page_text_parts.append(data)
+        if self.in_install:
+            self.install_text_parts.append(data)
         if self.current_step is not None:
             self.current_step.append(data)
+        if self.current_pre is not None:
+            self.current_pre.append(data)
 
     def handle_endtag(self, tag):
         if tag == "li" and self.current_step is not None:
-            self.steps.append(" ".join("".join(self.current_step).split()))
+            self.steps.append(normalized("".join(self.current_step)))
             self.current_step = None
-        if tag == "section":
-            self.in_install = False
+        if tag == "pre" and self.current_pre is not None:
+            self.pre_blocks.append("".join(self.current_pre).strip())
+            self.current_pre = None
+        if self.in_install and tag == "section":
+            self.section_depth -= 1
+            if self.section_depth == 0:
+                self.in_install = False
+
+
+def release_config(*args):
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "release-config.sh"), *args],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    return result.stdout.strip()
 
 
 class WebsiteInstallTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        parser = InstallStepsParser()
+        parser = InstallSectionParser()
         parser.feed(PAGE.read_text(encoding="utf-8"))
         cls.steps = parser.steps
-        cls.instructions = " ".join(parser.steps)
+        cls.pre_blocks = parser.pre_blocks
+        cls.instructions = normalized(" ".join(parser.steps))
+        cls.install_text = normalized(" ".join(parser.install_text_parts))
+        cls.page_text = normalized(" ".join(parser.page_text_parts))
 
-    def test_normal_install_and_launch_are_preserved(self):
-        self.assertGreaterEqual(len(self.steps), 4)
+    def test_verified_install_and_launch_flow_is_preserved(self):
+        self.assertGreaterEqual(len(self.steps), 5)
         for step, expected in zip(self.steps, [
-            "Download the latest", "Double-click the DMG", "Drag DockBridge.app",
-            "Open DockBridge from Applications",
+            "Download the latest", "Before opening the DMG", "Double-click the verified DMG",
+            "Drag DockBridge.app", "Open DockBridge from Applications",
         ]):
             self.assertIn(expected, step)
-        self.assertIn("Applications", self.steps[2])
+        self.assertIn("Applications", self.steps[3])
 
-    def test_blocked_launch_recovery_is_actionable_and_ordered(self):
-        actions = [
-            "Open DockBridge from Applications", "If macOS blocks", "dismiss the alert",
-            "System Settings", "Privacy & Security", "scroll to Security", "Open Anyway",
-            "authenticate", "click Open in the confirmation dialog",
-        ]
-        for action in actions:
+    def test_checksum_and_attestation_are_required_before_mounting(self):
+        github_repo = release_config("github_repo")
+        for action in [
+            ".dmg.sha256", "same GitHub Release", "gh attestation verify",
+            "shasum -a 256 -c", f"--repo {github_repo}", "must report OK",
+            "must succeed", "delete the download and do not open it",
+        ]:
             self.assertIn(action, self.instructions)
-        positions = [self.instructions.index(action) for action in actions]
+
+        positions = [
+            self.instructions.index("Before opening the DMG"),
+            self.instructions.index("shasum -a 256 -c"),
+            self.instructions.index('gh attestation verify "'),
+            self.instructions.index("Double-click the verified DMG"),
+            self.instructions.index("Open DockBridge from Applications"),
+        ]
         self.assertEqual(positions, sorted(positions))
-        self.assertIn("Touch ID", self.instructions)
-        self.assertIn("login password", self.instructions)
 
-    def test_override_is_conditional_on_block_and_trust(self):
-        self.assertIn("If the app was blocked", self.instructions)
-        self.assertIn("only if you trust", self.instructions)
-        self.assertIn("appears only after a blocked launch attempt", self.instructions)
+    def test_verification_command_is_versioned_and_download_directory_neutral(self):
+        self.assertEqual(len(self.pre_blocks), 1, "Keep one copyable verification example")
+        snippet = self.pre_blocks[0]
+        self.assertIn('VERSION="X.Y.Z"', snippet)
+        self.assertNotIn("cd ", snippet)
+        self.assertIn("In that directory", self.instructions)
+        self.assertIn("without the leading v", self.instructions)
 
-    def test_no_obsolete_finder_override(self):
-        self.assertNotRegex(self.instructions.lower(), r"(?:right|control)[\s\-–‑]*click")
+        expanded_asset = release_config(
+            "--expand", "asset_name_template", "--version", "X.Y.Z"
+        )
+        asset_pattern = expanded_asset.replace("X.Y.Z", "${VERSION}")
+        self.assertIn(f'shasum -a 256 -c "{asset_pattern}.sha256"', snippet)
+        github_repo = release_config("github_repo")
+        self.assertIn(
+            f'gh attestation verify "{asset_pattern}" --repo {github_repo}', snippet
+        )
+        self.assertIn(asset_pattern.replace("${VERSION}", "*"), self.steps[0])
+
+    def test_website_verification_command_matches_readme_canonical_example(self):
+        readme = README.read_text(encoding="utf-8")
+        download = readme.split("### Verify a download\n", 1)[1].split("\n## ", 1)[0]
+        examples = re.findall(r"```bash\n(.*?)```", download, re.DOTALL)
+        self.assertEqual(len(examples), 1, "Keep one canonical README verification example")
+        self.assertEqual(self.pre_blocks, [example.strip() for example in examples])
+
+    def test_no_gatekeeper_bypass_or_quarantine_removal_instructions(self):
+        lowered = self.page_text.lower()
+        for forbidden in [
+            "open anyway", "privacy & security", "right-click", "control-click", "xattr",
+            "quarantine",
+        ]:
+            self.assertNotIn(forbidden, lowered)
+        self.assertIn("do not override Gatekeeper", self.install_text)
+        self.assertIn("report the unexpected launch block on GitHub", self.install_text)
+        self.assertNotIn("report the mismatch", self.install_text)
 
 
 if __name__ == "__main__":
