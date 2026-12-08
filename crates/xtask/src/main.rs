@@ -40,7 +40,13 @@ enum Commands {
 #[derive(Subcommand)]
 enum VerifyCommand {
     /// Formatting, Clippy, feature-map validation, and the Rust workspace test suite.
-    Quick,
+    Quick {
+        /// Print the verification commands without executing them.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Check that release binaries do not enable test-only fixture features.
+    FeatureHygiene,
 }
 
 #[derive(Subcommand)]
@@ -88,7 +94,8 @@ fn main() {
     let cli = Cli::parse();
     let result = match cli.command {
         Commands::Verify { command } => match command {
-            VerifyCommand::Quick => verify_quick(),
+            VerifyCommand::Quick { dry_run } => verify_quick(dry_run),
+            VerifyCommand::FeatureHygiene => verify_fixture_feature_hygiene(),
         },
         Commands::Fixture { command } => match command {
             FixtureCommand::Sftp => fixture_sftp(),
@@ -150,7 +157,30 @@ fn quick_verification_steps() -> Vec<QuickStep> {
     ]
 }
 
-fn verify_quick() -> Result<(), String> {
+fn quick_step_invocation(step: &QuickStep) -> String {
+    match step {
+        QuickStep::Command { program, args, .. } => format!("{program} {}", args.join(" ")),
+        QuickStep::FeatureMapCheck => "cargo xtask feature-map --check".to_string(),
+        QuickStep::FeatureHygieneCheck => "cargo xtask verify feature-hygiene".to_string(),
+    }
+}
+
+fn print_quick_dry_run() {
+    for step in quick_verification_steps() {
+        let label = match &step {
+            QuickStep::Command { label, .. } => label,
+            QuickStep::FeatureMapCheck => "feature-map",
+            QuickStep::FeatureHygieneCheck => "feature-hygiene",
+        };
+        println!("{label}\t{}", quick_step_invocation(&step));
+    }
+}
+
+fn verify_quick(dry_run: bool) -> Result<(), String> {
+    if dry_run {
+        print_quick_dry_run();
+        return Ok(());
+    }
     verify_quick_with_runner(|step| match step {
         QuickStep::Command { program, args, .. } => run(program, args.iter().copied()),
         QuickStep::FeatureMapCheck => feature_map(true, None),
@@ -791,6 +821,34 @@ mod tests {
         let error = write_generated_markdown(root.path(), &output, "content").unwrap_err();
         assert!(error.contains("escapes the repository root"), "{error}");
         assert!(!output.exists());
+    }
+
+    #[test]
+    fn quick_workspace_test_command_matches_ci_contract() {
+        let steps = quick_verification_steps();
+        let test_step = steps.iter().find_map(|step| match step {
+            QuickStep::Command {
+                label: "workspace-test",
+                program,
+                args,
+            } => Some((program, args)),
+            _ => None,
+        });
+        let (program, args) = test_step.expect("workspace-test step");
+        assert_eq!(*program, "cargo");
+        assert_eq!(*args, ["test", "--workspace", "--all-targets", "--locked"]);
+    }
+
+    #[test]
+    fn quick_dry_run_invocations_cover_internal_steps() {
+        assert_eq!(
+            quick_step_invocation(&QuickStep::FeatureMapCheck),
+            "cargo xtask feature-map --check"
+        );
+        assert_eq!(
+            quick_step_invocation(&QuickStep::FeatureHygieneCheck),
+            "cargo xtask verify feature-hygiene"
+        );
     }
 
     #[test]
