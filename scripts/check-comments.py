@@ -16,6 +16,7 @@ APPROVED_REFERENCE = re.compile(
     re.IGNORECASE,
 )
 FORBIDDEN_DEFERRAL = re.compile(r"\b(?:TODO|FIXME|HACK)\b", re.IGNORECASE)
+RAW_STRING_PREFIX = re.compile(r"(?:br|r)?(#+)?\"")
 
 
 @dataclass(frozen=True)
@@ -44,7 +45,7 @@ def strip_string_literal(source: str, start: int) -> int:
 
 
 def strip_raw_string(source: str, start: int) -> int | None:
-    match = re.match(r"(?:br|r)?(#+)?\"", source[start:])
+    match = RAW_STRING_PREFIX.match(source, start)
     if not match or (not match.group(1) and not source.startswith(('r"', 'br"'), start)):
         return None
     hashes = match.group(1) or ""
@@ -146,17 +147,25 @@ def collect_comments(root: pathlib.Path) -> list[Comment]:
     return comments
 
 
-def baseline_shape(comments: list[Comment]) -> dict:
+def baseline_document(comment_texts: list[str]) -> dict:
     return {
         "version": 1,
-        "comments": sorted(comment.text for comment in comments),
+        "comments": sorted(comment_texts),
     }
+
+
+def baseline_shape(comments: list[Comment]) -> dict:
+    return baseline_document([comment.text for comment in comments if not approved(comment)])
 
 
 def load_baseline(root: pathlib.Path) -> Counter:
     path = root / BASELINE
     data = json.loads(path.read_text(encoding="utf-8"))
-    if data.get("version") != 1 or not isinstance(data.get("comments"), list):
+    if (
+        data.get("version") != 1
+        or not isinstance(data.get("comments"), list)
+        or not all(isinstance(comment, str) for comment in data["comments"])
+    ):
         raise ValueError(f"unsupported comment baseline format in {path}")
     return Counter(data["comments"])
 
@@ -168,6 +177,13 @@ def approved(comment: Comment) -> bool:
         APPROVED_PREFIX.search(comment.text)
         or APPROVED_REFERENCE.search(comment.text)
     )
+
+
+def compact_comment(text: str, limit: int = 100) -> str:
+    compacted = " ".join(text.split())
+    if len(compacted) <= limit:
+        return compacted
+    return compacted[: limit - 1] + "…"
 
 
 def check(root: pathlib.Path) -> list[str]:
@@ -182,8 +198,18 @@ def check(root: pathlib.Path) -> list[str]:
         violations.append(
             f"{comment.path}:{comment.line}: error: Non-doc comment is not in the ratchet baseline. "
             "Remove it; express the reason in naming, types, or tests. If it is truly non-obvious, "
-            "use INVARIANT:, SECURITY:, SAFETY:, or a concrete issue/docs reference. [comment-ratchet]"
+            "use INVARIANT:, SECURITY:, SAFETY:, or a concrete issue/docs reference. "
+            "TODO/FIXME/HACK comments are never approved; implement the fix or file a concrete issue. "
+            "[comment-ratchet]"
         )
+    for text, count in sorted(remaining.items()):
+        if count > 0:
+            violations.append(
+                f"{BASELINE}: error: stale ratchet baseline entry ({count} occurrence(s)) "
+                f"no longer appears as an unapproved source comment: {compact_comment(text)}. "
+                "Regenerate the baseline only after removing or intentionally approving the source comment. "
+                "[comment-ratchet]"
+            )
     return violations
 
 
@@ -198,11 +224,23 @@ def main() -> int:
     if args.write_baseline:
         output = root / BASELINE
         output.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            previous = load_baseline(root)
+        except (OSError, ValueError, json.JSONDecodeError):
+            previous = Counter()
+        document = baseline_shape(collect_comments(root))
+        updated = Counter(document["comments"])
+        added = updated - previous
+        removed = previous - updated
         output.write_text(
-            json.dumps(baseline_shape(collect_comments(root)), indent=2, ensure_ascii=False) + "\n",
+            json.dumps(document, indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8",
         )
         print(f"wrote {output}")
+        print(f"baseline delta: {sum(added.values())} added, {sum(removed.values())} removed")
+        for label, entries in (("added", added), ("removed", removed)):
+            for text, count in sorted(entries.items())[:10]:
+                print(f"{label} x{count}: {compact_comment(text)}")
         return 0
 
     try:
