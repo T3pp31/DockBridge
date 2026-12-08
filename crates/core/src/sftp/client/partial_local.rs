@@ -1,3 +1,8 @@
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::ffi::CString;
+use std::io;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -9,12 +14,202 @@ use crate::error::SftpError;
 use crate::transfer_overwrite::TransferOverwritePolicy;
 
 use super::transfer_common::{
-    partial_local_path_for_suffix, resume_partial_suffix, UPLOAD_REQUEST_TIMEOUT,
+    partial_local_path_for_suffix, random_partial_suffix, resume_partial_suffix,
+    MAX_PARTIAL_CREATE_ATTEMPTS,
 };
-use super::transfer_support::{
-    apply_downloaded_metadata, create_exclusive_local_partial, prepare_local_finalize_destination,
-    rename_local_noreplace,
-};
+
+pub(super) fn apply_downloaded_metadata(final_path: &Path, metadata: &FileAttributes) {
+    if metadata.atime.is_some() || metadata.mtime.is_some() {
+        let mut times = std::fs::FileTimes::new();
+        if let Some(atime) = metadata.atime.or(metadata.mtime) {
+            times = times
+                .set_accessed(std::time::UNIX_EPOCH + std::time::Duration::from_secs(atime as u64));
+        }
+        if let Some(mtime) = metadata.mtime {
+            times = times
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(mtime as u64));
+        }
+
+        match std::fs::File::open(final_path) {
+            Ok(file) => {
+                if let Err(err) = file.set_times(times) {
+                    tracing::warn!(
+                        local = %final_path.display(),
+                        error = %err,
+                        "failed to preserve timestamps on downloaded file"
+                    );
+                }
+            }
+            Err(err) => {
+                tracing::warn!(
+                    local = %final_path.display(),
+                    error = %err,
+                    "failed to open downloaded file to preserve timestamps"
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    if let Some(permissions) = metadata.permissions {
+        use std::os::unix::fs::PermissionsExt;
+
+        // Apply zero as well: mode 0000 is a valid and intentional mode.
+        let mode = permissions & 0o7777;
+        if let Err(err) =
+            std::fs::set_permissions(final_path, std::fs::Permissions::from_mode(mode))
+        {
+            tracing::warn!(
+                local = %final_path.display(),
+                error = %err,
+                "failed to preserve permissions on downloaded file"
+            );
+        }
+    }
+}
+
+pub(super) async fn create_exclusive_local_partial(
+    parent: &Path,
+) -> Result<(PathBuf, tokio::fs::File), SftpError> {
+    for _ in 0..MAX_PARTIAL_CREATE_ATTEMPTS {
+        let suffix = random_partial_suffix()?;
+        let partial_path = partial_local_path_for_suffix(parent, &suffix);
+        match open_exclusive_local_file(&partial_path).await {
+            Ok(file) => return Ok((partial_path, file)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(SftpError::DownloadFailed {
+                    remote: String::new(),
+                    local: parent.display().to_string(),
+                    message: err.to_string(),
+                });
+            }
+        }
+    }
+
+    Err(SftpError::DownloadFailed {
+        remote: String::new(),
+        local: parent.display().to_string(),
+        message: format!(
+            "failed to create exclusive partial file after {MAX_PARTIAL_CREATE_ATTEMPTS} attempts"
+        ),
+    })
+}
+
+pub(super) async fn open_exclusive_local_file(path: &Path) -> std::io::Result<tokio::fs::File> {
+    let mut options = tokio::fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    options.open(path).await
+}
+
+pub(super) async fn rename_local_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    let from = from.to_path_buf();
+    let to = to.to_path_buf();
+    tokio::task::spawn_blocking(move || rename_local_noreplace_blocking(&from, &to))
+        .await
+        .map_err(io::Error::other)?
+}
+
+#[cfg(target_os = "linux")]
+fn rename_local_noreplace_blocking(from: &Path, to: &Path) -> io::Result<()> {
+    let from = path_to_c_string(from)?;
+    let to = path_to_c_string(to)?;
+    // SAFETY: both pointers come from live CStrings and remain valid for the
+    // duration of this call. AT_FDCWD makes both paths relative to the process
+    // working directory when they are not absolute.
+    let result = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn rename_local_noreplace_blocking(from: &Path, to: &Path) -> io::Result<()> {
+    let from = path_to_c_string(from)?;
+    let to = path_to_c_string(to)?;
+    // SAFETY: both pointers come from live CStrings and remain valid for the
+    // duration of this call. RENAME_EXCL makes destination creation exclusive.
+    let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn rename_local_noreplace_blocking(_from: &Path, _to: &Path) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "atomic no-replace rename is unavailable on this platform",
+    ))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn path_to_c_string(path: &Path) -> io::Result<CString> {
+    CString::new(path.as_os_str().as_bytes()).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "file path contains an embedded null byte",
+        )
+    })
+}
+
+pub(super) async fn prepare_local_finalize_destination(
+    final_path: &Path,
+    overwrite_policy: TransferOverwritePolicy,
+    remote: &str,
+    local: &str,
+) -> Result<(), SftpError> {
+    match tokio::fs::symlink_metadata(final_path).await {
+        Ok(metadata) if metadata.file_type().is_symlink() => Err(SftpError::DownloadFailed {
+            remote: remote.to_string(),
+            local: local.to_string(),
+            message: format!(
+                "destination '{}' is a symlink and cannot be replaced safely",
+                final_path.display()
+            ),
+        }),
+        Ok(metadata) if metadata.is_dir() => Err(SftpError::DownloadFailed {
+            remote: remote.to_string(),
+            local: local.to_string(),
+            message: format!(
+                "destination '{}' is a directory and cannot be replaced by a file",
+                final_path.display()
+            ),
+        }),
+        Ok(_) => match overwrite_policy {
+            TransferOverwritePolicy::FailIfExists => Err(SftpError::DownloadFailed {
+                remote: remote.to_string(),
+                local: local.to_string(),
+                message: TransferOverwritePolicy::destination_exists_message(
+                    &final_path.display().to_string(),
+                ),
+            }),
+            TransferOverwritePolicy::Replace => Ok(()),
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(SftpError::DownloadFailed {
+            remote: remote.to_string(),
+            local: local.to_string(),
+            message: err.to_string(),
+        }),
+    }
+}
 
 pub(super) struct PartialLocalTransfer {
     partial_path: PathBuf,
@@ -38,13 +233,14 @@ impl PartialLocalTransfer {
         local: &str,
         overwrite_policy: TransferOverwritePolicy,
         remote_metadata: Option<FileAttributes>,
+        request_timeout: Duration,
     ) -> Result<Self, SftpError> {
         let (partial_path, local_file) = create_exclusive_local_partial(parent).await?;
         Ok(Self {
             partial_path,
             local_file: Some(local_file),
             committed: false,
-            request_timeout: UPLOAD_REQUEST_TIMEOUT,
+            request_timeout,
             remote: remote.to_string(),
             local: local.to_string(),
             overwrite_policy,
@@ -64,6 +260,7 @@ impl PartialLocalTransfer {
         local: &str,
         overwrite_policy: TransferOverwritePolicy,
         remote_metadata: Option<FileAttributes>,
+        request_timeout: Duration,
     ) -> Result<Option<Self>, SftpError> {
         let partial_path =
             partial_local_path_for_suffix(local_parent, &resume_partial_suffix(local, remote));
@@ -82,18 +279,13 @@ impl PartialLocalTransfer {
             partial_path,
             local_file: Some(local_file),
             committed: false,
-            request_timeout: UPLOAD_REQUEST_TIMEOUT,
+            request_timeout,
             remote: remote.to_string(),
             local: local.to_string(),
             overwrite_policy,
             remote_metadata,
             keep_on_error: true,
         }))
-    }
-
-    pub(super) fn with_request_timeout(mut self, timeout: Duration) -> Self {
-        self.request_timeout = timeout;
-        self
     }
 
     #[cfg(test)]

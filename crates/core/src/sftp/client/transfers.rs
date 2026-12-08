@@ -20,10 +20,10 @@ use crate::sftp::path::parent_remote_path;
 
 use super::partial_local::PartialLocalTransfer;
 use super::partial_remote::PartialRemoteTransfer;
-use super::transfer_common::{partial_file_name, resume_partial_suffix};
-use super::transfer_support::{find_resumable_download_offset, find_resumable_upload_offset};
+use super::transfer_common::{append_cleanup_context, partial_file_name, resume_partial_suffix};
+use super::transfer_resume::{find_resumable_download_offset, find_resumable_upload_offset};
 use super::upload_io::upload_from_reader;
-use super::{append_cleanup_context, default_chunk_size, SftpClient};
+use super::{default_chunk_size, SftpClient};
 
 impl<'a> SftpClient<'a> {
     /// Uploads a local file to a remote path.
@@ -284,6 +284,7 @@ impl<'a> SftpClient<'a> {
                         &local,
                         overwrite_policy,
                         remote_metadata.clone(),
+                        self.upload_request_timeout,
                     )
                     .await?
                 }
@@ -315,12 +316,12 @@ impl<'a> SftpClient<'a> {
                         &local,
                         overwrite_policy,
                         remote_metadata,
+                        self.upload_request_timeout,
                     )
                     .await?
                 }
             }
-        }
-        .with_request_timeout(self.upload_request_timeout);
+        };
 
         let writer_file =
             partial

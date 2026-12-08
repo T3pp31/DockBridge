@@ -16,22 +16,25 @@ use super::errors::{
     classify_sftp_client_error, is_remote_file_exists_error, is_remote_no_such_file_error,
     remote_status_code,
 };
-use super::partial_local::PartialLocalTransfer;
+use super::partial_local::{
+    apply_downloaded_metadata, create_exclusive_local_partial, open_exclusive_local_file,
+    prepare_local_finalize_destination, rename_local_noreplace, PartialLocalTransfer,
+};
 use super::partial_remote::PartialRemoteTransfer;
 use super::pipeline::{
     download_pipelined_to_writer, pipeline_depth_for_chunk_budget, DownloadFlowError,
     PipelinableTransferWriter,
 };
+use super::transfer_common::append_cleanup_context;
 use super::transfer_common::{
     partial_file_name, partial_local_path_for_suffix, random_partial_suffix, resume_partial_suffix,
+    UPLOAD_REQUEST_TIMEOUT,
 };
-use super::transfer_support::{
-    apply_downloaded_metadata, create_exclusive_local_partial, find_resumable_download_offset,
-    find_resumable_upload_offset, open_exclusive_local_file, prepare_local_finalize_destination,
-    rename_local_noreplace, RESUME_VERIFICATION_BYTES,
+use super::transfer_resume::{
+    find_resumable_download_offset, find_resumable_upload_offset, RESUME_VERIFICATION_BYTES,
 };
 use super::upload_io::upload_from_reader;
-use super::{append_cleanup_context, SftpClient};
+use super::SftpClient;
 use crate::config::DEFAULT_TRANSFER_CHUNK_SIZE_BYTES;
 use crate::error::{AuthError, RemoteStatusCode, SftpError};
 use crate::sftp::test_server::{list_partial_paths, TestSftpServer, KEYBOARD_INTERACTIVE_SECRET};
@@ -226,6 +229,7 @@ async fn russh_sftp_dependency_contract_rejects_zero_pipeline_depth() {
         &local_path.display().to_string(),
         TransferOverwritePolicy::default(),
         None,
+        UPLOAD_REQUEST_TIMEOUT,
     )
     .await
     .unwrap();
@@ -389,14 +393,28 @@ async fn download_rename_failure_respects_partial_retention() {
                     &resume_partial_suffix(&local, remote),
                 );
                 tokio::fs::write(path, &payload[..4]).await.unwrap();
-                PartialLocalTransfer::begin_resume(local_dir.path(), remote, &local, policy, None)
-                    .await
-                    .unwrap()
-                    .unwrap()
+                PartialLocalTransfer::begin_resume(
+                    local_dir.path(),
+                    remote,
+                    &local,
+                    policy,
+                    None,
+                    UPLOAD_REQUEST_TIMEOUT,
+                )
+                .await
+                .unwrap()
+                .unwrap()
             } else {
-                PartialLocalTransfer::begin(local_dir.path(), remote, &local, policy, None)
-                    .await
-                    .unwrap()
+                PartialLocalTransfer::begin(
+                    local_dir.path(),
+                    remote,
+                    &local,
+                    policy,
+                    None,
+                    UPLOAD_REQUEST_TIMEOUT,
+                )
+                .await
+                .unwrap()
             };
             let partial_path = partial.partial_path_for_test();
             let file = partial.local_file_mut_for_test();
@@ -445,6 +463,7 @@ async fn download_strict_abort_still_deletes_resumed_partial() {
         &local,
         TransferOverwritePolicy::Replace,
         None,
+        UPLOAD_REQUEST_TIMEOUT,
     )
     .await
     .unwrap()
@@ -1026,6 +1045,36 @@ async fn download_remote_close_failure_still_cleans_up_local_partial() {
     );
     assert!(list_partial_paths(local_dir.path()).is_empty(), "{err:?}");
     assert!(!local_path.exists());
+}
+
+#[tokio::test]
+async fn download_cleanup_close_hang_uses_client_request_timeout() {
+    let server = TestSftpServer::start().await;
+    server
+        .write_remote_file("/download/file.txt", b"payload")
+        .await;
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session).with_upload_request_timeout(Duration::from_millis(120));
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("file.txt");
+
+    server
+        .failures
+        .fail_remote_read
+        .store(true, Ordering::SeqCst);
+    server.failures.hang_close.store(true, Ordering::SeqCst);
+
+    let err = tokio::time::timeout(
+        Duration::from_secs(2),
+        client.download("/download/file.txt", &local_path),
+    )
+    .await
+    .expect("download cleanup must time out a hung remote close using the client timeout")
+    .unwrap_err();
+    server.failures.close_unhang.notify_waiters();
+
+    assert!(matches!(err, SftpError::DownloadFailed { .. }), "{err:?}");
+    assert!(list_partial_paths(local_dir.path()).is_empty(), "{err:?}");
 }
 
 #[tokio::test]
@@ -4681,6 +4730,7 @@ async fn download_resume_missing_partial_requests_restart_without_creating_file(
         &local_path.display().to_string(),
         TransferOverwritePolicy::Replace,
         None,
+        UPLOAD_REQUEST_TIMEOUT,
     )
     .await
     .unwrap();
@@ -4705,6 +4755,7 @@ async fn download_resume_propagates_non_not_found_errors() {
         &local,
         TransferOverwritePolicy::Replace,
         None,
+        UPLOAD_REQUEST_TIMEOUT,
     )
     .await;
 

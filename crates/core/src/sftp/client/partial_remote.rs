@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::time::Duration;
 
 use russh_sftp::client::fs::File as RemoteFileHandle;
@@ -5,13 +6,154 @@ use russh_sftp::protocol::{FileAttributes, OpenFlags};
 use tokio::io::AsyncWriteExt;
 
 use crate::error::SftpError;
+use crate::sftp::path::parent_remote_path;
+use crate::sftp::tree::join_remote_path;
 use crate::transfer_overwrite::TransferOverwritePolicy;
 
-use super::transfer_support::{
-    create_exclusive_remote_partial, modified_secs, prepare_remote_finalize_destination,
-    remote_path_exists,
+use super::errors::{
+    classify_sftp_client_error, is_remote_file_exists_error, is_remote_no_such_file_error,
+};
+use super::transfer_common::{
+    partial_file_name, random_partial_suffix, MAX_PARTIAL_CREATE_ATTEMPTS,
 };
 use super::SftpClient;
+
+/// Converts a stdout/systemtime mtime to the SFTP `u32` seconds representation.
+fn modified_secs(modified: std::time::SystemTime) -> Option<u32> {
+    use std::time::UNIX_EPOCH;
+    modified
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| d.as_secs().try_into().ok())
+}
+
+async fn create_exclusive_remote_partial(
+    client: &SftpClient<'_>,
+    parent: &str,
+    local: &str,
+    remote: &str,
+) -> Result<(String, RemoteFileHandle), SftpError> {
+    // Verify the final remote parent exists before attempting create; a
+    // missing parent is a real error rather than something to auto-create
+    // (issue #658).
+    if let Some(parent_path) = parent_remote_path(remote)? {
+        match client.sftp().metadata(&parent_path).await {
+            Ok(_) => {}
+            Err(err) if is_remote_no_such_file_error(&err) => {
+                return Err(SftpError::UploadFailed {
+                    local: local.to_string(),
+                    remote: remote.to_string(),
+                    message: format!("upload parent directory does not exist: {parent_path}"),
+                });
+            }
+            Err(err) => {
+                return Err(classify_sftp_client_error(err, &parent_path));
+            }
+        }
+    }
+
+    for _ in 0..MAX_PARTIAL_CREATE_ATTEMPTS {
+        let suffix = random_partial_suffix()?;
+        let partial_path = join_remote_path(parent, Path::new(&partial_file_name(&suffix)))?;
+        match client
+            .sftp()
+            .open_with_flags(
+                &partial_path,
+                OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
+            )
+            .await
+        {
+            Ok(remote_file) => return Ok((partial_path, remote_file)),
+            Err(err) if is_remote_file_exists_error(&err) => {
+                // SSH_FX_FAILURE is generic: it may mean "the exclusive create
+                // lost a race", but also permission or I/O problems. Confirm the path actually exists via
+                // stat before retrying; otherwise propagate the real error.
+                if remote_path_exists(client, &partial_path).await? {
+                    continue;
+                }
+                return Err(SftpError::UploadFailed {
+                    local: local.to_string(),
+                    remote: remote.to_string(),
+                    message: err.to_string(),
+                });
+            }
+            Err(err) => {
+                return Err(SftpError::UploadFailed {
+                    local: local.to_string(),
+                    remote: remote.to_string(),
+                    message: err.to_string(),
+                });
+            }
+        }
+    }
+
+    Err(SftpError::UploadFailed {
+        local: local.to_string(),
+        remote: remote.to_string(),
+        message: format!(
+            "failed to create exclusive partial file after {MAX_PARTIAL_CREATE_ATTEMPTS} attempts"
+        ),
+    })
+}
+
+async fn prepare_remote_finalize_destination(
+    client: &SftpClient<'_>,
+    final_path: &str,
+    overwrite_policy: TransferOverwritePolicy,
+    local: &str,
+    remote: &str,
+) -> Result<(), SftpError> {
+    // Fail fast when the destination is a directory: a rename onto it would
+    // fail only after the full upload, and would have been unrecoverable under
+    // the old delete+rename flow. Here it is a cheap upfront check.
+    match client.sftp().metadata(final_path).await {
+        Ok(metadata) if metadata.file_type().is_dir() => match overwrite_policy {
+            TransferOverwritePolicy::Replace => Err(SftpError::UploadFailed {
+                local: local.to_string(),
+                remote: remote.to_string(),
+                message: format!(
+                    "destination '{final_path}' is a directory and cannot be replaced by a file"
+                ),
+            }),
+            TransferOverwritePolicy::FailIfExists => Err(SftpError::UploadFailed {
+                local: local.to_string(),
+                remote: remote.to_string(),
+                message: TransferOverwritePolicy::destination_exists_message(final_path),
+            }),
+        },
+        // Destination does not exist yet or is a regular file: rename will
+        // create or atomically replace it.
+        Ok(_) => {
+            if matches!(overwrite_policy, TransferOverwritePolicy::FailIfExists)
+                && remote_path_exists(client, final_path).await?
+            {
+                return Err(SftpError::UploadFailed {
+                    local: local.to_string(),
+                    remote: remote.to_string(),
+                    message: TransferOverwritePolicy::destination_exists_message(final_path),
+                });
+            }
+            Ok(())
+        }
+        // `SSH_FX_NO_SUCH_FILE` → the destination does not exist yet; rename
+        // will create it. Any other stat failure (network error, timeout,
+        // permissions) is a real error and must not be misread as "missing" —
+        // doing so could let FailIfExists overwrite an existing file.
+        Err(err) if is_remote_no_such_file_error(&err) => Ok(()),
+        Err(err) => Err(SftpError::StatFailed {
+            path: final_path.to_string(),
+            message: err.to_string(),
+        }),
+    }
+}
+
+async fn remote_path_exists(client: &SftpClient<'_>, path: &str) -> Result<bool, SftpError> {
+    match client.sftp().metadata(path).await {
+        Ok(_) => Ok(true),
+        Err(err) if is_remote_no_such_file_error(&err) => Ok(false),
+        Err(err) => Err(classify_sftp_client_error(err, path)),
+    }
+}
 
 pub(super) struct PartialRemoteTransfer<'a> {
     client: &'a SftpClient<'a>,

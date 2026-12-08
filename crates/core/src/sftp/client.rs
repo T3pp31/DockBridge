@@ -5,6 +5,7 @@ use russh_sftp::client::fs::File as RemoteFileHandle;
 use russh_sftp::client::SftpSession;
 
 use crate::config::{DirectoryWalkLimits, DEFAULT_TRANSFER_CHUNK_SIZE_BYTES};
+#[cfg(test)]
 use crate::error::SftpError;
 use crate::ssh::session::SshSession;
 
@@ -15,7 +16,7 @@ mod partial_local;
 mod partial_remote;
 mod pipeline;
 mod transfer_common;
-mod transfer_support;
+mod transfer_resume;
 mod transfers;
 mod upload_io;
 
@@ -127,14 +128,6 @@ impl<'a> SftpClient<'a> {
 
 fn default_chunk_size() -> usize {
     DEFAULT_TRANSFER_CHUNK_SIZE_BYTES
-}
-
-fn append_cleanup_context(original: impl Into<String>, cleanup: Option<SftpError>) -> String {
-    let original = original.into();
-    match cleanup {
-        Some(cleanup) => format!("{original} (partial cleanup failed: {cleanup})"),
-        None => original,
-    }
 }
 
 #[cfg(test)]

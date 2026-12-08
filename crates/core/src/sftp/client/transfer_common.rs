@@ -17,6 +17,17 @@ pub(super) const MAX_PARTIAL_CREATE_ATTEMPTS: usize = 5;
 /// outgoing requests (issue #306).
 pub(super) const UPLOAD_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+pub(super) fn append_cleanup_context(
+    original: impl Into<String>,
+    cleanup: Option<SftpError>,
+) -> String {
+    let original = original.into();
+    match cleanup {
+        Some(cleanup) => format!("{original} (partial cleanup failed: {cleanup})"),
+        None => original,
+    }
+}
+
 pub(super) fn random_partial_suffix() -> Result<String, SftpError> {
     let mut bytes = [0_u8; PARTIAL_SUFFIX_BYTES];
     rand::rng()

@@ -6,8 +6,8 @@ use tokio_util::sync::CancellationToken;
 use crate::config::DEFAULT_TRANSFER_CHUNK_SIZE_BYTES;
 use crate::error::SftpError;
 
-use super::append_cleanup_context;
 use super::partial_remote::PartialRemoteTransfer;
+use super::transfer_common::append_cleanup_context;
 
 pub(super) async fn upload_from_reader(
     reader: &mut (impl AsyncReadExt + Unpin),
