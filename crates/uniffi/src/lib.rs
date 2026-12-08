@@ -538,27 +538,31 @@ impl DockBridgeClient {
         )
     }
 
-    fn list_directory(
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn list_directory(
         &self,
         session_id: u64,
         path: String,
     ) -> Result<Vec<RemoteFileRecord>, DockBridgeError> {
         let sessions = Arc::clone(&self.sessions);
-        let files = self.handle_session_result(
-            session_id,
-            block_on(async move {
-                let session = {
-                    let sessions = sessions.lock().await;
-                    sessions.get(&session_id).cloned().ok_or_else(|| {
-                        map_error_string(format!("session {session_id} not found"))
-                    })?
-                };
-                SftpClient::new(session.as_ref())
-                    .list_directory(&path)
-                    .await
-                    .map_err(map_error)
-            })?,
-        )?;
+        let files = self
+            .handle_session_result_async(
+                session_id,
+                async move {
+                    let session = {
+                        let sessions = sessions.lock().await;
+                        sessions.get(&session_id).cloned().ok_or_else(|| {
+                            map_error_string(format!("session {session_id} not found"))
+                        })?
+                    };
+                    SftpClient::new(session.as_ref())
+                        .list_directory(&path)
+                        .await
+                        .map_err(map_error)
+                }
+                .await,
+            )
+            .await?;
         Ok(files.into_iter().map(to_remote_file_record).collect())
     }
 
@@ -933,6 +937,22 @@ impl DockBridgeClient {
 }
 
 impl DockBridgeClient {
+    async fn remove_session_inner(&self, session_id: u64) -> bool {
+        if let Some(handle) = self.monitors.lock().await.remove(&session_id) {
+            handle.abort();
+        }
+        self.sessions.lock().await.remove(&session_id).is_some()
+    }
+
+    fn notify_session_removed(&self, session_id: u64, removed: bool, notify: bool, reason: String) {
+        // Removing the session claims the disconnect event, even if aborting
+        // a monitor that is already running its cleanup is too late.
+        if removed && notify {
+            self.connection_event_handler
+                .on_session_disconnected(session_id, reason);
+        }
+    }
+
     fn remove_session(
         &self,
         session_id: u64,
@@ -940,20 +960,26 @@ impl DockBridgeClient {
         reason: String,
     ) -> Result<(), DockBridgeError> {
         self.transfer_manager.cancel_session_transfers(session_id);
-        let removed = block_on(async {
-            if let Some(handle) = self.monitors.lock().await.remove(&session_id) {
-                handle.abort();
-            }
-            self.sessions.lock().await.remove(&session_id).is_some()
-        })?;
-
-        // Removing the session claims the disconnect event, even if aborting
-        // a monitor that is already running its cleanup is too late.
-        if removed && notify {
-            self.connection_event_handler
-                .on_session_disconnected(session_id, reason);
-        }
+        let removed = block_on(self.remove_session_inner(session_id))?;
+        self.notify_session_removed(session_id, removed, notify, reason);
         Ok(())
+    }
+
+    async fn remove_session_async(&self, session_id: u64, notify: bool, reason: String) {
+        self.transfer_manager.cancel_session_transfers(session_id);
+        let removed = self.remove_session_inner(session_id).await;
+        self.notify_session_removed(session_id, removed, notify, reason);
+    }
+
+    fn connection_lost_message(result: &DockBridgeError) -> Option<&str> {
+        match result {
+            DockBridgeError::Other { message } | DockBridgeError::ConnectionLost { message }
+                if is_connection_lost_message(message) =>
+            {
+                Some(message)
+            }
+            _ => None,
+        }
     }
 
     fn handle_session_result<T>(
@@ -961,15 +987,25 @@ impl DockBridgeClient {
         session_id: u64,
         result: Result<T, DockBridgeError>,
     ) -> Result<T, DockBridgeError> {
-        if let Err(
-            DockBridgeError::Other { ref message }
-            | DockBridgeError::ConnectionLost { ref message },
-        ) = result
-        {
-            if is_connection_lost_message(message) {
-                if let Err(error) = self.remove_session(session_id, true, message.clone()) {
+        if let Err(error) = &result {
+            if let Some(message) = Self::connection_lost_message(error) {
+                if let Err(error) = self.remove_session(session_id, true, message.to_string()) {
                     eprintln!("failed to remove disconnected session {session_id}: {error}");
                 }
+            }
+        }
+        result
+    }
+
+    async fn handle_session_result_async<T>(
+        &self,
+        session_id: u64,
+        result: Result<T, DockBridgeError>,
+    ) -> Result<T, DockBridgeError> {
+        if let Err(error) = &result {
+            if let Some(message) = Self::connection_lost_message(error) {
+                self.remove_session_async(session_id, true, message.to_string())
+                    .await;
             }
         }
         result
@@ -1272,6 +1308,50 @@ mod tests {
                 ..AppConfig::default()
             })),
         })
+    }
+
+    #[tokio::test]
+    async fn list_directory_async_returns_remote_files() {
+        let server = TestSftpServer::start().await;
+        server.write_remote_file("/list/item.txt", b"payload").await;
+        let handler = Arc::new(RecordingDisconnectHandler::default());
+        let client = client_with_session(server.connect_session().await, handler);
+
+        let files = client
+            .list_directory(1, "/list".to_string())
+            .await
+            .expect("async list_directory should return remote entries");
+
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].name, "item.txt");
+        assert_eq!(files[0].path, "/list/item.txt");
+        assert!(!files[0].is_directory);
+    }
+
+    #[tokio::test]
+    async fn async_connection_lost_result_removes_session_without_blocking_runtime() {
+        let server = TestSftpServer::start().await;
+        let handler = Arc::new(RecordingDisconnectHandler::default());
+        let client = client_with_session(server.connect_session().await, handler.clone());
+
+        let result = client
+            .handle_session_result_async::<()>(
+                1,
+                Err(DockBridgeError::ConnectionLost {
+                    message: "connection lost during operation".to_string(),
+                }),
+            )
+            .await;
+
+        assert!(matches!(
+            result,
+            Err(DockBridgeError::ConnectionLost { .. })
+        ));
+        assert!(!client.sessions.lock().await.contains_key(&1));
+        assert_eq!(
+            *handler.events.lock().unwrap(),
+            vec![(1, "connection lost during operation".to_string())]
+        );
     }
 
     #[tokio::test]

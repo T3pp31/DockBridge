@@ -441,7 +441,7 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
     func knownHostsRepairPermissions() throws {}
     func knownHostsReset(backup: Bool) throws {}
     func knownHostsStatus() -> KnownHostsStatusRecord { .available }
-    func listDirectory(sessionId: UInt64, path: String) throws -> [RemoteFileRecord] { [] }
+    func listDirectory(sessionId: UInt64, path: String) async throws -> [RemoteFileRecord] { [] }
     func readLink(sessionId: UInt64, path: String) throws -> String { "" }
     func rename(sessionId: UInt64, from: String, to: String) throws {}
     func renameNoOverwrite(sessionId: UInt64, from: String, to: String) throws {}

@@ -178,8 +178,8 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
     }
 
     func listDirectory(path: String) async throws -> [RemoteFileRecord] {
-        try await runOnBridge { client, sessionId in
-            try client.listDirectory(sessionId: sessionId, path: path)
+        try await runOnBridgeAsync { client, sessionId in
+            try await client.listDirectory(sessionId: sessionId, path: path)
         }
     }
 
@@ -518,6 +518,16 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
     private func runOnBridge<T: Sendable>(
         _ operation: @escaping @Sendable (any DockBridgeClientProtocol, UInt64) throws -> T
     ) async throws -> T {
+        try await runOnBridgeAsync { client, sessionId in
+            try await Task.detached(priority: .userInitiated) {
+                try operation(client, sessionId)
+            }.value
+        }
+    }
+
+    private func runOnBridgeAsync<T: Sendable>(
+        _ operation: @escaping @Sendable (any DockBridgeClientProtocol, UInt64) async throws -> T
+    ) async throws -> T {
         guard
             let client,
             let targetSession = activeSession,
@@ -527,9 +537,7 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         }
 
         do {
-            return try await Task.detached(priority: .userInitiated) {
-                try operation(client, rustSessionId)
-            }.value
+            return try await operation(client, rustSessionId)
         } catch {
             if error.isConnectionLost {
                 let reason = error.dockBridgeUserMessage
