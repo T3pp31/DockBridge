@@ -12,14 +12,17 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_util::sync::CancellationToken;
 
+use super::pipeline::{
+    download_pipelined_to_writer, pipeline_depth_for_chunk_budget, DownloadFlowError,
+    PipelinableTransferWriter,
+};
 use super::{
     append_cleanup_context, apply_downloaded_metadata, classify_sftp_client_error,
-    create_exclusive_local_partial, download_pipelined_to_writer, find_resumable_download_offset,
-    is_remote_file_exists_error, is_remote_no_such_file_error, open_exclusive_local_file,
-    partial_file_name, partial_local_path_for_suffix, pipeline_depth_for_chunk_budget,
-    prepare_local_finalize_destination, random_partial_suffix, remote_status_code,
-    rename_local_noreplace, resume_partial_suffix, upload_from_reader, DownloadFlowError,
-    PartialLocalTransfer, PartialRemoteTransfer, PipelinableTransferWriter, SftpClient,
+    create_exclusive_local_partial, find_resumable_download_offset, is_remote_file_exists_error,
+    is_remote_no_such_file_error, open_exclusive_local_file, partial_file_name,
+    partial_local_path_for_suffix, prepare_local_finalize_destination, random_partial_suffix,
+    remote_status_code, rename_local_noreplace, resume_partial_suffix, upload_from_reader,
+    PartialLocalTransfer, PartialRemoteTransfer, SftpClient,
 };
 use crate::config::DEFAULT_TRANSFER_CHUNK_SIZE_BYTES;
 use crate::error::{AuthError, RemoteStatusCode, SftpError};
@@ -116,7 +119,7 @@ async fn pipelinable_writer_missing_file_returns_error() {
     let mut noop_progress = |_| {};
     let mut writer =
         PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut noop_progress);
-    writer.file = None;
+    writer.discard_file_for_test();
 
     let err = writer
         .write_all(b"payload")
@@ -149,13 +152,13 @@ async fn pipelinable_writer_rejects_new_write_after_cancellation() {
         .await
         .expect_err("a cancelled writer must reject new write buffers");
 
-    assert!(writer.cancelled);
+    assert!(writer.is_cancelled_for_test());
     assert!(
         err.to_string().contains("transfer was cancelled"),
         "unexpected error: {err}"
     );
     assert_eq!(progress_calls.load(Ordering::Relaxed), 0);
-    assert_eq!(writer.transferred, 0);
+    assert_eq!(writer.transferred_for_test(), 0);
     assert_eq!(tokio::fs::read(&local_path).await.unwrap(), b"");
 }
 
@@ -232,12 +235,8 @@ async fn russh_sftp_dependency_contract_rejects_zero_pipeline_depth() {
         "depth 0 should be rejected by low-level dependency API: {result:?}"
     );
 
-    if let Some(pending) = writer.pending_write.take() {
-        drop(pending);
-    }
-    if let Some(file) = writer.file.take() {
-        drop(file);
-    }
+    writer.discard_pending_write_for_test();
+    writer.discard_file_for_test();
     let _ = partial.abort(false, &mut remote_file).await;
     assert!(list_partial_paths(local_dir.path()).is_empty());
 }
