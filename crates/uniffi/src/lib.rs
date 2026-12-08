@@ -17,59 +17,27 @@ use dockbridge_core::{
 use dockbridge_core::{MAX_TRANSFER_CHUNK_SIZE_BYTES, MIN_TRANSFER_CHUNK_SIZE_BYTES};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::task::JoinHandle;
-use zeroize::{Zeroize, ZeroizeOnDrop};
 
 uniffi::include_scaffolding!("dockbridge_uniffi");
-
-/// Credential received across the FFI boundary; zeroized on drop.
-#[derive(Clone, Zeroize, ZeroizeOnDrop)]
-pub struct SecretCredential(String);
-
-impl SecretCredential {
-    /// Returns the secret in a `Zeroizing` wrapper so the moved-out String is
-    /// wiped when the caller drops it. `std::mem::take` alone would leave the
-    /// plaintext in the extracted String untouched by the type's
-    /// `ZeroizeOnDrop` (issue #1144).
-    fn into_inner(mut self) -> zeroize::Zeroizing<String> {
-        zeroize::Zeroizing::new(std::mem::take(&mut self.0))
-    }
-}
-
-impl std::fmt::Debug for SecretCredential {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("<redacted>")
-    }
-}
-
-uniffi::custom_type!(SecretCredential, String, {
-    lower: |v| v.0.clone(),
-    try_lift: |v| Ok(SecretCredential(v)),
-});
 
 mod callbacks;
 mod conversions;
 mod errors;
 mod records;
 mod runtime;
+mod secret;
 mod session;
 
-pub use callbacks::{
-    ConnectionEventHandler, HostKeyHandler, KbdInteractivePromptRecord,
-    KeyboardInteractivePromptHandler,
-};
+pub use callbacks::*;
 use callbacks::{UniffiAuthPrompt, UniffiHostKeyPrompt};
 pub(crate) use conversions::{
     to_core_profile, to_known_host_entry_record, to_remote_file_record, to_transfer_task_record,
 };
 pub use errors::DockBridgeError;
 pub(crate) use errors::{map_app_error, map_error, map_error_string};
-pub use records::{
-    AppConfigRecord, AuthTypeRecord, BatchResultRecord, ConnectionProfileRecord, HostKeyChallenge,
-    KnownHostAliasRecord, KnownHostEntryRecord, KnownHostsStatusRecord, PrivateKeyAlgorithmRecord,
-    RemoteFileRecord, TransferDirectionRecord, TransferOverwritePolicyRecord, TransferStatusRecord,
-    TransferTaskRecord,
-};
+pub use records::*;
 use runtime::{block_on, runtime};
+pub use secret::SecretCredential;
 
 /// Main DockBridge client exposed to Swift.
 ///

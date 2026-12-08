@@ -3280,7 +3280,7 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_func_inspect_private_key_algorithm() != 3841) {
+    if (uniffi_dockbridge_uniffi_checksum_func_inspect_private_key_algorithm() != 41833) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_cancel_transfer() != 14420) {

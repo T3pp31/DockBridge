@@ -8,7 +8,7 @@ use dockbridge_core::sftp::test_server::TestSftpServer;
 
 #[test]
 fn secret_credential_into_inner_preserves_value() {
-    let inner = SecretCredential("ffi-secret".to_string()).into_inner();
+    let inner = SecretCredential::new_for_test("ffi-secret".to_string()).into_inner();
     assert_eq!(inner.as_str(), "ffi-secret");
 }
 

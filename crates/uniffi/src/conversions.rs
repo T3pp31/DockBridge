@@ -1,18 +1,37 @@
 use std::path::PathBuf;
 
 use dockbridge_core::{
-    inspect_private_key_algorithm as core_inspect_private_key_algorithm, AuthType,
+    inspect_private_key_algorithm as core_inspect_private_key_algorithm, AuthType, BatchResult,
     ConnectionProfile, KnownHostEntry, PrivateKeyAlgorithm, RemoteFile, SecretPassword,
-    TransferDirection, TransferStatus, TransferTask,
+    TransferDirection, TransferOverwritePolicy, TransferStatus, TransferTask,
 };
 
-use crate::errors::{map_error, DockBridgeError};
+use crate::errors::{map_app_error, DockBridgeError};
 use crate::records::{
-    AuthTypeRecord, ConnectionProfileRecord, KnownHostAliasRecord, KnownHostEntryRecord,
-    PrivateKeyAlgorithmRecord, RemoteFileRecord, TransferDirectionRecord, TransferStatusRecord,
-    TransferTaskRecord,
+    AuthTypeRecord, BatchResultRecord, ConnectionProfileRecord, KnownHostAliasRecord,
+    KnownHostEntryRecord, PrivateKeyAlgorithmRecord, RemoteFileRecord, TransferDirectionRecord,
+    TransferOverwritePolicyRecord, TransferStatusRecord, TransferTaskRecord,
 };
 use crate::SecretCredential;
+
+impl From<TransferOverwritePolicyRecord> for TransferOverwritePolicy {
+    fn from(value: TransferOverwritePolicyRecord) -> Self {
+        match value {
+            TransferOverwritePolicyRecord::Replace => TransferOverwritePolicy::Replace,
+            TransferOverwritePolicyRecord::FailIfExists => TransferOverwritePolicy::FailIfExists,
+        }
+    }
+}
+
+impl From<BatchResult> for BatchResultRecord {
+    fn from(value: BatchResult) -> Self {
+        Self {
+            succeeded: value.succeeded,
+            failed: value.failed,
+            skipped: value.skipped,
+        }
+    }
+}
 
 pub(super) fn to_core_profile(profile: ConnectionProfileRecord) -> ConnectionProfile {
     let auth = match profile.auth_type {
@@ -110,7 +129,7 @@ fn inspect_private_key_algorithm(
         PathBuf::from(&key_path).as_path(),
         passphrase.as_deref().map(String::as_str),
     )
-    .map_err(map_error)?;
+    .map_err(|error| map_app_error(error.into()))?;
 
     Ok(match algorithm {
         PrivateKeyAlgorithm::Ed25519 => PrivateKeyAlgorithmRecord::Ed25519,
@@ -118,4 +137,23 @@ fn inspect_private_key_algorithm(
         PrivateKeyAlgorithm::Rsa => PrivateKeyAlgorithmRecord::Rsa,
         PrivateKeyAlgorithm::Other(label) => PrivateKeyAlgorithmRecord::Other { label },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inspect_private_key_algorithm_preserves_typed_load_error() {
+        let result = inspect_private_key_algorithm("/definitely/missing/key".to_string(), None);
+
+        match result {
+            Err(DockBridgeError::PrivateKeyLoadFailed { path, message }) => {
+                assert_eq!(path, "/definitely/missing/key");
+                assert!(!message.is_empty());
+            }
+            Err(other) => panic!("expected PrivateKeyLoadFailed, got {other:?}"),
+            Ok(_) => panic!("missing private key must fail"),
+        }
+    }
 }

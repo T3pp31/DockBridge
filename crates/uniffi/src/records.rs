@@ -1,5 +1,3 @@
-use dockbridge_core::TransferOverwritePolicy;
-
 use crate::SecretCredential;
 
 /// Application configuration passed from Swift.
@@ -79,15 +77,6 @@ pub enum TransferOverwritePolicyRecord {
     FailIfExists,
 }
 
-impl From<TransferOverwritePolicyRecord> for TransferOverwritePolicy {
-    fn from(value: TransferOverwritePolicyRecord) -> Self {
-        match value {
-            TransferOverwritePolicyRecord::Replace => TransferOverwritePolicy::Replace,
-            TransferOverwritePolicyRecord::FailIfExists => TransferOverwritePolicy::FailIfExists,
-        }
-    }
-}
-
 /// Lifecycle status of a transfer task.
 #[derive(uniffi::Enum)]
 pub enum TransferStatusRecord {
@@ -107,16 +96,6 @@ pub struct BatchResultRecord {
     pub failed: u64,
     /// Entries that were skipped during the walk and never enqueued.
     pub skipped: u64,
-}
-
-impl From<dockbridge_core::BatchResult> for BatchResultRecord {
-    fn from(value: dockbridge_core::BatchResult) -> Self {
-        Self {
-            succeeded: value.succeeded,
-            failed: value.failed,
-            skipped: value.skipped,
-        }
-    }
 }
 
 /// Private key algorithm classification exposed to Swift.
