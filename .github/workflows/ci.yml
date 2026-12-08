@@ -175,6 +175,10 @@ jobs:
           printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check
           mkdir -p "${RUNNER_TEMP}/swiftlint-linux"
           unzip -q "$archive" -d "${RUNNER_TEMP}/swiftlint-linux"
+          if [[ ! -x "${RUNNER_TEMP}/swiftlint-linux/swiftlint-static" ]]; then
+            echo "::error::Pinned SwiftLint archive does not contain executable swiftlint-static"
+            exit 1
+          fi
           echo "${RUNNER_TEMP}/swiftlint-linux" >> "$GITHUB_PATH"
 
       - name: SwiftLint production safety rules

@@ -644,13 +644,15 @@ final class MainViewModel: ObservableObject {
         pathBookmarkAccessURL = nil
     }
 
-    private func restorePathBookmarkAccess() {
+    func restorePathBookmarkAccess() {
         guard pathBookmarkAccessURL == nil, let bookmark = localPathBookmarks.first(where: {
-            $0.securityScopedBookmark != nil
-                && $0.path == localPath.path
+            $0.path == localPath.path
         }) else { return }
 
-        guard let bookmarkData = bookmark.securityScopedBookmark else { return }
+        guard let bookmarkData = bookmark.securityScopedBookmark else {
+            errorMessage = String(localized: "The saved folder access bookmark is unavailable. Add the bookmark again.")
+            return
+        }
 
         do {
             let url = try bookmarkService.resolveBookmark(bookmarkData)

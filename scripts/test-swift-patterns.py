@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the deterministic Swift pattern guard."""
+import importlib.util
 import pathlib
 import subprocess
 import tempfile
@@ -7,6 +8,9 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts/check-swift-patterns.py"
+SPEC = importlib.util.spec_from_file_location("check_swift_patterns", SCRIPT)
+CHECK_MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(CHECK_MODULE)
 
 
 def write_fixture(root: pathlib.Path, relative: str, source: str) -> None:
@@ -73,6 +77,73 @@ class SwiftPatternGuardTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn("no_todo_comment", result.stdout)
             self.assertNotIn("no_direct_task_detached", result.stdout)
+
+    def test_strings_and_comments_do_not_trigger_code_rules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            write_fixture(
+                root,
+                "ViewModels/ExampleViewModel.swift",
+                "func load() {\n"
+                "    let message = \"print(\\\"debug\\\") TODO FIXME HACK do { } catch { }\"\n"
+                "    // print(\"debug\") and do { } catch { } are prose here\n"
+                "    /* Task.detached { } in prose */\n"
+                "}\n",
+            )
+            result = self.run_guard(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_todo_rule_scans_comments_but_not_strings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            write_fixture(root, "ViewModels/ExampleViewModel.swift", "// TODO: fix this\n")
+            result = self.run_guard(root)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("no_todo_comment", result.stdout)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            write_fixture(root, "ViewModels/ExampleViewModel.swift", "let message = \"TODO: fixture\"\n")
+            result = self.run_guard(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_comment_only_catch_is_still_empty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            write_fixture(
+                root,
+                "ViewModels/ExampleViewModel.swift",
+                "do { try load() } catch {\n    // intentionally ignored\n}\n",
+            )
+            result = self.run_guard(root)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("no_empty_catch", result.stdout)
+
+    def test_allowed_files_are_generic_for_every_rule(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            write_fixture(root, "Services/AllowedPrint.swift", "print(\"allowed\")\n")
+            rule = CHECK_MODULE.Rule(
+                "no_print_test",
+                CHECK_MODULE.re.compile(r"\bprint\s*\("),
+                "test message",
+                frozenset({"Services/AllowedPrint.swift"}),
+            )
+            self.assertEqual(CHECK_MODULE.check(root, rules=(rule,)), [])
+
+    def test_swiftlint_config_and_ci_invocation_are_pinned(self):
+        config = (ROOT / ".swiftlint.yml").read_text()
+        self.assertNotRegex(config, r"(?m)^disabled_rules:")
+        only_rules = config.split("only_rules:\n", 1)[1].splitlines()
+        self.assertEqual(
+            [line.strip() for line in only_rules if line.strip()],
+            ["- force_cast", "- force_try", "- force_unwrapping", "- unused_closure_parameter"],
+        )
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        invocation = "swiftlint-static lint --no-cache --force-exclude --strict --config .swiftlint.yml apps/macos/DockBridge"
+        self.assertIn(invocation, workflow)
+        self.assertIn('[[ ! -x "${RUNNER_TEMP}/swiftlint-linux/swiftlint-static" ]]', workflow)
+        self.assertIn("apps/macos/DockBridge/Generated", config)
 
 
 if __name__ == "__main__":

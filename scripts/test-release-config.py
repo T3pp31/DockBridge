@@ -340,6 +340,29 @@ class ReleaseConfigTests(unittest.TestCase):
                 self.assertIn(f"Invalid {key}", result.stdout)
                 self.assertEqual(self.output.read_text(), "")
 
+    def test_swiftlint_checksum_failure_stops_before_unzip(self):
+        self.env.update(RUNNER_TEMP=str(self.root), GITHUB_PATH=str(self.output))
+        self.config.write_text(CONFIG)
+        preamble = r'''curl() {
+  local output=""
+  while [[ $# -gt 0 ]]; do
+    if [[ "$1" == "--output" ]]; then
+      shift
+      output="$1"
+    fi
+    shift
+  done
+  printf 'not the pinned archive' > "$output"
+  return 0
+}
+unzip() { echo called > unzip-called; }
+'''
+        result = self.run_step("ci.yml", "Install pinned SwiftLint", preamble=preamble)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("FAILED", result.stdout + result.stderr)
+        self.assertFalse((self.root / "unzip-called").exists())
+        self.assertEqual(self.output.read_text(), "")
+
     def test_workflows_use_shared_reader(self):
         used_keys = set()
         for workflow in ("ci.yml", "release.yml"):

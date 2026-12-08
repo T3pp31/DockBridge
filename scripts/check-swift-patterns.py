@@ -14,6 +14,7 @@ class Rule:
     message: str
     allowed_files: frozenset[str] = frozenset()
     multiline: bool = False
+    target: str = "code"
 
 
 RULES = (
@@ -37,6 +38,7 @@ RULES = (
         re.compile(r"\b(?:TODO|FIXME|HACK)\b"),
         "Do not justify deferred work in comments. Fix the root cause or encode the invariant "
         "in types, tests, or tracked verification.",
+        target="comments",
     ),
     Rule(
         "no_empty_catch",
@@ -51,6 +53,95 @@ def line_number(source: str, offset: int) -> int:
     return source.count("\n", 0, offset) + 1
 
 
+def mask_segment(segment: str) -> str:
+    return "".join("\n" if char == "\n" else " " for char in segment)
+
+
+def masked_swift_sources(source: str) -> tuple[str, str]:
+    """Return same-length source masks for Swift code and comments.
+
+    String contents are removed from both masks. Comments are removed from the
+    code mask but preserved in the comment mask, so line-oriented rules do not
+    fire on prose or string literals while TODO rules still inspect comments.
+    This is a lightweight lexer for guardrails, not a complete Swift parser.
+    """
+    code = []
+    comments = []
+    index = 0
+    length = len(source)
+
+    def emit_code(char: str) -> None:
+        code.append(char)
+        comments.append("\n" if char == "\n" else " ")
+
+    def emit_comment(segment: str) -> None:
+        code.append(mask_segment(segment))
+        comments.append(segment)
+
+    def emit_ignored(segment: str) -> None:
+        masked = mask_segment(segment)
+        code.append(masked)
+        comments.append(masked)
+
+    while index < length:
+        if source.startswith("//", index):
+            end = source.find("\n", index)
+            if end == -1:
+                end = length
+            segment = source[index:end]
+            emit_comment(segment)
+            index = end
+            continue
+
+        if source.startswith("/*", index):
+            depth = 1
+            end = index + 2
+            while end < length and depth:
+                if source.startswith("/*", end):
+                    depth += 1
+                    end += 2
+                elif source.startswith("*/", end):
+                    depth -= 1
+                    end += 2
+                else:
+                    end += 1
+            segment = source[index:end]
+            emit_comment(segment)
+            index = end
+            continue
+
+        if source.startswith('\"\"\"', index):
+            end = source.find('\"\"\"', index + 3)
+            end = length if end == -1 else end + 3
+            segment = source[index:end]
+            emit_ignored(segment)
+            index = end
+            continue
+
+        if source[index] == '\"':
+            end = index + 1
+            escaped = False
+            while end < length:
+                char = source[end]
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '\"':
+                    end += 1
+                    break
+                end += 1
+            segment = source[index:end]
+            emit_ignored(segment)
+            index = end
+            continue
+
+        emit_code(source[index])
+        index += 1
+
+    return "".join(code), "".join(comments)
+
+
 def iter_swift_files(root: pathlib.Path):
     app_root = root / "apps/macos/DockBridge"
     for path in sorted(app_root.rglob("*.swift")):
@@ -60,16 +151,18 @@ def iter_swift_files(root: pathlib.Path):
         yield path, relative
 
 
-def check(root: pathlib.Path) -> list[str]:
+def check(root: pathlib.Path, rules: tuple[Rule, ...] = RULES) -> list[str]:
     violations = []
     for path, relative in iter_swift_files(root):
         source = path.read_text()
-        for rule in RULES:
-            if rule.rule_id == "no_direct_task_detached" and relative in rule.allowed_files:
+        code, comments = masked_swift_sources(source)
+        for rule in rules:
+            if relative in rule.allowed_files:
                 continue
-            matches = rule.pattern.finditer(source) if rule.multiline else None
+            target = comments if rule.target == "comments" else code
+            matches = rule.pattern.finditer(target) if rule.multiline else None
             if matches is None:
-                for number, line in enumerate(source.splitlines(), start=1):
+                for number, line in enumerate(target.splitlines(), start=1):
                     if rule.pattern.search(line):
                         violations.append(
                             f"{path}:{number}: error: {rule.message} [{rule.rule_id}]"
@@ -77,7 +170,7 @@ def check(root: pathlib.Path) -> list[str]:
             else:
                 for match in matches:
                     violations.append(
-                        f"{path}:{line_number(source, match.start())}: error: {rule.message} [{rule.rule_id}]"
+                        f"{path}:{line_number(target, match.start())}: error: {rule.message} [{rule.rule_id}]"
                     )
     return violations
 
