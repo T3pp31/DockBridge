@@ -653,6 +653,7 @@ final class MainViewModelTestabilityTests: XCTestCase {
                 securityScopedBookmark: nil
             )
         ])
+        viewModel.refreshPathBookmarks()
 
         viewModel.restorePathBookmarkAccess()
 
