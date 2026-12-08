@@ -176,6 +176,41 @@ final class RustBridgeServiceSessionTests: XCTestCase {
         XCTAssertEqual(bridge.connectionStatus, selectedSession.connectionStatus)
     }
 
+    func testFetchTransferTasksRunsClientCallOffMainThread() async throws {
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(1),
+            initialDirectoryResult: .success("/")
+        )
+        let bridge = try makeBridgeWithMockClient(mockClient)
+        try bridge.prepareClient()
+
+        _ = try await bridge.fetchTransferTasks()
+
+        XCTAssertEqual(mockClient.transferQueueMainThreadFlags, [false])
+    }
+
+    func testCancelTransferRunsOffMainThreadAndPropagatesError() async throws {
+        let expectedError = DockBridgeError.Other(message: "cancel failed")
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(1),
+            initialDirectoryResult: .success("/"),
+            cancelTransferError: expectedError
+        )
+        let bridge = try makeBridgeWithMockClient(mockClient)
+        try bridge.prepareClient()
+
+        do {
+            try await bridge.cancelTransfer(taskId: 7)
+            XCTFail("Expected cancelTransfer error")
+        } catch let error as DockBridgeError {
+            XCTAssertEqual(error, expectedError)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        XCTAssertEqual(mockClient.cancelTransferMainThreadFlags, [false])
+    }
+
     private func addConnectedSession(to bridge: RustBridgeService, sessionID: UInt64) throws -> RemoteSession {
         bridge.applyConnectionStateForTesting(
             status: .connected(endpoint: "test@example.com"),
@@ -396,20 +431,33 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
     private let connectResult: Result<UInt64, Error>
     private let initialDirectoryResult: Result<String, Error>
     private let disconnectError: Error?
+    private let cancelTransferError: Error?
     private var _disconnectedSessionIDs: [UInt64] = []
+    private var _transferQueueMainThreadFlags: [Bool] = []
+    private var _cancelTransferMainThreadFlags: [Bool] = []
 
     var disconnectedSessionIDs: [UInt64] {
         lock.withLock { _disconnectedSessionIDs }
     }
 
+    var transferQueueMainThreadFlags: [Bool] {
+        lock.withLock { _transferQueueMainThreadFlags }
+    }
+
+    var cancelTransferMainThreadFlags: [Bool] {
+        lock.withLock { _cancelTransferMainThreadFlags }
+    }
+
     init(
         connectResult: Result<UInt64, Error>,
         initialDirectoryResult: Result<String, Error>,
-        disconnectError: Error? = nil
+        disconnectError: Error? = nil,
+        cancelTransferError: Error? = nil
     ) {
         self.connectResult = connectResult
         self.initialDirectoryResult = initialDirectoryResult
         self.disconnectError = disconnectError
+        self.cancelTransferError = cancelTransferError
     }
 
     func connect(profile: ConnectionProfileRecord) throws -> UInt64 {
@@ -427,7 +475,12 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
         try initialDirectoryResult.get()
     }
 
-    func cancelTransfer(taskId: UInt64) throws {}
+    func cancelTransfer(taskId: UInt64) throws {
+        lock.withLock { _cancelTransferMainThreadFlags.append(Thread.isMainThread) }
+        if let cancelTransferError {
+            throw cancelTransferError
+        }
+    }
     func clearAllTransfers() throws {}
     func clearCompletedTransfers() {}
     func createDirectory(sessionId: UInt64, remotePath: String) throws {}
@@ -435,7 +488,10 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
     func deleteEntry(sessionId: UInt64, remotePath: String, recursive: Bool) throws -> UInt64 { 0 }
     func download(sessionId: UInt64, remotePath: String, localPath: String, overwritePolicy: TransferOverwritePolicyRecord) throws {}
     func downloadEntry(sessionId: UInt64, remotePath: String, localDirectory: String, overwritePolicy: TransferOverwritePolicyRecord) throws {}
-    func getTransferQueue() -> [TransferTaskRecord] { [] }
+    func getTransferQueue() -> [TransferTaskRecord] {
+        lock.withLock { _transferQueueMainThreadFlags.append(Thread.isMainThread) }
+        return []
+    }
     func knownHostsEntries() -> [KnownHostEntryRecord] { [] }
     func knownHostsRemove(host: String, port: UInt16) throws -> Bool { false }
     func knownHostsRepairPermissions() throws {}

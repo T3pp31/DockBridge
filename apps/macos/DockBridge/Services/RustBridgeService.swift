@@ -189,13 +189,13 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
     func firstExistingHomeDirectoryCandidate(for username: String) async -> String? {
         guard let client, let rustSessionId = activeSession?.sessionId, isConnected else { return nil }
         for candidate in Self.homeDirectoryCandidates(for: username) {
-            let isDirectory = (try? await rustBridgeActor.runBlocking {
+            let isDirectory = await rustBridgeActor.runBlocking {
                 (try? client.stat(
                     sessionId: rustSessionId,
                     path: candidate,
                     followSymlinks: true
                 ))?.isDirectory == true
-            }) ?? false
+            }
             if isDirectory {
                 return candidate
             }
@@ -265,7 +265,7 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
 
     func fetchTransferTasks() async throws -> [TransferTaskRecord] {
         guard let client else { return [] }
-        return try await rustBridgeActor.runBlocking {
+        return await rustBridgeActor.runBlocking {
             client.getTransferQueue()
         }
     }
@@ -279,7 +279,7 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
 
     func clearCompletedTransfers() async throws {
         guard let client else { return }
-        try await rustBridgeActor.runBlocking {
+        await rustBridgeActor.runBlocking {
             client.clearCompletedTransfers()
         }
     }
@@ -496,13 +496,13 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         }
 
         for candidate in Self.homeDirectoryCandidates(for: username) {
-            let isDirectory = (try? await rustBridgeActor.runBlocking {
+            let isDirectory = await rustBridgeActor.runBlocking {
                 (try? client.stat(
                     sessionId: sessionId,
                     path: candidate,
                     followSymlinks: true
                 ))?.isDirectory == true
-            }) ?? false
+            }
             if isDirectory {
                 return candidate
             }
@@ -518,6 +518,9 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         ]
     }
 
+    /// Active-session operations use this path so connection-loss state stays
+    /// consistent. Client-wide and session-lifecycle operations that cannot
+    /// resolve an active session use `rustBridgeActor` directly.
     private func runOnBridge<T: Sendable>(
         _ operation: @escaping @Sendable (any DockBridgeClientProtocol, UInt64) throws -> T
     ) async throws -> T {

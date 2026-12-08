@@ -3,10 +3,11 @@ import XCTest
 @testable import DockBridge
 
 final class RustBridgeActorTests: XCTestCase {
+    @MainActor
     func testRunBlockingExecutesOffMainThread() async throws {
         let actor = RustBridgeActor()
 
-        let wasMainThread = try await actor.runBlocking {
+        let wasMainThread = await actor.runBlocking {
             Thread.isMainThread
         }
 
