@@ -992,6 +992,66 @@ final class MainViewModelTestabilityTests: XCTestCase {
 
     // MARK: - External edit monitoring
 
+    func testRemoteEditErrorPropagatesFromStoreToViewModel() async {
+        let item = makeRemoteItem(name: "file.txt", path: "/srv/file.txt")
+
+        await viewModel.openRemoteFile(item)
+
+        XCTAssertEqual(viewModel.errorMessage, String(localized: "Not connected to a remote host."))
+        XCTAssertTrue(viewModel.remoteEditSessions.isEmpty)
+    }
+
+    func testRemoteEditSessionStateChangeForwardsObjectWillChange() async throws {
+        _ = try makeTrackedRemoteEditFile()
+        var notificationCount = 0
+        let subscription = viewModel.objectWillChange.sink { _ in
+            notificationCount += 1
+        }
+        bridge.connectionStatus = .disconnected
+
+        await viewModel.checkRemoteEditSessions()
+
+        XCTAssertEqual(viewModel.remoteEditSessions.first?.state, .waitingForConnection)
+        XCTAssertGreaterThan(notificationCount, 0)
+        subscription.cancel()
+    }
+
+    func testRemoteEditDownloadFailureRemovesTemporarySessionDirectory() async throws {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
+        bridge.downloadFails = true
+        let item = makeRemoteItem(name: "file.txt", path: "/srv/file.txt")
+
+        await viewModel.openRemoteFile(item)
+
+        XCTAssertTrue(viewModel.remoteEditSessions.isEmpty)
+        XCTAssertNotNil(viewModel.errorMessage)
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: remoteEditTempRoot.path)
+        XCTAssertTrue(leftovers.isEmpty)
+    }
+
+    func testRemoteEditOpenFailureRemovesTemporarySessionDirectory() async throws {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
+        bridge.downloadFileContents = "downloaded"
+        let failingOpenViewModel = MainViewModel(
+            settings: settings,
+            bookmarkService: bookmarkService,
+            pathBookmarkStore: pathBookmarkStore,
+            bridge: bridge,
+            connectionList: connectionList,
+            transferQueue: transferQueue,
+            remoteEditTempRoot: remoteEditTempRoot,
+            openFileOperation: { _ in false }
+        )
+        let item = makeRemoteItem(name: "file.txt", path: "/srv/file.txt")
+
+        await failingOpenViewModel.openRemoteFile(item)
+
+        XCTAssertTrue(failingOpenViewModel.remoteEditSessions.isEmpty)
+        XCTAssertNotNil(failingOpenViewModel.errorMessage)
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: remoteEditTempRoot.path)
+        XCTAssertTrue(leftovers.isEmpty)
+    }
+
     func testRemoteEditChangeUploadsWithReplaceAndReturnsToWatching() async throws {
         let tracked = try makeTrackedRemoteEditFile()
         try "changed".write(to: tracked.file, atomically: true, encoding: .utf8)

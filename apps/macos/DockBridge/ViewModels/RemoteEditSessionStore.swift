@@ -3,11 +3,8 @@ import Foundation
 
 @MainActor
 protocol RemoteEditSessionStoreDelegate: AnyObject {
-    var remoteEditErrorMessage: String? { get }
-
     func downloadForRemoteEdit(remotePath: String, toLocalDirectory directory: URL) async -> Bool
     func remoteEditDidUpload(in remoteDirectory: String) async
-    func reportRemoteEditError(_ message: String?)
 }
 
 @MainActor
@@ -74,6 +71,7 @@ final class RemoteEditSessionStore: ObservableObject {
         var state: State = .watching
     }
     @Published private(set) var remoteEditSessions: [RemoteEditSession] = []
+    @Published private(set) var errorMessage: String?
     /// Tracks downloads in flight keyed by connection+path so a double open
     /// cannot spawn duplicate sessions (issue #780).
     private var remoteEditOpenInFlight = Set<String>()
@@ -82,11 +80,6 @@ final class RemoteEditSessionStore: ObservableObject {
     private let openFileOperation: (URL) -> Bool
     private let bridge: any RemoteBridging
     weak var delegate: (any RemoteEditSessionStoreDelegate)?
-
-    private var errorMessage: String? {
-        get { delegate?.remoteEditErrorMessage }
-        set { delegate?.reportRemoteEditError(newValue) }
-    }
 
     init(
         bridge: any RemoteBridging,
@@ -98,9 +91,6 @@ final class RemoteEditSessionStore: ObservableObject {
         self.openFileOperation = openFileOperation
     }
 
-    deinit {
-        editMonitorTask?.cancel()
-    }
 
     /// Downloads a remote file into a dedicated temp directory, then watches
     /// the local copy and uploads saves back to the same connection.
@@ -131,6 +121,8 @@ final class RemoteEditSessionStore: ObservableObject {
         remoteEditOpenInFlight.insert(inFlightKey)
         defer { remoteEditOpenInFlight.remove(inFlightKey) }
 
+        guard let delegate else { return }
+
         let sessionDirectory = remoteEditTempRoot
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
 
@@ -158,7 +150,6 @@ final class RemoteEditSessionStore: ObservableObject {
             return
         }
 
-        guard let delegate else { return }
         let didDownload = await delegate.downloadForRemoteEdit(
             remotePath: item.path,
             toLocalDirectory: contentDirectory

@@ -272,6 +272,7 @@ final class MainViewModel: ObservableObject {
     private let bookmarkService: SecurityScopedBookmarkService
     var remoteEditSessions: [RemoteEditSession] { remoteEditStore.remoteEditSessions }
     private let remoteEditStore: RemoteEditSessionStore
+    private var lastRemoteEditErrorMessage: String?
     private var cancellables = Set<AnyCancellable>()
     private let pathBookmarkStore: PathBookmarkStore
     private let trashLocalItemOperation: @Sendable (URL) throws -> Void
@@ -344,6 +345,20 @@ final class MainViewModel: ObservableObject {
         remoteEditStore.objectWillChange
             .sink { [weak self] _ in
                 self?.objectWillChange.send()
+            }
+            .store(in: &cancellables)
+        remoteEditStore.$errorMessage
+            .sink { [weak self] message in
+                guard let self else { return }
+                if let message {
+                    lastRemoteEditErrorMessage = message
+                    errorMessage = message
+                } else {
+                    if errorMessage == lastRemoteEditErrorMessage {
+                        errorMessage = nil
+                    }
+                    lastRemoteEditErrorMessage = nil
+                }
             }
             .store(in: &cancellables)
         refreshPathBookmarks()
@@ -1580,8 +1595,6 @@ final class MainViewModel: ObservableObject {
 
 
 extension MainViewModel: RemoteEditSessionStoreDelegate {
-    var remoteEditErrorMessage: String? { errorMessage }
-
     func downloadForRemoteEdit(remotePath: String, toLocalDirectory directory: URL) async -> Bool {
         await download(remotePath: remotePath, toLocalDirectory: directory)
     }
@@ -1591,9 +1604,5 @@ extension MainViewModel: RemoteEditSessionStoreDelegate {
         if remotePath == remoteDirectory {
             await reloadRemote()
         }
-    }
-
-    func reportRemoteEditError(_ message: String?) {
-        errorMessage = message
     }
 }
