@@ -36,7 +36,7 @@ use crate::config::DEFAULT_TRANSFER_CHUNK_SIZE_BYTES;
 use crate::error::{AuthError, RemoteStatusCode, SftpError};
 use crate::sftp::test_server::{list_partial_paths, TestSftpServer, KEYBOARD_INTERACTIVE_SECRET};
 use crate::sftp::tree::walk_remote_directory;
-use crate::transfer::TransferOverwritePolicy;
+use crate::transfer_overwrite::TransferOverwritePolicy;
 use russh_sftp::client::error::Error as SftpClientError;
 
 struct AcceptAllPromptProxy;

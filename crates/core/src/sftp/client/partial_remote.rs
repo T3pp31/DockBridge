@@ -5,7 +5,7 @@ use russh_sftp::protocol::{FileAttributes, OpenFlags};
 use tokio::io::AsyncWriteExt;
 
 use crate::error::SftpError;
-use crate::transfer::TransferOverwritePolicy;
+use crate::transfer_overwrite::TransferOverwritePolicy;
 
 use super::transfer_support::{
     create_exclusive_remote_partial, modified_secs, prepare_remote_finalize_destination,

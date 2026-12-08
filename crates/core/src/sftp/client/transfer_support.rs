@@ -10,7 +10,7 @@ use russh_sftp::protocol::{FileAttributes, OpenFlags};
 
 use crate::error::SftpError;
 use crate::sftp::tree::{join_remote_path, normalize_remote_path};
-use crate::transfer::TransferOverwritePolicy;
+use crate::transfer_overwrite::TransferOverwritePolicy;
 
 use super::errors::{
     classify_sftp_client_error, is_remote_file_exists_error, is_remote_no_such_file_error,

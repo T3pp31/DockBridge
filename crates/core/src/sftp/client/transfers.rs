@@ -10,7 +10,7 @@ use crate::sftp::tree::{
     local_entry_name, normalize_remote_path, remote_directories, walk_local_directory_with_options,
     walk_remote_directory_with_limits, RemoteFileEntry, WalkLocalDirectoryOptions,
 };
-use crate::transfer::TransferOverwritePolicy;
+use crate::transfer_overwrite::TransferOverwritePolicy;
 
 use super::pipeline::{
     download_pipelined_to_writer, pipeline_depth_for_chunk_budget, DownloadFlowError,

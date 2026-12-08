@@ -6,7 +6,7 @@ use russh_sftp::protocol::FileAttributes;
 use tokio::io::AsyncWriteExt;
 
 use crate::error::SftpError;
-use crate::transfer::TransferOverwritePolicy;
+use crate::transfer_overwrite::TransferOverwritePolicy;
 
 use super::transfer_common::{
     partial_local_path_for_suffix, resume_partial_suffix, UPLOAD_REQUEST_TIMEOUT,

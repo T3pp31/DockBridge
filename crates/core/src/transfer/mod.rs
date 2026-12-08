@@ -1,5 +1,4 @@
 pub mod manager;
-pub mod overwrite;
 
+pub use crate::transfer_overwrite::TransferOverwritePolicy;
 pub use manager::{BatchResult, TransferDirection, TransferManager, TransferStatus, TransferTask};
-pub use overwrite::TransferOverwritePolicy;
