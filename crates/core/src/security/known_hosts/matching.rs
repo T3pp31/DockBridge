@@ -1,7 +1,20 @@
-use std::path::{Path, PathBuf};
+use super::openssh::openssh_hostname_hash;
+use subtle::ConstantTimeEq;
 
-use super::openssh::fingerprints_match;
 use super::{HashedHostEntry, HostAlias, HostKeyCheckResult, KnownHostEntry, KnownHostMarker};
+
+/// Constant-time comparison of two fingerprint strings to mitigate timing
+/// attacks on fingerprint comparisons (CWE-208). Uses `subtle::ConstantTimeEq`
+/// which is resistant to compiler optimizations that could short-circuit
+/// the comparison.
+pub(super) fn fingerprints_match(a: &str, b: &str) -> bool {
+    a.as_bytes().ct_eq(b.as_bytes()).into()
+}
+
+pub(super) fn hashed_entry_matches_host(entry: &HashedHostEntry, host: &str, port: u16) -> bool {
+    let computed = openssh_hostname_hash(&entry.salt, host, port);
+    computed.as_slice().ct_eq(&entry.hash).into()
+}
 
 pub(super) fn fingerprint_check(entry: &KnownHostEntry, actual: &str) -> HostKeyCheckResult {
     if fingerprints_match(&entry.fingerprint_sha256, actual) {
@@ -89,17 +102,6 @@ pub(super) fn merge_excluded_aliases(entry: &mut KnownHostEntry, excluded: &[Hos
 
 pub(super) fn entry_key(host: &str, port: u16) -> String {
     format!("{}:{port}", host.to_ascii_lowercase())
-}
-
-/// Returns the sibling backup path for a known hosts store file
-/// (`<file>.bak`, then `<file>.bak.1`, ...), used by `reset(backup: true)`.
-pub(super) fn backup_path_for(path: &Path, suffix: u64) -> PathBuf {
-    let mut os = path.as_os_str().to_owned();
-    os.push(".bak");
-    if suffix > 0 {
-        os.push(format!(".{suffix}"));
-    }
-    PathBuf::from(os)
 }
 
 /// Lowercases a stored entry's host identifiers so lookups are case-insensitive,

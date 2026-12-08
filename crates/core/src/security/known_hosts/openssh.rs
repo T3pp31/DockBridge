@@ -1,10 +1,8 @@
+use super::{HostAlias, KnownHostMarker};
 use hmac::{Hmac, KeyInit, Mac};
 use russh::keys::{HashAlg, PublicKey};
 use sha1::Sha1;
 use ssh_key::known_hosts::{HostPatterns, Marker as OpenSshMarker};
-use subtle::ConstantTimeEq;
-
-use super::{HashedHostEntry, HostAlias, KnownHostMarker};
 
 pub(super) fn openssh_marker_to_known_host_marker(marker: &OpenSshMarker) -> KnownHostMarker {
     match marker {
@@ -18,19 +16,6 @@ pub(super) fn openssh_hostname_hash(salt: &[u8], host: &str, port: u16) -> [u8; 
     let mut hasher = Hmac::<Sha1>::new_from_slice(salt).expect("HMAC accepts keys of any length");
     hasher.update(openssh_host_pattern(host, port).as_bytes());
     hasher.finalize().into_bytes().into()
-}
-
-/// Constant-time comparison of two fingerprint strings to mitigate timing
-/// attacks on fingerprint comparisons (CWE-208). Uses `subtle::ConstantTimeEq`
-/// which is resistant to compiler optimizations that could short-circuit
-/// the comparison.
-pub(super) fn fingerprints_match(a: &str, b: &str) -> bool {
-    a.as_bytes().ct_eq(b.as_bytes()).into()
-}
-
-pub(super) fn hashed_entry_matches_host(entry: &HashedHostEntry, host: &str, port: u16) -> bool {
-    let computed = openssh_hostname_hash(&entry.salt, host, port);
-    computed.as_slice().ct_eq(&entry.hash).into()
 }
 
 pub(super) fn openssh_host_pattern(host: &str, port: u16) -> String {

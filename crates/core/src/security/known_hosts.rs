@@ -16,26 +16,19 @@ mod storage;
 
 use matching::{
     entry_has_non_trusting_marker, entry_is_excluded_for_host, entry_key, entry_matches_host,
-    fingerprint_check, fingerprint_check_hashed, merge_excluded_aliases, merge_trusted_alias,
-    normalize_entry_case,
+    fingerprint_check, fingerprint_check_hashed, fingerprints_match, hashed_entry_matches_host,
+    merge_excluded_aliases, merge_trusted_alias, normalize_entry_case,
 };
 pub use openssh::fingerprint_sha256;
 use openssh::{
-    fingerprints_match, hashed_entry_matches_host, openssh_host_pattern, openssh_host_patterns,
-    openssh_marker_to_known_host_marker, openssh_negated_host_pattern,
+    openssh_host_pattern, openssh_host_patterns, openssh_marker_to_known_host_marker,
+    openssh_negated_host_pattern,
 };
 use secure_io::{read_secure_known_hosts_file, write_file_mode_0600, KnownHostsReadPolicy};
 use storage::{
     acquire_store_lock, backup_store_if_present, load_store_contents, marked_entry_key,
     repair_store_permissions, storage_key,
 };
-
-#[cfg(test)]
-use matching::backup_path_for;
-#[cfg(test)]
-use openssh::{openssh_hostname_hash, parse_openssh_host_pattern};
-#[cfg(test)]
-use secure_io::{open_exclusive_local_file_sync, MAX_KNOWN_HOSTS_FILE_BYTES};
 
 /// Result of importing an OpenSSH `known_hosts` file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
