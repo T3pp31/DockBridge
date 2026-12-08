@@ -3179,6 +3179,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "xtask"
+version = "0.1.6"
+dependencies = [
+ "clap",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "zeroize"
 version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

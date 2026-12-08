@@ -74,6 +74,9 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      - name: Verify feature map
+        run: cargo xtask feature-map --check
+
       - name: Shellcheck scripts
         run: |
           if command -v shellcheck >/dev/null 2>&1; then

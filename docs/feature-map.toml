@@ -1,0 +1,247 @@
+# Machine-readable feature inventory. Validate with:
+# cargo xtask feature-map --check
+
+[[feature]]
+id = "connection-profiles"
+name = "接続プロファイル管理"
+user_goal = "SFTP接続先を保存、編集、選択、削除する"
+entry_points = ["apps/macos/DockBridge/Views/Connection/ConnectionListView.swift"]
+implementation = [
+  "apps/macos/DockBridge/ViewModels/ConnectionListViewModel.swift",
+  "apps/macos/DockBridge/Services/ConnectionStore.swift",
+]
+verification = ["xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"]
+test_ids = [
+  "testSaveDeletesPasswordWhenSwitchingToPrivateKey",
+  "testDeleteUpdatesListAndSelectionWhenTrustRemovalFails",
+]
+
+[[feature]]
+id = "ssh-config-import"
+name = "OpenSSH config import"
+user_goal = "既存のOpenSSH設定から接続プロファイルを取り込む"
+entry_points = ["apps/macos/DockBridge/Views/Connection/ConnectionListView.swift"]
+implementation = [
+  "apps/macos/DockBridge/Models/SSHConfigParser.swift",
+  "apps/macos/DockBridge/ViewModels/ConnectionListViewModel.swift",
+]
+verification = ["xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"]
+test_ids = [
+  "testParsesBasicHost",
+  "testImportSSHConfigDeduplicatesAliasesCaseInsensitively",
+]
+
+[[feature]]
+id = "host-key-trust"
+name = "ホストキー確認とtrust管理"
+user_goal = "初回・変更されたホストキーを確認して安全に接続する"
+entry_points = ["apps/macos/DockBridge/Views/Security/HostKeyConfirmView.swift"]
+implementation = [
+  "apps/macos/DockBridge/Services/HostKeyStore.swift",
+  "crates/core/src/security/known_hosts.rs",
+  "crates/core/src/ssh/session.rs",
+]
+verification = [
+  "cargo test --workspace --all-targets --locked",
+  "xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building",
+]
+test_ids = [
+  "accept_host_key_replaces_mismatched_fingerprint",
+  "testHostKeyPromptShowsChallengeAndAcceptReturnsTrue",
+]
+
+[[feature]]
+id = "sftp-connect-disconnect"
+name = "SFTP接続・切断"
+user_goal = "保存したプロファイルでSFTPサーバーへ接続し、状態を確認しながら切断する"
+entry_points = ["apps/macos/DockBridge/Views/Connection/ConnectionListView.swift"]
+implementation = [
+  "apps/macos/DockBridge/Services/RustBridgeService.swift",
+  "crates/core/src/ssh/session.rs",
+  "crates/uniffi/src/lib.rs",
+]
+verification = [
+  "cargo test --workspace --all-targets --locked",
+  "xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building",
+]
+test_ids = [
+  "rsa_host_key_handshake_and_sftp_session_succeed",
+  "testFailedNewConnectionRestoresPreviousActiveSession",
+]
+
+[[feature]]
+id = "multi-session-management"
+name = "複数セッション管理"
+user_goal = "複数のSFTP接続を保持し、表示対象セッションを切り替える"
+entry_points = ["apps/macos/DockBridge/Views/Shared/ConnectionStatusBar.swift"]
+implementation = [
+  "apps/macos/DockBridge/Services/RustBridgeService.swift",
+  "apps/macos/DockBridge/Services/RemoteSession.swift",
+  "crates/uniffi/src/lib.rs",
+]
+verification = ["xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"]
+test_ids = [
+  "testDisconnectActiveSessionFallsBackToMostRecentRemainingSession",
+  "testDisconnectInactiveSessionDoesNotChangeActiveSession",
+]
+
+[[feature]]
+id = "remote-browsing"
+name = "リモートファイル閲覧"
+user_goal = "リモートディレクトリを移動し、ファイル一覧と詳細を確認する"
+entry_points = ["apps/macos/DockBridge/Views/Main/RemotePaneView.swift"]
+implementation = [
+  "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
+  "crates/core/src/sftp/client.rs",
+]
+verification = [
+  "cargo test --workspace --all-targets --locked",
+  "xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building",
+]
+test_ids = [
+  "testReloadRemoteShowsDotFilesWhenSettingIsOn",
+  "testRemoteParentEntryRemainsVisibleWhenHiddenFilesAreOff",
+]
+
+[[feature]]
+id = "local-browsing"
+name = "ローカルファイル閲覧"
+user_goal = "ローカルディレクトリを移動し、ファイル一覧と詳細を確認する"
+entry_points = ["apps/macos/DockBridge/Views/Main/LocalPaneView.swift"]
+implementation = [
+  "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
+  "apps/macos/DockBridge/Models/LocalFileItem.swift",
+]
+verification = ["xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"]
+test_ids = [
+  "testCommitLocalMkdirCreatesDirectoryInCurrentLocalPath",
+  "testCommitLocalRenameRenamesItemAndUpdatesSelection",
+]
+
+[[feature]]
+id = "upload-download"
+name = "アップロードとダウンロード"
+user_goal = "ローカルとリモートの間でファイルを安全に転送する"
+entry_points = ["apps/macos/DockBridge/Views/Main/MainViewCommands.swift"]
+implementation = [
+  "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
+  "crates/core/src/sftp/client.rs",
+  "crates/core/src/transfer/manager.rs",
+]
+verification = ["cargo test --workspace --all-targets --locked"]
+test_ids = [
+  "pipelined_upload_depth1_completes_without_deadlock",
+  "pipelined_download_depth1_completes_without_deadlock",
+]
+
+[[feature]]
+id = "transfer-queue"
+name = "転送キュー・キャンセル・再試行"
+user_goal = "転送の進捗を確認し、必要に応じてキャンセルや再試行を行う"
+entry_points = ["apps/macos/DockBridge/Views/Transfer/TransferQueueView.swift"]
+implementation = [
+  "apps/macos/DockBridge/ViewModels/TransferQueueViewModel.swift",
+  "crates/core/src/transfer/manager.rs",
+]
+verification = [
+  "cargo test --workspace --all-targets --locked",
+  "xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building",
+]
+test_ids = [
+  "testCancelInProgressLargeFileUpload",
+  "testPollingBacksOffWhenIdleAndUsesOneSecondForPendingAndInProgress",
+]
+
+[[feature]]
+id = "overwrite-and-file-drop"
+name = "上書き確認とドラッグ&ドロップ"
+user_goal = "意図しない上書きを避けながらドラッグ&ドロップで転送する"
+entry_points = ["apps/macos/DockBridge/Views/Main/FileDropModifiers.swift"]
+implementation = [
+  "apps/macos/DockBridge/Models/FileDropValidation.swift",
+  "apps/macos/DockBridge/UI/DropOperationSync.swift",
+]
+verification = ["xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"]
+test_ids = [
+  "testOverwriteAskConfirmationPassesReplacePolicy",
+  "testUploadToWritableRemoteDirectoryAcceptsDrop",
+]
+
+[[feature]]
+id = "external-remote-editing"
+name = "外部アプリでのリモート編集"
+user_goal = "リモートファイルをローカルアプリで開き、保存内容を自動でアップロードする"
+entry_points = ["apps/macos/DockBridge/Views/Main/RemotePaneView.swift"]
+implementation = ["apps/macos/DockBridge/ViewModels/MainViewModel.swift"]
+verification = ["xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"]
+test_ids = [
+  "testRemoteEditChangeUploadsWithReplaceAndReturnsToWatching",
+  "testCleanupDeletesCleanLeftoversButPreservesUnsyncedEdits",
+]
+
+[[feature]]
+id = "navigation-bookmarks"
+name = "パス移動とブックマーク"
+user_goal = "ローカル・リモートのパスへ素早く移動し、よく使う場所を保存する"
+entry_points = ["apps/macos/DockBridge/Views/Shared/PathBookmarkMenu.swift"]
+implementation = [
+  "apps/macos/DockBridge/Services/PathBookmarkStore.swift",
+  "apps/macos/DockBridge/Models/PathNavigationHistory.swift",
+]
+verification = ["xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"]
+test_ids = [
+  "testAddAndFilterBookmarksByPaneAndProfile",
+  "testNavigateRecordsBackStack",
+]
+
+[[feature]]
+id = "settings-persistence"
+name = "設定の保存と検証"
+user_goal = "転送・表示・接続設定を保存し、不正値を安全な範囲へ正規化する"
+entry_points = ["apps/macos/DockBridge/Views/Settings/SettingsView.swift"]
+implementation = [
+  "apps/macos/DockBridge/Services/AppSettingsService.swift",
+  "apps/macos/DockBridge/Models/AppConfig.swift",
+  "crates/core/src/config.rs",
+]
+verification = [
+  "cargo test --workspace --all-targets --locked",
+  "xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building",
+]
+test_ids = [
+  "testLoadConfigClampsUploadPipelineDepthToSupportedRange",
+  "testEncodedConfigRoundTripPreservesEveryNonDefaultField",
+]
+
+[[feature]]
+id = "credential-security"
+name = "認証情報と秘密情報の保護"
+user_goal = "パスワード、秘密鍵、プロファイル秘密情報を安全に保存・消去する"
+entry_points = ["apps/macos/DockBridge/Views/Connection/ConnectionFormView.swift"]
+implementation = [
+  "apps/macos/DockBridge/Services/KeychainService.swift",
+  "apps/macos/DockBridge/Services/ProfileEncryptionService.swift",
+  "apps/macos/DockBridge/Models/SensitiveString.swift",
+]
+verification = ["xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"]
+test_ids = [
+  "testSaveLoadDeletePassword",
+  "testEncryptDecryptRoundTrip",
+  "testClearingSecretInvalidatesObservedText",
+]
+
+[[feature]]
+id = "app-updates"
+name = "アプリ更新確認とインストール"
+user_goal = "新しいリリースを確認し、検証済みの更新をインストールする"
+entry_points = ["apps/macos/DockBridge/Views/Update/UpdateAvailableView.swift"]
+implementation = [
+  "apps/macos/DockBridge/ViewModels/UpdateCheckViewModel.swift",
+  "apps/macos/DockBridge/Services/AppUpdateDownloadService.swift",
+  "apps/macos/DockBridge/Services/ReleaseCodeSignatureVerifier.swift",
+]
+verification = ["xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"]
+test_ids = [
+  "testCheckOnLaunchPresentsWithoutHostKeyPrompt",
+  "testDownloadVerifyAndRevealRejectsChecksumMismatch",
+]
