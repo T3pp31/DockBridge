@@ -6,8 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
-AGENTS = pathlib.Path(__file__).resolve().parent.parent / "AGENTS.md"
-SETUP = AGENTS.read_text().split("```bash\n", 1)[1].split("\n```", 1)[0]
+GUIDE = pathlib.Path(__file__).resolve().parent.parent / "docs/local-sftp-verification.md"
+SETUP = GUIDE.read_text().split("```bash\n", 1)[1].split("\n```", 1)[0]
 KEY_SETUP = SETUP[SETUP.index("mkdir -p /tmp/sftpdemo\n"):SETUP.index("sudo useradd ")]
 
 # Model ssh-keygen's refusal to overwrite an existing (possibly root-owned)
