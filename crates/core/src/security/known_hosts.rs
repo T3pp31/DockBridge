@@ -4226,7 +4226,7 @@ mod tests {
     #[test]
     fn merge_openssh_on_connect_skips_unparseable_lines_and_continues() {
         // Given: merge enabled, an OpenSSH file with one unparseable line
-        //        (tab-separated, which ssh-key rejects) plus one valid line
+        //        plus one valid line
         // When: merge_openssh_on_connect is called
         // Then: the valid line is imported, the bad line is counted as skipped,
         //       and no error is returned
@@ -4237,7 +4237,7 @@ mod tests {
         let openssh_path = dir.path().join("known_hosts");
         write_test_file_mode_0600(
             &openssh_path,
-            format!("bad.line\t{openssh_key}\nexample.com {openssh_key}\n"),
+            format!("bad.line ssh-ed25519 AAAA\nexample.com {openssh_key}\n"),
         );
 
         let mut manager = KnownHostsManager::load(&path).unwrap();
@@ -4257,6 +4257,36 @@ mod tests {
         );
         // The skipped line must not have created an entry for the unparseable host.
         assert!(manager.find_entry("bad.line", 22).is_none());
+    }
+
+    #[test]
+    fn merge_openssh_on_connect_imports_tab_separated_entries() {
+        // Given: merge enabled and an OpenSSH line separated with tabs, which
+        //        OpenSSH accepts as whitespace
+        // When: merge_openssh_on_connect is called
+        // Then: the entry is imported instead of being counted as malformed
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("known_hosts.json");
+        let key = test_public_key();
+        let openssh_key = key.to_openssh().unwrap();
+        let openssh_path = dir.path().join("known_hosts");
+        write_test_file_mode_0600(&openssh_path, format!("example.com\t{openssh_key}\n"));
+
+        let mut manager = KnownHostsManager::load(&path).unwrap();
+        let config = AppConfig {
+            openssh_known_hosts_path: openssh_path.clone(),
+            merge_openssh_known_hosts_on_connect: true,
+            fail_connect_on_openssh_merge_error: true,
+            ..AppConfig::default()
+        };
+
+        let summary = manager.merge_openssh_on_connect(&config).unwrap();
+        assert_eq!(summary.merged, 1);
+        assert_eq!(summary.skipped, 0);
+        assert_eq!(
+            manager.check_host_key("example.com", 22, &key, false),
+            HostKeyCheckResult::Trust
+        );
     }
 
     #[test]

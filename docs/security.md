@@ -390,8 +390,7 @@ gh attestation verify DockBridge-<version>.cdx.json --repo T3pp31/DockBridge
 
 | Advisory | Crate | Severity | Status |
 |----------|-------|----------|--------|
-| RUSTSEC-2023-0071 | rsa | Medium (5.9) | No fixed upgrade available; see [RSA Marvin Attack](#rsa-marvin-attack-rustsec-2023-0071) |
-| RUSTSEC-2026-0543 | chrono | Unmaintained | Only reached through `russh-util`'s `wasm32`-only dependency; DockBridge does not build for wasm32. The vendored `bssh-russh-sftp` fork now uses `time` instead of `chrono` (#1382) |
+| None currently | — | — | — |
 
 ### Recently resolved advisories
 
@@ -404,10 +403,12 @@ gh attestation verify DockBridge-<version>.cdx.json --repo T3pp31/DockBridge
 | RUSTSEC-2026-0486 | rustix | Unsoundness | Fixed by upgrading to `rustix 1.1.6` |
 | RUSTSEC-2026-0492 | russh | Channel state confusion (High) | Fixed by upgrading to `russh 0.65.1` |
 | RUSTSEC-2026-0495 | russh | SSH agent confirmation bypass (High) | Fixed by upgrading to `russh 0.65.1` |
+| RUSTSEC-2023-0071 | rsa | Marvin Attack timing side channel (Medium) | Fixed by upgrading through `russh 0.66.1` / `ssh-key 0.7.0-rc.13` to `rsa 0.10.0` |
+| RUSTSEC-2026-0543 | chrono | Unmaintained | Removed from the dependency tree by the `russh-util 0.66.0` upgrade; the vendored `bssh-russh-sftp` fork already uses `time` (#1382) |
 
 ### RSA Marvin Attack (RUSTSEC-2023-0071)
 
-The `rsa` crate (currently `0.10.0-rc.18` in `Cargo.lock`) has no patched release. It is pulled in transitively by `russh` and `ssh-key`.
+The `rsa` crate is fixed at `0.10.0` in `Cargo.lock`, which includes the upstream timing side-channel fix. It is pulled in transitively by `russh` and `ssh-key`.
 
 **Exposure in DockBridge**
 
@@ -418,7 +419,7 @@ The `rsa` crate (currently `0.10.0-rc.18` in `Cargo.lock`) has no patched releas
 
 - **Prefer Ed25519 or ECDSA private keys** for client authentication. The macOS app shows a connection warning when an RSA private key is selected.
 - **Host key policy** — DockBridge rejects legacy `ssh-rsa` without a hash (`Algorithm::Rsa { hash: None }`). Only RSA with SHA-256 or SHA-512 is accepted for server host keys.
-- **Tracked exception** — `RUSTSEC-2023-0071` remains in `.cargo/audit.toml` until upstream ships a constant-time fix or DockBridge can drop RSA support entirely.
+- **Fixed dependency** — `RUSTSEC-2023-0071` is no longer ignored in `.cargo/audit.toml`; keeping `rsa` at the fixed `0.10.0` release is required.
 
 Run `cargo audit` locally to match CI (`.cargo/audit.toml` applies tracked exceptions):
 
@@ -434,10 +435,10 @@ cargo audit
   `dtolnay/rust-toolchain`, then `cargo check --workspace --all-targets`) so an
   unintentional MSRV bump fails the build. `rust-toolchain.toml` keeps `stable` for
   local/CI primary builds; the MSRV job pins the floor.
-- **`ssh-key` is pinned to the 0.7.0 release candidate** (`=0.7.0-rc.11`). The stable
-  0.6.x line lacks features DockBridge relies on; rc releases are reviewed before the
-  pin is advanced. When 0.7.0 stable ships, upgrade to it and drop `rsa`
-  (0.10.0-rc.18, currently transitive via `ssh-key`/`russh`) if its patch also lands.
+- **`ssh-key` is pinned to the 0.7.0 release candidate** (`=0.7.0-rc.13`) because
+  `russh 0.66.1` exact-pinning requires that same version and DockBridge must share
+  one `ssh-key` type graph with `russh`. Unlike rc.11, rc.13 accepts the fixed stable
+  `rsa 0.10.0`; move to `ssh-key 0.7.0` stable when a compatible `russh` release does.
   Any rc adoption is re-evaluated on each Dependabot update.
 - **`russh-sftp` fork** (`bssh-russh-sftp`, see the "Supply chain: SFTP implementation"
   section) is pinned exactly and updated only via explicit PRs.

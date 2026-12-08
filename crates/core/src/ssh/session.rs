@@ -846,6 +846,65 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn rsa_host_key_handshake_and_sftp_session_succeed() {
+        // Regression coverage for the rsa crate upgrade: the client must
+        // negotiate and verify an RSA host-key signature before reaching SFTP.
+        let server = TestSftpServer::start_with_host_key_algorithm(ssh_key::Algorithm::Rsa {
+            hash: Some(ssh_key::HashAlg::Sha256),
+        })
+        .await;
+        let session = server.connect_session().await;
+
+        let canonical = crate::sftp::SftpClient::new(&session)
+            .canonicalize_path(".")
+            .await
+            .expect("SFTP operation must succeed after the RSA host-key handshake");
+        assert!(!canonical.is_empty());
+    }
+
+    #[tokio::test]
+    async fn rsa_private_key_authentication_uses_sha2_and_succeeds() {
+        // Regression coverage for user authentication: russh verifies the
+        // signature before invoking `auth_publickey`, so success proves that
+        // key ownership verification completed through the updated rsa stack.
+        let server = TestSftpServer::start().await;
+        let keypair = ssh_key::private::RsaKeypair::random(&mut rand::rng(), 2048)
+            .expect("RSA test key generation must succeed");
+        let private_key = ssh_key::PrivateKey::from(keypair);
+        let pem = private_key
+            .to_openssh(ssh_key::LineEnding::LF)
+            .expect("RSA test key must encode");
+        let key_dir = tempfile::tempdir().unwrap();
+        let key_path = key_dir.path().join("id_rsa");
+        std::fs::write(&key_path, pem.as_str()).unwrap();
+        let profile = ConnectionProfile {
+            host: "127.0.0.1".to_string(),
+            port: server.addr.port(),
+            username: "test".to_string(),
+            auth: AuthType::PrivateKey {
+                key_path,
+                passphrase: None,
+            },
+        };
+
+        let session = server
+            .connect_session_with_profile(profile)
+            .await
+            .expect("RSA private-key authentication must succeed");
+        crate::sftp::SftpClient::new(&session)
+            .canonicalize_path(".")
+            .await
+            .expect("SFTP operation must succeed after RSA public-key auth");
+
+        let algorithms = server.failures.publickey_algorithms.lock().unwrap().clone();
+        assert_eq!(algorithms.len(), 1);
+        assert!(
+            matches!(algorithms[0].as_str(), "rsa-sha2-256" | "rsa-sha2-512"),
+            "RSA auth must use a SHA-2 signature, got {algorithms:?}"
+        );
+    }
+
     // Leave room for the test server's one-second rejection delays for both
     // the initial password and a wrong keyboard-interactive answer.
     const AUTH_PROMPT_TEST_TIMEOUT_SECS: u64 = 3;

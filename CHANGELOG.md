@@ -9,14 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Upgrade `russh` to 0.66.1 and `ssh-key` to 0.7.0-rc.13 so the SSH dependency
+  graph uses fixed `rsa 0.10.0` instead of vulnerable 0.10.0-rc.18; the upgrade
+  also removes the obsolete transitive `chrono` dependency (#1477).
 - Update `curve25519-dalek` to 5.1.0, resolving RUSTSEC-2026-0620 in the
   AVX-512 backend used through the SSH dependency graph (#1458).
 - Run the localization, UI/UX tracking, and Settings scene guard script tests
   in CI so regressions in their verification logic fail the build (#1366).
 - Replace `chrono` with `time` in the vendored `bssh-russh-sftp` fork, since
-  `chrono` is unmaintained (RUSTSEC-2026-0543). The remaining `chrono` entry in
-  `Cargo.lock` is a `wasm32`-only dependency of `russh-util`, which DockBridge
-  does not build; it is tracked as an expiring audit exception (#1382).
+  `chrono` is unmaintained (RUSTSEC-2026-0543). Together with the `russh`
+  upgrade above, this removes `chrono` from the workspace `Cargo.lock` rather
+  than carrying the former wasm32-only audit exception (#1382).
 - Stop enabling `uniffi/cli` from the workspace dependency so the bindgen
   toolchain is only compiled for the `uniffi-bindgen` binary instead of every
   library/staticlib build (#1368).
