@@ -17,6 +17,12 @@ pub enum Error {
     /// Time limit for receiving response packet exceeded
     #[error("Timeout")]
     Timeout,
+    /// Occurs when one directory listing returns too many entries.
+    #[error("directory listing exceeds {max_entries} entries")]
+    DirectoryListingEntriesExceeded { max_entries: usize },
+    /// Occurs when one directory listing retains too much attacker-controlled metadata.
+    #[error("directory listing exceeds {max_metadata_bytes} bytes of retained entry metadata")]
+    DirectoryListingMetadataBytesExceeded { max_metadata_bytes: usize },
     /// Occurs due to exceeding the limits set by the `limits@openssh.com` extension
     #[error("Limit exceeded: {0}")]
     Limited(String),
