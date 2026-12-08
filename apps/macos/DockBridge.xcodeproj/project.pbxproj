@@ -112,6 +112,7 @@
 		D2089E2889B2D2C48EBD70DD /* HostKeyConfirmViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B21889340030F3E1B19D3A47 /* HostKeyConfirmViewTests.swift */; };
 		D23B4C9E4E2B0469BE507D79 /* ConnectionStatusIndicator.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE465935459E499151CFCA9D /* ConnectionStatusIndicator.swift */; };
 		D3A48B2435E8E147C634FF98 /* FileTypeIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84B29A44A31F477495651C24 /* FileTypeIcon.swift */; };
+		D677359913F96A9AB4605445 /* RustBridgeActor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4568244E6CB692585F2557F /* RustBridgeActor.swift */; };
 		D6D3C40199DFC7D2162BBFD9 /* SSHConfigParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DB9EC9E67028E3D5F60C4D4 /* SSHConfigParserTests.swift */; };
 		D84B34AF8FDA59BA9E267AA1 /* AuthType.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAE3604B17D67E05C9E12536 /* AuthType.swift */; };
 		E64021DE84238706FA56EBA8 /* UpdateCheckViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A85ACD689F14702D0EF4553 /* UpdateCheckViewModel.swift */; };
@@ -121,6 +122,7 @@
 		EB91E70B19B87C004C3E54F7 /* TransferNotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55AC5A302F3FFFFC7D225332 /* TransferNotificationService.swift */; };
 		EFA6AE149DBDA0C6E6BE82E3 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F0ABCF5CC2BA115EB556CE0B /* Localizable.xcstrings */; };
 		F34446C73E64ABFE7DF02B74 /* ConnectionListViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E31BC28636C9C4001C524C5B /* ConnectionListViewModelTests.swift */; };
+		F6297210420D75AE9E66DCB2 /* RustBridgeActorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B8CD3A88B1B0CDADD2235C2 /* RustBridgeActorTests.swift */; };
 		F6A0B9C232BFE7E24FA6243A /* PathBookmarkStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F2DC715F0EDB27E693B1415 /* PathBookmarkStoreTests.swift */; };
 		F895BC47AD111DEC0EFEADE3 /* RemotePaneSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5735931B021F61A1D203DAE0 /* RemotePaneSheets.swift */; };
 		F928696ECA04334C09CC53BE /* RemotePaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6363786E59C3ED1BAFB92A9E /* RemotePaneView.swift */; };
@@ -182,6 +184,7 @@
 		51A7F99464020DA1F4D21F58 /* ProfileTrustSigningKeyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileTrustSigningKeyStore.swift; sourceTree = "<group>"; };
 		55AC5A302F3FFFFC7D225332 /* TransferNotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferNotificationService.swift; sourceTree = "<group>"; };
 		5735931B021F61A1D203DAE0 /* RemotePaneSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemotePaneSheets.swift; sourceTree = "<group>"; };
+		5B8CD3A88B1B0CDADD2235C2 /* RustBridgeActorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RustBridgeActorTests.swift; sourceTree = "<group>"; };
 		5BD1BC872D5A5397E7C6E6A8 /* HostKeyPromptVerificationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostKeyPromptVerificationTests.swift; sourceTree = "<group>"; };
 		5DBAA81FF7E2FA86D8FEE918 /* DropTargetOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DropTargetOverlay.swift; sourceTree = "<group>"; };
 		5E3CF72A48E2654A4AE767C1 /* PathBookmark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PathBookmark.swift; sourceTree = "<group>"; };
@@ -255,6 +258,7 @@
 		EE643F14DF2F712780D2C681 /* MainViewCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainViewCommands.swift; sourceTree = "<group>"; };
 		EF57C041023CC35AB886B10E /* ProfileTrustStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileTrustStore.swift; sourceTree = "<group>"; };
 		F0ABCF5CC2BA115EB556CE0B /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		F4568244E6CB692585F2557F /* RustBridgeActor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RustBridgeActor.swift; sourceTree = "<group>"; };
 		F5A5424AE602D11D22FD52C5 /* AppUpdateInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdateInfo.swift; sourceTree = "<group>"; };
 		F9553D45066D00074CB562D9 /* RemoteSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSession.swift; sourceTree = "<group>"; };
 		FC0FCF506A791A622DCEFDED /* PathBookmarkStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PathBookmarkStore.swift; sourceTree = "<group>"; };
@@ -279,6 +283,7 @@
 				A93BBBC44AB84EBC2EB919B1 /* ReleaseCodeSignatureVerifier.swift */,
 				604B6ABFCD8184F3CFA18F7E /* RemoteBridging.swift */,
 				F9553D45066D00074CB562D9 /* RemoteSession.swift */,
+				F4568244E6CB692585F2557F /* RustBridgeActor.swift */,
 				44E032FFD48E10B4AAA9AA4D /* RustBridgeService.swift */,
 				6FF66747EFAE3D01C48F7392 /* SecureLocalFileReader.swift */,
 				1A93A9868FF01DF03A5544EE /* SecurityScopedBookmarkService.swift */,
@@ -518,6 +523,7 @@
 				D87A175782074A3A407BCDA0 /* ReleaseCodeSignatureVerifierTests.swift */,
 				A948294B5A3D77C637E6A5B5 /* RemotePaneSheetsTests.swift */,
 				0425FC0D2CF057DFD6A34495 /* RemotePathTests.swift */,
+				5B8CD3A88B1B0CDADD2235C2 /* RustBridgeActorTests.swift */,
 				787D0A52C558DCD791C4FB5C /* RustBridgeServiceSessionTests.swift */,
 				CE736FA932786CF0F918FA94 /* SecureLocalFileReaderTests.swift */,
 				2A864C589F24866F5373ACCF /* SecurityScopedBookmarkServiceTests.swift */,
@@ -746,6 +752,7 @@
 				396AB247EBC811470C77A593 /* ReleaseCodeSignatureVerifierTests.swift in Sources */,
 				7A6F7E5B24A218D876F4D82E /* RemotePaneSheetsTests.swift in Sources */,
 				07594B1F18FF731F296E16DB /* RemotePathTests.swift in Sources */,
+				F6297210420D75AE9E66DCB2 /* RustBridgeActorTests.swift in Sources */,
 				018887BE1FF3CB690A42CA7E /* RustBridgeServiceSessionTests.swift in Sources */,
 				D6D3C40199DFC7D2162BBFD9 /* SSHConfigParserTests.swift in Sources */,
 				7F1888649EBBADF9B1924792 /* SecureLocalFileReaderTests.swift in Sources */,
@@ -826,6 +833,7 @@
 				F928696ECA04334C09CC53BE /* RemotePaneView.swift in Sources */,
 				748DA275DA31A9BA1F6053F4 /* RemotePath.swift in Sources */,
 				8E9B53D4CF0F96972531B000 /* RemoteSession.swift in Sources */,
+				D677359913F96A9AB4605445 /* RustBridgeActor.swift in Sources */,
 				BB0BCC3443CF3CA5586818E0 /* RustBridgeService.swift in Sources */,
 				193104B086D05A2689E325D2 /* SSHConfigParser.swift in Sources */,
 				105770DB717D22E0B22AD381 /* SecureLocalFileReader.swift in Sources */,

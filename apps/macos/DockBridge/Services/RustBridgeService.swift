@@ -40,6 +40,7 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
     private let hostKeyStore: HostKeyStore
     private let bookmarkService: SecurityScopedBookmarkService
     private let clientFactory: ClientFactory
+    private let rustBridgeActor: RustBridgeActor
     private var sessionCancellables: [UUID: AnyCancellable] = [:]
     /// Insertion order of open sessions; used to pick a fallback active
     /// session without depending on Rust-side sessionId reuse.
@@ -49,6 +50,7 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         settings: AppSettingsService = .shared,
         hostKeyStore: HostKeyStore = .shared,
         bookmarkService: SecurityScopedBookmarkService = .shared,
+        rustBridgeActor: RustBridgeActor = RustBridgeActor(),
         clientFactory: @escaping ClientFactory = { record, hostKeyHandler, authPromptHandler, connectionEventHandler in
             try DockBridgeClient(
                 appConfig: record,
@@ -61,6 +63,7 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         self.settings = settings
         self.hostKeyStore = hostKeyStore
         self.bookmarkService = bookmarkService
+        self.rustBridgeActor = rustBridgeActor
         self.clientFactory = clientFactory
         super.init()
     }
@@ -158,9 +161,9 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         var disconnectError: Error?
         if let client, let rustSessionId = session.sessionId {
             do {
-                try await Task.detached(priority: .userInitiated) {
+                try await rustBridgeActor.runBlocking {
                     try client.disconnect(sessionId: rustSessionId)
-                }.value
+                }
             } catch {
                 disconnectError = error
             }
@@ -186,13 +189,13 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
     func firstExistingHomeDirectoryCandidate(for username: String) async -> String? {
         guard let client, let rustSessionId = activeSession?.sessionId, isConnected else { return nil }
         for candidate in Self.homeDirectoryCandidates(for: username) {
-            let isDirectory = await Task.detached(priority: .userInitiated) {
+            let isDirectory = await rustBridgeActor.runBlocking {
                 (try? client.stat(
                     sessionId: rustSessionId,
                     path: candidate,
                     followSymlinks: true
                 ))?.isDirectory == true
-            }.value
+            }
             if isDirectory {
                 return candidate
             }
@@ -262,30 +265,30 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
 
     func fetchTransferTasks() async throws -> [TransferTaskRecord] {
         guard let client else { return [] }
-        return await Task.detached(priority: .userInitiated) {
+        return await rustBridgeActor.runBlocking {
             client.getTransferQueue()
-        }.value
+        }
     }
 
     func cancelTransfer(taskId: UInt64) async throws {
         guard let client else { return }
-        try await Task.detached(priority: .userInitiated) {
+        try await rustBridgeActor.runBlocking {
             try client.cancelTransfer(taskId: taskId)
-        }.value
+        }
     }
 
     func clearCompletedTransfers() async throws {
         guard let client else { return }
-        await Task.detached(priority: .userInitiated) {
+        await rustBridgeActor.runBlocking {
             client.clearCompletedTransfers()
-        }.value
+        }
     }
 
     func clearAllTransfers() async throws {
         guard let client else { return }
-        try await Task.detached(priority: .userInitiated) {
+        try await rustBridgeActor.runBlocking {
             try client.clearAllTransfers()
-        }.value
+        }
     }
 
     func retryTransfer(taskId: UInt64) async throws {
@@ -493,13 +496,13 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         }
 
         for candidate in Self.homeDirectoryCandidates(for: username) {
-            let isDirectory = await Task.detached(priority: .userInitiated) {
+            let isDirectory = await rustBridgeActor.runBlocking {
                 (try? client.stat(
                     sessionId: sessionId,
                     path: candidate,
                     followSymlinks: true
                 ))?.isDirectory == true
-            }.value
+            }
             if isDirectory {
                 return candidate
             }
@@ -515,15 +518,17 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         ]
     }
 
+    /// Active-session operations use this path so connection-loss state stays
+    /// consistent. Client-wide and session-lifecycle operations that cannot
+    /// resolve an active session use `rustBridgeActor` directly.
     private func runOnBridge<T: Sendable>(
         _ operation: @escaping @Sendable (any DockBridgeClientProtocol, UInt64) throws -> T
     ) async throws -> T {
-        try await runOnBridgeAsync { client, sessionId in
-            // Synchronous UniFFI methods park the calling thread on Rust's
-            // block_on, so they must stay off the caller's executor (issue #286).
-            try await Task.detached(priority: .userInitiated) {
+        let rustBridgeActor = rustBridgeActor
+        return try await runOnBridgeAsync { client, sessionId in
+            try await rustBridgeActor.runBlocking {
                 try operation(client, sessionId)
-            }.value
+            }
         }
     }
 
@@ -595,16 +600,16 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
             var record = profile.toRecord(password: password, passphrase: passphrase)
             defer { record.clearCredentials() }
 
-            let newSessionId = try await Task.detached(priority: .userInitiated) { [record] in
+            let newSessionId = try await rustBridgeActor.runBlocking { [record] in
                 var detachedRecord = record
                 defer { detachedRecord.clearCredentials() }
                 return try client.connect(profile: detachedRecord)
-            }.value
+            }
             newSessionIdForCatch = newSessionId
 
-            let rawInitialDirectory = try await Task.detached(priority: .userInitiated) {
+            let rawInitialDirectory = try await rustBridgeActor.runBlocking {
                 try client.getInitialDirectory(sessionId: newSessionId)
-            }.value
+            }
 
             let resolvedDirectory = try await resolveWorkingDirectory(
                 rawInitialDirectory,
@@ -626,9 +631,9 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
             return session
         } catch {
             if let pendingSessionId = newSessionIdForCatch {
-                _ = try? await Task.detached(priority: .userInitiated) {
+                _ = try? await rustBridgeActor.runBlocking {
                     try client.disconnect(sessionId: pendingSessionId)
-                }.value
+                }
             }
             removeSession(session, fallbackSessionID: previousActiveSessionID)
             throw error
