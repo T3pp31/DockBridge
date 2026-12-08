@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep AGENTS.md's Rust test instructions aligned with the CI command (offline)."""
+"""Keep AGENTS.md's Rust verification instructions aligned with CI (offline)."""
 from pathlib import Path
 import re
 import unittest
@@ -13,6 +13,7 @@ class RustTestDocsTests(unittest.TestCase):
     def setUpClass(cls):
         cls.doc = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         cls.workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        cls.xtask = (ROOT / "crates/xtask/src/main.rs").read_text(encoding="utf-8")
 
     def ci_test_commands(self):
         # CI runs the same inline command on Linux and macOS. Fail rather than
@@ -25,15 +26,16 @@ class RustTestDocsTests(unittest.TestCase):
         )
         return [commands[0]]
 
-    def test_recommended_command_matches_ci(self):
-        commands = re.findall(r"^- Tests: `(cargo test [^`]+)`", self.doc, re.MULTILINE)
-        self.assertEqual(commands, self.ci_test_commands())
+    def test_agents_recommends_verification_cli(self):
+        self.assertEqual(self.doc.count("cargo xtask verify quick"), 1)
 
-    def test_ci_scope_description_matches_ci(self):
-        lines = re.findall(r"^- Tests: .+$", self.doc, re.MULTILINE)
-        self.assertEqual(len(lines), 1, "Expected one Rust Tests instruction")
-        commands = re.findall(r"CI runs `(cargo test [^`]+)`", lines[0])
-        self.assertEqual(commands, self.ci_test_commands())
+    def test_xtask_test_command_covers_ci_scope(self):
+        ci_command = self.ci_test_commands()[0]
+        ci_args = ci_command.removeprefix("cargo test ").split()
+        compact_xtask = re.sub(r"\s+", "", self.xtask)
+        for argument in ci_args:
+            self.assertIn(f'"{argument}"', compact_xtask)
+        self.assertIn('"--locked"', compact_xtask)
 
 
 if __name__ == "__main__":
