@@ -84,7 +84,11 @@ fn main() {
 }
 
 fn fixture_sftp() -> Result<(), String> {
-    run_with_echo("cargo", ["run", "-q", "-p", "dockbridge-fixture"], false)
+    run_with_echo(
+        "cargo",
+        ["run", "-q", "--locked", "-p", "dockbridge-fixture"],
+        false,
+    )
 }
 
 fn verify_quick() -> Result<(), String> {
