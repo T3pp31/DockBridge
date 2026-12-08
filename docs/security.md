@@ -9,7 +9,7 @@
 - OpenSSH `known_hosts` import/export helpers on `KnownHostsManager`
 - Automatic merge with OpenSSH `known_hosts` on connect (configurable; see macOS Settings)
 - Hashed host entry (`|1|...`) import and matching
-- `@revoked` entries reject matching keys; `@cert-authority` entries are imported but not used for host trust (host certificate authentication is not supported)
+- `@revoked` entries reject matching keys; `@cert-authority` entries are imported but not used for host trust because CA validation is not implemented. Host certificate authentication is not supported, certificate algorithms are not advertised, and a received host certificate is rejected fail-closed rather than trusted as its embedded raw key
 - Host key mismatch prompts with previous and new SHA256 fingerprints (explicit accept required)
 - Passwords and key passphrases stored in Keychain only
 - Private key files require a security-scoped bookmark (selected via Browse…); plaintext path-only references are not used for connections

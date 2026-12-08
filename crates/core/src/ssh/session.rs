@@ -205,6 +205,17 @@ impl client::Handler for SshClientHandler {
         &mut self,
         server_key: &russh::keys::PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
+        if server_key.certificate().is_some() {
+            // DockBridge imports @cert-authority rows for compatibility but does
+            // not yet validate CA signatures, validity windows, certificate type,
+            // or host principals. Never fall back to trusting the embedded raw
+            // key: a certificate replaces the bare-key check in SSH.
+            return Err(ConnectionError::HostKeyRejected {
+                host: self.host.clone(),
+                port: self.port,
+            });
+        }
+
         let server_public_key = server_key.public_key();
         let server_public_key = &server_public_key;
         let fingerprint = fingerprint_sha256(server_public_key);
@@ -902,6 +913,62 @@ mod tests {
         assert!(
             matches!(algorithms[0].as_str(), "rsa-sha2-256" | "rsa-sha2-512"),
             "RSA auth must use a SHA-2 signature, got {algorithms:?}"
+        );
+    }
+
+    fn test_host_certificate() -> ssh_key::Certificate {
+        let mut rng = rand::rng();
+        let ca_key = ssh_key::PrivateKey::random(&mut rng, ssh_key::Algorithm::Ed25519).unwrap();
+        let subject_key =
+            ssh_key::PrivateKey::random(&mut rng, ssh_key::Algorithm::Ed25519).unwrap();
+        let mut builder = ssh_key::certificate::Builder::new_with_random_nonce(
+            &mut rng,
+            subject_key.public_key(),
+            1,
+            u64::MAX,
+        )
+        .unwrap();
+        builder
+            .cert_type(ssh_key::certificate::CertType::Host)
+            .unwrap();
+        builder.valid_principal("example.com").unwrap();
+        builder.sign(&ca_key).unwrap()
+    }
+
+    #[tokio::test]
+    async fn host_certificates_are_rejected_without_raw_key_fallback() {
+        let directory = tempfile::tempdir().unwrap();
+        let known_hosts_path = directory.path().join("known_hosts.json");
+        let certificate = test_host_certificate();
+        let embedded_key = ssh_key::PublicKey::new(certificate.public_key().clone(), "");
+        let mut manager = KnownHostsManager::load(&known_hosts_path).unwrap();
+        manager
+            .accept_host_key("example.com", 22, &embedded_key)
+            .unwrap();
+        let known_hosts = Arc::new(Mutex::new(manager));
+        let mut handler = SshClientHandler {
+            host: "example.com".to_string(),
+            port: 22,
+            known_hosts,
+            // The embedded raw key is already trusted and this prompt accepts
+            // unknown keys, so any certificate-to-raw-key fallback would pass.
+            prompt: Arc::new(TrustTestHost),
+            prompt_deadline: Arc::new(PromptAwareDeadline::from_secs(1)),
+            known_hosts_strict_mode: false,
+        };
+        let certificate = russh::keys::PublicKeyOrCertificate::Certificate(certificate);
+
+        let result =
+            <SshClientHandler as client::Handler>::check_server_key(&mut handler, &certificate)
+                .await;
+
+        assert!(
+            matches!(
+                result,
+                Err(ConnectionError::HostKeyRejected { ref host, port })
+                    if host == "example.com" && port == 22
+            ),
+            "certificate must be rejected instead of trusting its embedded key: {result:?}"
         );
     }
 

@@ -37,8 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bypass the expiry check (#1362).
 - Upgrade `russh` to 0.65.1 and `ssh-key` to 0.7.0-rc.11, and patch `rustix`
   to 1.1.6, resolving RUSTSEC-2026-0486, RUSTSEC-2026-0492, and
-  RUSTSEC-2026-0495. Keep the client from advertising host-certificate
-  algorithms because `@cert-authority` trust is not implemented.
+  RUSTSEC-2026-0495.
 - Resolve home directories with the platform-standard `dirs` API. On Windows,
   this intentionally uses the user profile known folder instead of honoring a
   custom `HOME` override.
@@ -49,6 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Enforce bounded remote directory listing entry counts and retained metadata bytes in the vendored SFTP client so a malicious server cannot stream unlimited or oversized `READDIR` responses and exhaust memory before recursive-walk limits run (#1482).
 - Require SHA-256 checksum and GitHub provenance attestation verification before mounting release DMGs on the public install page, and remove Gatekeeper-bypass instructions for blocked launches (#1481).
 - Stop creating plaintext connection-profile migration backups and remove timestamped app-created backup files left by older versions once the encrypted profile store is readable (#1480).
+- Stop advertising OpenSSH host-certificate algorithms and reject any received
+  host certificate fail-closed instead of trusting only its embedded raw key,
+  because `@cert-authority` CA validation is not implemented (#1479).
 - `sftp://` URL のユーザー名・リモートパスを二重にパーセントデコードしていたため、名前に字義通りの `%20` を含む場合に誤ったパスへ接続していた問題を修正 (#1153)。
 - ホームディレクトリが未設定または相対パスの場合、既定の known_hosts パスを相対 `~` のまま返さず設定エラーとして拒否し、カレントディレクトリ配下への書き込みを防ぐよう修正 (#745)。
 - SSH config インポートでワイルドカード／否定パターンの Host ブロック（`Host prod-*`、`Host * !bastion` など）の User/Port/IdentityFile を、一致するエイリアスの既定値としてファイル順に適用するよう修正 (#688)。
