@@ -1,16 +1,10 @@
 use std::collections::HashSet;
-use std::io;
 use std::path::{Path, PathBuf};
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
-use crate::config::{
-    clamp_transfer_chunk_size, DEFAULT_TRANSFER_CHUNK_SIZE_BYTES,
-    DEFAULT_TRANSFER_DOWNLOAD_PIPELINE_DEPTH,
-};
+use crate::config::{clamp_transfer_chunk_size, DEFAULT_TRANSFER_DOWNLOAD_PIPELINE_DEPTH};
 use crate::error::SftpError;
-use crate::sftp::path::parent_remote_path;
 use crate::sftp::tree::{
     ensure_local_path_within_root, is_local_directory, join_remote_path, local_directories,
     local_entry_name, normalize_remote_path, remote_directories, walk_local_directory_with_options,
@@ -22,170 +16,14 @@ use super::pipeline::{
     download_pipelined_to_writer, pipeline_depth_for_chunk_budget, DownloadFlowError,
     PipelinableTransferWriter,
 };
-use super::{
-    append_cleanup_context, default_chunk_size, find_resumable_download_offset, partial_file_name,
-    resume_partial_suffix, PartialLocalTransfer, PartialRemoteTransfer, SftpClient,
-};
+use crate::sftp::path::parent_remote_path;
 
-async fn upload_from_reader(
-    reader: &mut (impl AsyncReadExt + Unpin),
-    partial: &mut PartialRemoteTransfer<'_>,
-    chunk_size: usize,
-    cancellation: &CancellationToken,
-    on_progress: &mut impl FnMut(u64),
-    local: &str,
-    remote: &str,
-) -> Result<(), SftpError> {
-    let mut buffer = vec![0_u8; chunk_size];
-    let mut transferred = 0_u64;
-    let mut reported = 0_u64;
-    // `File::write_all` queues at most `depth` packets. Subtracting the
-    // maximum possible queued bytes gives a conservative lower bound for
-    // acknowledged bytes without relying on unexposed ACK-ring internals.
-    let max_unacknowledged = (partial.client.session.upload_pipeline_depth() as u64)
-        .saturating_mul(DEFAULT_TRANSFER_CHUNK_SIZE_BYTES as u64);
-    loop {
-        if cancellation.is_cancelled() {
-            partial.abort(true).await?;
-            return Err(SftpError::Cancelled);
-        }
-
-        let bytes_read = match reader.read(&mut buffer).await {
-            Ok(bytes_read) => bytes_read,
-            Err(err) => {
-                let cleanup_err = partial.abort(false).await?;
-                return Err(SftpError::UploadFailed {
-                    local: local.to_string(),
-                    remote: remote.to_string(),
-                    message: append_cleanup_context(err.to_string(), cleanup_err),
-                });
-            }
-        };
-        if bytes_read == 0 {
-            break;
-        }
-
-        // `File::write_all` uses the SFTP session's configured write-ACK ring,
-        // so successive chunks are pipelined up to
-        // `transfer_upload_pipeline_depth`. Keep the timeout/cancellation race
-        // around every chunk to preserve the existing stalled-server behavior.
-        enum WriteFailure {
-            Timeout,
-            Io(io::Error),
-        }
-        let request_timeout = partial.client_timeout();
-        let write_outcome = tokio::time::timeout(
-            request_timeout,
-            partial.remote_file_mut()?.write_all(&buffer[..bytes_read]),
-        );
-        tokio::pin!(write_outcome);
-
-        let result = tokio::select! {
-            biased;
-            () = cancellation.cancelled() => {
-                let _ = partial.abort(false).await;
-                return Err(SftpError::Cancelled);
-            }
-            timed_write = &mut write_outcome => match timed_write {
-                Ok(write_result) => write_result.map_err(WriteFailure::Io),
-                Err(_) => Err(WriteFailure::Timeout),
-            },
-        };
-        // A cancellation racing the request timeout must still be classified
-        // as Cancelled (issue #654).
-        if cancellation.is_cancelled() {
-            let _ = partial.abort(false).await;
-            return Err(SftpError::Cancelled);
-        }
-        if let Err(failure) = result {
-            match failure {
-                WriteFailure::Timeout => {
-                    // The server may still have applied some of the in-flight
-                    // bytes: keep the partial so a later attempt can resume
-                    // instead of restarting (issue #313).
-                    partial.mark_keep_on_error();
-                    let _ = partial.abort(false).await;
-                    return Err(SftpError::UploadFailed {
-                        local: local.to_string(),
-                        remote: remote.to_string(),
-                        message: format!(
-                            "timed out after {request_timeout:?} waiting for the server to acknowledge a remote write"
-                        ),
-                    });
-                }
-                WriteFailure::Io(err) => {
-                    let cleanup_err = partial.abort(false).await?;
-                    return Err(SftpError::UploadFailed {
-                        local: local.to_string(),
-                        remote: remote.to_string(),
-                        message: append_cleanup_context(err.to_string(), cleanup_err),
-                    });
-                }
-            }
-        }
-        transferred += bytes_read as u64;
-        let acknowledged = transferred.saturating_sub(max_unacknowledged);
-        if acknowledged > reported {
-            reported = acknowledged;
-            on_progress(reported);
-        }
-    }
-
-    if cancellation.is_cancelled() {
-        partial.abort(true).await?;
-        return Err(SftpError::Cancelled);
-    }
-
-    let shutdown_result = {
-        let mut shutdown = Box::pin(partial.shutdown());
-        tokio::select! {
-            result = &mut shutdown => Some(result),
-            () = cancellation.cancelled() => None,
-        }
-    };
-    let Some(shutdown_result) = shutdown_result else {
-        let _ = partial.abort(false).await;
-        return Err(SftpError::Cancelled);
-    };
-    if let Err(err) = shutdown_result {
-        let cleanup_err = partial.abort(false).await?;
-        return Err(SftpError::UploadFailed {
-            local: local.to_string(),
-            remote: remote.to_string(),
-            message: append_cleanup_context(err.to_string(), cleanup_err),
-        });
-    }
-
-    // `shutdown` drains every pending WRITE ACK, so the full byte count is
-    // exact here. Avoid a duplicate callback when the lower bound caught up.
-    if transferred > reported {
-        on_progress(transferred);
-    }
-
-    Ok(())
-}
-
-#[cfg(test)]
-pub(super) async fn upload_from_reader_for_test(
-    reader: &mut (impl AsyncReadExt + Unpin),
-    partial: &mut PartialRemoteTransfer<'_>,
-    chunk_size: usize,
-    cancellation: &CancellationToken,
-    on_progress: &mut impl FnMut(u64),
-    local: &str,
-    remote: &str,
-) -> Result<(), SftpError> {
-    upload_from_reader(
-        reader,
-        partial,
-        chunk_size,
-        cancellation,
-        on_progress,
-        local,
-        remote,
-    )
-    .await
-}
+use super::partial_local::PartialLocalTransfer;
+use super::partial_remote::PartialRemoteTransfer;
+use super::transfer_common::{partial_file_name, resume_partial_suffix};
+use super::transfer_support::{find_resumable_download_offset, find_resumable_upload_offset};
+use super::upload_io::upload_from_reader;
+use super::{append_cleanup_context, default_chunk_size, SftpClient};
 
 impl<'a> SftpClient<'a> {
     /// Uploads a local file to a remote path.
@@ -252,7 +90,7 @@ impl<'a> SftpClient<'a> {
                 let offset = tokio::select! {
                     biased;
                     () = cancellation.cancelled() => return Err(SftpError::Cancelled),
-                    offset = self.find_resumable_upload_offset(size, &parent, &local, &remote) => offset,
+                    offset = find_resumable_upload_offset(self, size, &parent, &local, &remote) => offset,
                 };
                 if cancellation.is_cancelled() {
                     return Err(SftpError::Cancelled);
@@ -312,7 +150,7 @@ impl<'a> SftpClient<'a> {
                     .await?
             }
         };
-        let base_offset = if partial.keep_on_error {
+        let base_offset = if partial.keeps_partial_on_error() {
             resume_offset.unwrap_or(0)
         } else {
             0

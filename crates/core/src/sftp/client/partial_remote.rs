@@ -1,0 +1,386 @@
+use std::time::Duration;
+
+use russh_sftp::client::fs::File as RemoteFileHandle;
+use russh_sftp::protocol::{FileAttributes, OpenFlags};
+use tokio::io::AsyncWriteExt;
+
+use crate::error::SftpError;
+use crate::transfer::TransferOverwritePolicy;
+
+use super::transfer_support::{
+    create_exclusive_remote_partial, modified_secs, prepare_remote_finalize_destination,
+    remote_path_exists,
+};
+use super::SftpClient;
+
+pub(super) struct PartialRemoteTransfer<'a> {
+    client: &'a SftpClient<'a>,
+    partial_path: String,
+    remote_file: Option<RemoteFileHandle>,
+    committed: bool,
+    local: String,
+    remote: String,
+    overwrite_policy: TransferOverwritePolicy,
+    /// When `true`, an error path must NOT delete the partial: a later attempt
+    /// can resume it (issue #313). Cancellation always deletes.
+    keep_on_error: bool,
+}
+
+impl<'a> PartialRemoteTransfer<'a> {
+    pub(super) async fn begin(
+        client: &'a SftpClient<'a>,
+        parent: &str,
+        local: &str,
+        remote: &str,
+        overwrite_policy: TransferOverwritePolicy,
+    ) -> Result<Self, SftpError> {
+        let (partial_path, remote_file) =
+            create_exclusive_remote_partial(client, parent, local, remote).await?;
+        Ok(Self {
+            client,
+            partial_path,
+            remote_file: Some(remote_file),
+            committed: false,
+            local: local.to_string(),
+            remote: remote.to_string(),
+            overwrite_policy,
+            keep_on_error: false,
+        })
+    }
+
+    /// Reopens an existing partial left by a previous attempt so the upload
+    /// continues at `start_offset` (issue #313). The caller is responsible for
+    /// validating the partial against the local file before calling this.
+    pub(super) async fn begin_resume(
+        client: &'a SftpClient<'a>,
+        partial_path: String,
+        start_offset: u64,
+        local: &str,
+        remote: &str,
+        overwrite_policy: TransferOverwritePolicy,
+    ) -> Result<Option<Self>, SftpError> {
+        // Like local resume's O_NOFOLLOW, reject symlinks and special files
+        // before opening for write. SFTP v3 has no atomic no-follow OPEN flag,
+        // so this cannot eliminate concurrent pathname replacement races.
+        let Ok(metadata) = client.sftp().symlink_metadata(&partial_path).await else {
+            return Ok(None);
+        };
+        if !metadata.file_type().is_file() {
+            return Ok(None);
+        }
+        let Some(actual_size) = metadata.size else {
+            // Missing size is uncertainty, not evidence of a truncated partial.
+            return Ok(None);
+        };
+        if actual_size != start_offset {
+            // A confirmed mismatch cannot safely resume. Keep the diagnostic
+            // if removal fails so the saved data remains discoverable.
+            if let Err(err) = client.sftp().remove_file(&partial_path).await {
+                tracing::warn!(
+                    partial_remote_path = %partial_path,
+                    error = %err,
+                    "failed to delete size-mismatched upload partial"
+                );
+            }
+            return Ok(None);
+        }
+        let mut remote_file = match client
+            .sftp()
+            .open_with_flags(&partial_path, OpenFlags::WRITE)
+            .await
+        {
+            Ok(remote_file) => remote_file,
+            Err(_) => {
+                // The partial disappeared (or cannot be reopened). Restart
+                // from scratch instead of allowing CREATE to synthesize a new
+                // partial and seek to an offset that does not exist.
+                return Ok(None);
+            }
+        };
+        // Recheck the opened handle, not the pathname: the entry may have
+        // changed since lstat. Fail closed when FSTAT cannot confirm its type
+        // and size. Do not unlink a pathname that may now name another file.
+        let Ok(metadata) = remote_file.metadata().await else {
+            return Ok(None);
+        };
+        if !metadata.file_type().is_file() || metadata.size != Some(start_offset) {
+            return Ok(None);
+        }
+        use tokio::io::AsyncSeekExt;
+        remote_file
+            .seek(std::io::SeekFrom::Start(start_offset))
+            .await
+            .map_err(|err| SftpError::UploadFailed {
+                local: local.to_string(),
+                remote: remote.to_string(),
+                message: format!("failed to seek partial to the resume offset: {err}"),
+            })?;
+        Ok(Some(Self {
+            client,
+            partial_path,
+            remote_file: Some(remote_file),
+            committed: false,
+            local: local.to_string(),
+            remote: remote.to_string(),
+            overwrite_policy,
+            keep_on_error: true,
+        }))
+    }
+
+    pub(super) fn remote_file_mut(&mut self) -> Result<&mut RemoteFileHandle, SftpError> {
+        self.remote_file
+            .as_mut()
+            .ok_or_else(|| SftpError::UploadFailed {
+                local: self.local.clone(),
+                remote: self.remote.clone(),
+                message: "partial remote file handle missing before commit".to_string(),
+            })
+    }
+
+    /// Marks the partial to survive ordinary error paths so a later attempt
+    /// can resume from it (issue #313). Strict aborts (cancellation) still
+    /// delete.
+    pub(super) fn mark_keep_on_error(&mut self) {
+        self.keep_on_error = true;
+    }
+
+    pub(super) fn client_timeout(&self) -> Duration {
+        self.client.upload_request_timeout
+    }
+
+    pub(super) fn upload_pipeline_depth(&self) -> usize {
+        self.client.session.upload_pipeline_depth()
+    }
+
+    pub(super) fn keeps_partial_on_error(&self) -> bool {
+        self.keep_on_error
+    }
+
+    #[cfg(test)]
+    pub(super) fn partial_path_for_test(&self) -> &str {
+        &self.partial_path
+    }
+
+    pub(super) async fn shutdown(&mut self) -> Result<(), SftpError> {
+        if let Some(mut remote_file) = self.remote_file.take() {
+            let request_timeout = self.client_timeout();
+            let local = self.local.clone();
+            let remote = self.remote.clone();
+            let shutdown = async move {
+                remote_file
+                    .shutdown()
+                    .await
+                    .map_err(|err| SftpError::UploadFailed {
+                        local,
+                        remote,
+                        message: err.to_string(),
+                    })
+            };
+            // `File::shutdown` drains pending WRITE acks without a timeout in
+            // the fork; a server that never acks would hang forever (issue
+            // #306). Bound it like the other SFTP requests.
+            match tokio::time::timeout(request_timeout, shutdown).await {
+                Ok(result) => result?,
+                Err(_) => {
+                    return Err(SftpError::UploadFailed {
+                        local: self.local.clone(),
+                        remote: self.remote.clone(),
+                        message: format!(
+                            "timed out after {request_timeout:?} waiting for the server to acknowledge the final write (shutdown)"
+                        ),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn finalize_rename(
+        mut self,
+        final_path: &str,
+        local_metadata: Option<std::fs::Metadata>,
+    ) -> Result<(), SftpError> {
+        if let Err(err) = prepare_remote_finalize_destination(
+            self.client,
+            final_path,
+            self.overwrite_policy,
+            &self.local,
+            &self.remote,
+        )
+        .await
+        {
+            if let Err(cleanup_error) = self.abort(true).await {
+                tracing::warn!(
+                    primary_error = %err,
+                    cleanup_error = %cleanup_error,
+                    partial_remote_path = %self.partial_path,
+                    "failed to clean up a partial upload after destination preparation failure"
+                );
+            }
+            return Err(err);
+        }
+
+        // OpenSSH implements regular-file SSH_FXP_RENAME via link()+unlink()
+        // and refuses to replace an existing destination, so Replace relies on
+        // the `posix-rename@openssh.com` extension for an atomic overwrite.
+        // No delete is issued before the rename, so a failing rename can never
+        // destroy the original file. When the server lacks the extension, the
+        // rename only proceeds while the destination is absent — a
+        // delete-then-rename fallback would risk destroying the original and
+        // is therefore never issued. On rename failure the fully-transferred
+        // partial is *preserved* so the user can recover it; the original
+        // final file is untouched.
+        let committed: Result<bool, SftpError> = match self.overwrite_policy {
+            TransferOverwritePolicy::Replace => {
+                match self
+                    .client
+                    .posix_rename(&self.partial_path, final_path)
+                    .await
+                {
+                    Ok(true) => Ok(true),
+                    Ok(false) => match remote_path_exists(self.client, final_path).await {
+                        Ok(false) => self
+                            .client
+                            .rename(&self.partial_path, final_path)
+                            .await
+                            .map(|_| true),
+                        Ok(true) => Ok(false),
+                        Err(err) => Err(err),
+                    },
+                    Err(err) => Err(err),
+                }
+            }
+            TransferOverwritePolicy::FailIfExists => self
+                .client
+                .rename(&self.partial_path, final_path)
+                .await
+                .map(|_| true),
+        };
+        match committed {
+            Ok(true) => {
+                self.committed = true;
+                // Preserve the source file's mtime and permission bits on the
+                // remote copy. Failures are logged but do not fail the transfer
+                // (metadata is best-effort; scp/rsync expose the same caveat).
+                if let Some(metadata) = local_metadata {
+                    let mut attrs = FileAttributes::empty();
+                    attrs.mtime = metadata.modified().ok().and_then(modified_secs);
+                    attrs.atime = attrs.mtime;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        attrs.permissions = Some(metadata.permissions().mode() & 0o7777);
+                    }
+                    if let Err(err) = self.client.set_metadata(final_path, attrs).await {
+                        tracing::warn!(
+                            remote = %final_path,
+                            error = %err,
+                            "failed to preserve mtime/permissions on uploaded file"
+                        );
+                    }
+                }
+                Ok(())
+            }
+            Ok(false) => {
+                let message = format!(
+                    "upload was not committed: the existing destination file '{}' still exists and the new file is preserved at '{}': the server does not support the posix-rename@openssh.com extension, so an existing destination cannot be replaced atomically",
+                    self.remote,
+                    self.partial_path,
+                );
+                Err(SftpError::UploadFailed {
+                    local: self.local.clone(),
+                    remote: self.remote.clone(),
+                    message,
+                })
+            }
+            Err(err) => {
+                let message = format!(
+                    "could not finalize upload to destination file '{}'; partial file recovery path: '{}': {err}",
+                    self.remote,
+                    self.partial_path,
+                );
+                Err(SftpError::UploadFailed {
+                    local: self.local.clone(),
+                    remote: self.remote.clone(),
+                    message,
+                })
+            }
+        }
+    }
+
+    pub(super) async fn abort(&mut self, strict: bool) -> Result<Option<SftpError>, SftpError> {
+        if self.committed {
+            return Ok(None);
+        }
+
+        // Bound abort cleanup so cancelling or timing out on a hung WRITE does
+        // not stall for another full 2x upload_request_timeout (60s in prod).
+        const ABORT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(1);
+        let cleanup_timeout = self.client_timeout().min(ABORT_CLEANUP_TIMEOUT);
+
+        if let Some(mut remote_file) = self.remote_file.take() {
+            let close = async move { remote_file.shutdown().await.map_err(|err| err.to_string()) };
+            // Bound the close too: a hung WRITE ack would otherwise block the
+            // cleanup path forever after a timeout/cancel (issue #306).
+            match tokio::time::timeout(cleanup_timeout, close).await {
+                Ok(Ok(())) => {}
+                Ok(Err(message)) => {
+                    tracing::warn!(
+                        partial_remote_path = %self.partial_path,
+                        error = %message,
+                        "failed to close partial remote file during cleanup"
+                    );
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        partial_remote_path = %self.partial_path,
+                        "closing the partial remote file timed out during cleanup"
+                    );
+                    // The SFTP channel is unresponsive; a subsequent remove_file
+                    // on the same session would stall for another timeout.
+                    return Ok(None);
+                }
+            }
+        }
+
+        let delete_timeout = cleanup_timeout;
+        if self.keep_on_error && !strict {
+            // A later attempt can continue this partial; keep it on disk for
+            // ordinary errors (issue #313). Strict aborts (cancellation) still
+            // delete.
+            return Ok(None);
+        }
+        match tokio::time::timeout(delete_timeout, self.client.delete(&self.partial_path)).await {
+            Ok(Ok(())) => Ok(None),
+            Ok(Err(err)) if !strict => {
+                tracing::warn!(
+                    partial_remote_path = %self.partial_path,
+                    error = %err,
+                    "failed to delete partial remote file after transfer error"
+                );
+                Ok(Some(SftpError::CleanupFailed {
+                    path: self.partial_path.clone(),
+                    message: err.to_string(),
+                }))
+            }
+            Ok(Err(err)) => Err(SftpError::CleanupFailed {
+                path: self.partial_path.clone(),
+                message: err.to_string(),
+            }),
+            Err(_) if !strict => {
+                tracing::warn!(
+                    partial_remote_path = %self.partial_path,
+                    "deleting the partial remote file timed out during cleanup"
+                );
+                Ok(Some(SftpError::CleanupFailed {
+                    path: self.partial_path.clone(),
+                    message: format!("deleted timed out after {delete_timeout:?}"),
+                }))
+            }
+            Err(_) => Err(SftpError::CleanupFailed {
+                path: self.partial_path.clone(),
+                message: format!("delete timed out after {delete_timeout:?}"),
+            }),
+        }
+    }
+}
