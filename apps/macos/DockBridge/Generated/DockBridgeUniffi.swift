@@ -3280,97 +3280,97 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_func_inspect_private_key_algorithm() != 54661) {
+    if (uniffi_dockbridge_uniffi_checksum_func_inspect_private_key_algorithm() != 3841) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_cancel_transfer() != 25554) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_cancel_transfer() != 14420) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_clear_all_transfers() != 17357) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_clear_all_transfers() != 7056) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_clear_completed_transfers() != 32369) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_connect() != 9451) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_connect() != 25088) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_create_directory() != 50888) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_create_directory() != 58510) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_delete() != 46952) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_delete() != 903) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_delete_entry() != 59380) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_delete_entry() != 55797) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_disconnect() != 47022) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_disconnect() != 3130) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_download() != 37250) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_download() != 33085) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_download_entry() != 2332) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_download_entry() != 23068) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_get_initial_directory() != 39339) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_get_initial_directory() != 25280) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_get_transfer_queue() != 24435) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_get_transfer_queue() != 45041) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_entries() != 42585) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_entries() != 1250) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_remove() != 48681) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_remove() != 3509) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_repair_permissions() != 33746) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_repair_permissions() != 64371) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_reset() != 18366) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_reset() != 65147) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_status() != 36214) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_status() != 5326) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_list_directory() != 47076) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_list_directory() != 43405) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_read_link() != 44658) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_read_link() != 39950) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_rename() != 2839) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_rename() != 62802) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_rename_no_overwrite() != 36870) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_rename_no_overwrite() != 41197) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_retry_transfer() != 57427) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_retry_transfer() != 8133) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_set_permissions() != 6387) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_set_permissions() != 57122) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_stat() != 14147) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_stat() != 37616) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_upload() != 19980) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_upload() != 14979) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_upload_entry() != 18131) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_upload_entry() != 10233) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_constructor_dockbridgeclient_new() != 47596) {
+    if (uniffi_dockbridge_uniffi_checksum_constructor_dockbridgeclient_new() != 35162) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_connectioneventhandler_on_session_disconnected() != 20303) {
+    if (uniffi_dockbridge_uniffi_checksum_method_connectioneventhandler_on_session_disconnected() != 42337) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_hostkeyhandler_prompt_unknown_host() != 25786) {
+    if (uniffi_dockbridge_uniffi_checksum_method_hostkeyhandler_prompt_unknown_host() != 1015) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_keyboardinteractiveprompthandler_prompt() != 18011) {
+    if (uniffi_dockbridge_uniffi_checksum_method_keyboardinteractiveprompthandler_prompt() != 27475) {
         return InitializationResult.apiChecksumMismatch
     }
 
