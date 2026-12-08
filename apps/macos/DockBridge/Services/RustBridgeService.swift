@@ -521,7 +521,8 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
     private func runOnBridge<T: Sendable>(
         _ operation: @escaping @Sendable (any DockBridgeClientProtocol, UInt64) throws -> T
     ) async throws -> T {
-        try await runOnBridgeAsync { client, sessionId in
+        let rustBridgeActor = rustBridgeActor
+        return try await runOnBridgeAsync { client, sessionId in
             try await rustBridgeActor.runBlocking {
                 try operation(client, sessionId)
             }
