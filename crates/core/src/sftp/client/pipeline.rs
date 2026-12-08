@@ -76,17 +76,17 @@ pub(super) fn pipeline_depth_for_chunk_budget(pipeline_depth: usize, chunk_size:
 /// collapses `io::Error` into a string-only `Error::IO`, so kinds are not
 /// preserved across the boundary).
 pub(super) struct PipelinableTransferWriter<'a> {
-    pub(super) file: Option<tokio::fs::File>,
+    file: Option<tokio::fs::File>,
     write_pos: u64,
     cancellation: CancellationToken,
     on_progress: &'a mut (dyn FnMut(u64) + Send),
-    pub(super) transferred: u64,
-    pub(super) pending_write: Option<Pin<Box<dyn Future<Output = PendingWriteOutput> + Send + 'a>>>,
+    transferred: u64,
+    pending_write: Option<Pin<Box<dyn Future<Output = PendingWriteOutput> + Send + 'a>>>,
     /// Byte length of the in-flight `pending_write`, so `poll_flush` can
     /// advance `write_pos` / progress if it completes the write.
     pending_len: Option<usize>,
     /// Set when this writer surfaces a cancellation error.
-    pub(super) cancelled: bool,
+    cancelled: bool,
     #[cfg(test)]
     fail_next_write: bool,
 }
@@ -115,6 +115,27 @@ impl<'a> PipelinableTransferWriter<'a> {
     pub(super) fn with_fail_next_write(mut self) -> Self {
         self.fail_next_write = true;
         self
+    }
+
+    #[cfg(test)]
+    pub(super) fn discard_file_for_test(&mut self) {
+        self.file = None;
+    }
+
+    #[cfg(test)]
+    pub(super) fn discard_pending_write_for_test(&mut self) {
+        self.pending_write = None;
+        self.pending_len = None;
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_cancelled_for_test(&self) -> bool {
+        self.cancelled
+    }
+
+    #[cfg(test)]
+    pub(super) fn transferred_for_test(&self) -> u64 {
+        self.transferred
     }
 
     fn record_successful_write(&mut self, len: usize) {
