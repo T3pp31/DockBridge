@@ -299,6 +299,7 @@ Do not remove Gatekeeper quarantine on public release DMGs. The dev-only helper 
 ### Automated scanning
 
 - **CI (`cargo audit`)**: Every push to `main` and every pull request runs `rustsec/audit-check` against `Cargo.lock`. The job fails when a new advisory is reported.
+- **CI (`cargo deny`)**: The same job runs `cargo deny check licenses sources` with `deny.toml`. Licenses must be in the explicit allowlist, crates.io is the only allowed registry, and unknown git/registry sources are denied. The cargo-deny binary version is pinned in `config/release.toml` and installed with `--locked`.
 - **Scheduled audit**: `.github/workflows/security-audit.yml` runs `cargo audit` daily (03:00 UTC) and on `workflow_dispatch`, so newly published RustSec advisories are detected even when the repository has no recent commits. It also enforces that every entry in `.cargo/audit.toml` carries an `# expires: YYYY-MM-DD` comment and fails once an expiry passes (forcing a re-review).
 - **Dependabot**: Weekly pull requests for `cargo` and `github-actions` dependency updates (see `.github/dependabot.yml`).
 
@@ -421,11 +422,13 @@ The `rsa` crate is fixed at `0.10.0` in `Cargo.lock`, which includes the upstrea
 - **Host key policy** — DockBridge rejects legacy `ssh-rsa` without a hash (`Algorithm::Rsa { hash: None }`). Only RSA with SHA-256 or SHA-512 is accepted for server host keys.
 - **Fixed dependency** — `RUSTSEC-2023-0071` is no longer ignored in `.cargo/audit.toml`; keeping `rsa` at the fixed `0.10.0` release is required.
 
-Run `cargo audit` locally to match CI (`.cargo/audit.toml` applies tracked exceptions):
+Run `cargo audit` locally to match CI (`.cargo/audit.toml` applies tracked exceptions), and run cargo-deny with the version pinned in `config/release.toml` for license/source validation:
 
 ```bash
 cargo install cargo-audit --locked
 cargo audit
+cargo install cargo-deny --version "$(bash scripts/release-config.sh cargo_deny_version)" --locked
+cargo deny check licenses sources
 ```
 
 ### Rust toolchain and dependency pinning policy
