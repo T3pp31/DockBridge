@@ -33,25 +33,43 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
+  supply-chain:
+    name: Supply-chain policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87  # stable (tag via rust-toolchain.toml)
 
-      - name: Resolve cargo-deny version
-        id: cargo-deny
+      - name: Install pinned cargo-deny
         run: |
-          VERSION="$(bash scripts/release-config.sh cargo_deny_version)"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-
-      - name: Cache cargo-deny
-        id: cache-cargo-deny
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: ~/.cargo/bin/cargo-deny
-          key: cargo-deny-${{ runner.os }}-${{ steps.cargo-deny.outputs.version }}
-
-      - name: Install cargo-deny
-        if: steps.cache-cargo-deny.outputs.cache-hit != 'true'
-        run: cargo install cargo-deny --version "${{ steps.cargo-deny.outputs.version }}" --locked
+          version="$(bash scripts/release-config.sh cargo_deny_version)"
+          checksum="$(bash scripts/release-config.sh cargo_deny_linux_sha256)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid cargo_deny_version in config/release.toml"
+            exit 1
+          fi
+          if [[ ! "$checksum" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid cargo_deny_linux_sha256 in config/release.toml"
+            exit 1
+          fi
+          asset="cargo-deny-${version}-x86_64-unknown-linux-musl"
+          archive="${RUNNER_TEMP}/${asset}.tar.gz"
+          curl --fail --location --silent --show-error \
+            --proto '=https' --tlsv1.2 \
+            --output "$archive" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${version}/${asset}.tar.gz"
+          printf '%s  %s\n' "$checksum" "$archive" | shasum -a 256 --check
+          mkdir -p "${RUNNER_TEMP}/cargo-deny" "$HOME/.cargo/bin"
+          tar -xzf "$archive" -C "${RUNNER_TEMP}/cargo-deny"
+          install -m 0755 "${RUNNER_TEMP}/cargo-deny/${asset}/cargo-deny" "$HOME/.cargo/bin/cargo-deny"
 
       - name: Check dependency licenses and sources
         run: cargo deny check licenses sources

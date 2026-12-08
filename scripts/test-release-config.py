@@ -11,7 +11,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 KEYS = (
     "version", "app_name", "asset_name_template", "cli_name_template",
-    "sbom_name_template", "cargo_cyclonedx_version", "cargo_deny_version", "xcode_version",
+    "sbom_name_template", "cargo_cyclonedx_version", "cargo_deny_version", "cargo_deny_linux_sha256", "xcode_version",
     "xcodegen_version", "xcodegen_sha256",
 )
 CONFIG = '''[release]
@@ -22,6 +22,7 @@ cli_name_template = "dockbridge-{version}-macOS"
 sbom_name_template = "{app_name}-{version}.cdx.json"
 cargo_cyclonedx_version = "0.5.9"
 cargo_deny_version = "0.22.3"
+cargo_deny_linux_sha256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 xcode_version = "16.4"
 xcodegen_version = "2.45.4"
 xcodegen_sha256 = "''' + "a" * 64 + '''"
@@ -315,6 +316,42 @@ class ReleaseConfigTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(f"Invalid {key}", result.stdout)
                     self.assertEqual(self.output.read_text(), "")
+
+    def test_cargo_deny_validation_and_checksum_precede_install(self):
+        self.env.update(RUNNER_TEMP=str(self.root), GITHUB_OUTPUT=str(self.output))
+        preamble = 'curl() { echo download > "$GITHUB_OUTPUT"; return 99; }\n'
+        for key in ("cargo_deny_version", "cargo_deny_linux_sha256"):
+            with self.subTest(key=key):
+                self.output.write_text("")
+                self.config.write_text(re.sub(
+                    rf'^{key} = .*$', f'{key} = "invalid"', CONFIG, flags=re.MULTILINE))
+                result = self.run_step(
+                    "ci.yml", "Install pinned cargo-deny",
+                    preamble='curl() { echo unexpected > "$GITHUB_OUTPUT"; return 99; }\n')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"Invalid {key}", result.stdout)
+                self.assertEqual(self.output.read_text(), "")
+
+        self.config.write_text(CONFIG)
+        self.output.write_text("")
+        preamble = r'''curl() {
+  local output=""
+  while [[ $# -gt 0 ]]; do
+    if [[ "$1" == "--output" ]]; then
+      shift
+      output="$1"
+    fi
+    shift
+  done
+  printf 'not the pinned archive' > "$output"
+  return 0
+}
+tar() { echo called > tar-called; }
+'''
+        result = self.run_step("ci.yml", "Install pinned cargo-deny", preamble=preamble)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("FAILED", result.stdout + result.stderr)
+        self.assertFalse((self.root / "tar-called").exists())
 
     def test_workflows_use_shared_reader(self):
         used_keys = set()

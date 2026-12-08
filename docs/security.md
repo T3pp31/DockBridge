@@ -299,7 +299,7 @@ Do not remove Gatekeeper quarantine on public release DMGs. The dev-only helper 
 ### Automated scanning
 
 - **CI (`cargo audit`)**: Every push to `main` and every pull request runs `rustsec/audit-check` against `Cargo.lock`. The job fails when a new advisory is reported.
-- **CI (`cargo deny`)**: The same job runs `cargo deny check licenses sources` with `deny.toml`. Licenses must be in the explicit allowlist, crates.io is the only allowed registry, and unknown git/registry sources are denied. The cargo-deny binary version is pinned in `config/release.toml` and installed with `--locked`.
+- **CI (`cargo deny`)**: A read-only supply-chain job runs `cargo deny check licenses sources` with `deny.toml` across all Cargo features. Licenses must be in the explicit allowlist, crates.io is the only allowed registry, and unknown git/registry sources are denied. The cargo-deny version and Linux x86_64 archive SHA-256 are pinned in `config/release.toml`; CI downloads the upstream prebuilt archive and verifies the checksum before use.
 - **Scheduled audit**: `.github/workflows/security-audit.yml` runs `cargo audit` daily (03:00 UTC) and on `workflow_dispatch`, so newly published RustSec advisories are detected even when the repository has no recent commits. It also enforces that every entry in `.cargo/audit.toml` carries an `# expires: YYYY-MM-DD` comment and fails once an expiry passes (forcing a re-review).
 - **Dependabot**: Weekly pull requests for `cargo` and `github-actions` dependency updates (see `.github/dependabot.yml`).
 
