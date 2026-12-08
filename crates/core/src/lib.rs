@@ -32,7 +32,5 @@ pub use ssh::{
     ConnectionProfile, HostKeyPrompt, KbdInteractivePrompt, PrivateKeyAlgorithm, SecretPassword,
     SshSession,
 };
-pub use transfer::{
-    BatchResult, TransferDirection, TransferManager, TransferOverwritePolicy, TransferStatus,
-    TransferTask,
-};
+pub use transfer::{BatchResult, TransferDirection, TransferManager, TransferStatus, TransferTask};
+pub use transfer_overwrite::TransferOverwritePolicy;
