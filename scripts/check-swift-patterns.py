@@ -65,7 +65,7 @@ def check(root: pathlib.Path) -> list[str]:
     for path, relative in iter_swift_files(root):
         source = path.read_text()
         for rule in RULES:
-            if relative in rule.allowed_files:
+            if rule.rule_id == "no_direct_task_detached" and relative in rule.allowed_files:
                 continue
             matches = rule.pattern.finditer(source) if rule.multiline else None
             if matches is None:

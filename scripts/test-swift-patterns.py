@@ -61,6 +61,19 @@ class SwiftPatternGuardTests(unittest.TestCase):
             result = self.run_guard(root)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_boundary_exemption_does_not_hide_other_rules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            write_fixture(
+                root,
+                "Services/BlockingWork.swift",
+                "enum BlockingWork {\n    // TODO: fix\n    static func run() async { await Task.detached { }.value }\n}\n",
+            )
+            result = self.run_guard(root)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("no_todo_comment", result.stdout)
+            self.assertNotIn("no_direct_task_detached", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
