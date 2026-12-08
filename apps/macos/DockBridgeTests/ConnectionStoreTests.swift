@@ -491,9 +491,9 @@ final class ConnectionStoreTests: XCTestCase {
         XCTAssertTrue(onDisk.contains(EncryptedProfilesEnvelope.formatIdentifier))
     }
 
-    func testConcurrentLegacyMigrationBacksUpWithoutColliding() throws {
-        // Given: a legacy plaintext store and many concurrent readers, all of
-        // which may enter the one-way migration in the same second
+    func testConcurrentLegacyMigrationLeavesNoPlaintextBackup() throws {
+        // Given: a legacy plaintext store and many concurrent readers that may
+        // enter the one-way migration together
         let profileID = UUID()
         let legacyJSON = """
         [{"id": "\(profileID.uuidString)", "name": "Legacy",
@@ -519,8 +519,8 @@ final class ConnectionStoreTests: XCTestCase {
             }
         }
 
-        // Then: no reader fails on a backup-name collision and the store is
-        // migrated exactly once.
+        // Then: every reader succeeds, the store is migrated exactly once,
+        // and no plaintext migration backup remains.
         XCTAssertEqual(errors.values, [])
         let onDisk = try String(contentsOf: URL(fileURLWithPath: storeProfilesPath), encoding: .utf8)
         XCTAssertTrue(onDisk.contains(EncryptedProfilesEnvelope.formatIdentifier))
@@ -528,7 +528,7 @@ final class ConnectionStoreTests: XCTestCase {
         let backups = try FileManager.default
             .contentsOfDirectory(atPath: baseDirectory.path)
             .filter { $0.hasPrefix("profiles.json.bak-") }
-        XCTAssertEqual(backups.count, 1)
+        XCTAssertTrue(backups.isEmpty)
     }
 
     func testLegacyMigrationDoesNotLoseConcurrentUpsertsOrDeletes() throws {
@@ -580,39 +580,184 @@ final class ConnectionStoreTests: XCTestCase {
         XCTAssertFalse(onDisk.contains("legacy.example.com"))
     }
 
-    func testLegacyMigrationBackupAddsSuffixOnSameSecondCollision() throws {
-        // Given: a fixed clock so two migrations produce the same stamp
-        let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
-        store.backupClock = { fixedDate }
+    func testLegacyMigrationDeletesExistingPlaintextBackups() throws {
+        let profileID = UUID()
         let legacyJSON = """
-        [{"id": "\(UUID().uuidString)", "name": "Legacy",
+        [{"id": "\(profileID.uuidString)", "name": "Legacy",
           "host": "legacy.example.com", "port": 22, "username": "legacy-user",
           "authType": "password"}]
         """
         try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
         let url = URL(fileURLWithPath: storeProfilesPath)
-
-        // When: the legacy store is migrated twice within the same "second"
-        for _ in 0..<2 {
-            try legacyJSON.write(to: url, atomically: true, encoding: .utf8)
-            _ = try store.loadProfiles()
+        try legacyJSON.write(to: url, atomically: true, encoding: .utf8)
+        for name in ["profiles.json.bak-2025-01-01T00-00-00Z", "profiles.json.bak-2025-01-01T00-00-00Z-1"] {
+            try legacyJSON.write(
+                to: baseDirectory.appendingPathComponent(name),
+                atomically: true,
+                encoding: .utf8
+            )
         }
 
-        // Then: both backups exist, the second one suffixed, and each holds
-        // the pre-migration plaintext
+        _ = try store.loadProfiles()
+
         let backups = try FileManager.default
             .contentsOfDirectory(atPath: baseDirectory.path)
             .filter { $0.hasPrefix("profiles.json.bak-") }
-            .sorted()
-        XCTAssertEqual(backups.count, 2)
-        XCTAssertEqual(backups.filter { $0.hasSuffix("-1") }.count, 1)
-        for name in backups {
-            let contents = try String(
-                contentsOf: baseDirectory.appendingPathComponent(name),
-                encoding: .utf8
+        XCTAssertTrue(backups.isEmpty)
+        let onDisk = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(onDisk.contains(EncryptedProfilesEnvelope.formatIdentifier))
+        XCTAssertFalse(onDisk.contains("legacy.example.com"))
+    }
+
+    func testEncryptedStoreLoadDeletesLegacyPlaintextBackups() throws {
+        let profile = ConnectionProfile(
+            name: "Encrypted",
+            host: "encrypted.example.com",
+            username: "user",
+            authType: .password
+        )
+        try store.saveProfiles([profile])
+        let plaintextBackup = """
+        [{"id": "\(UUID().uuidString)", "name": "Legacy",
+          "host": "legacy-backup.example.com", "port": 22, "username": "legacy-user",
+          "authType": "password"}]
+        """
+        try plaintextBackup.write(
+            to: baseDirectory.appendingPathComponent("profiles.json.bak-2025-01-01T00-00-00Z"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        XCTAssertEqual(try store.loadProfiles().map(\.id), [profile.id])
+
+        let backups = try FileManager.default
+            .contentsOfDirectory(atPath: baseDirectory.path)
+            .filter { $0.hasPrefix("profiles.json.bak-") }
+        XCTAssertTrue(backups.isEmpty)
+    }
+
+    func testEncryptedStoreLoadPreservesNonGeneratedBackupNamesAndNonFiles() throws {
+        let profile = ConnectionProfile(
+            name: "Encrypted",
+            host: "encrypted.example.com",
+            username: "user",
+            authType: .password
+        )
+        try store.saveProfiles([profile])
+        let generatedBackup = baseDirectory.appendingPathComponent(
+            "profiles.json.bak-2025-01-01T00-00-00Z",
+            isDirectory: false
+        )
+        try Data("plaintext backup".utf8).write(to: generatedBackup)
+        let manualBackup = baseDirectory.appendingPathComponent(
+            "profiles.json.bak-manual-copy",
+            isDirectory: false
+        )
+        try Data("manual backup".utf8).write(to: manualBackup)
+        let extensionlessBackup = baseDirectory.appendingPathComponent(
+            "profiles.json.bak",
+            isDirectory: false
+        )
+        try Data("extensionless backup".utf8).write(to: extensionlessBackup)
+        let backupNamedDirectory = baseDirectory.appendingPathComponent(
+            "profiles.json.bak-2025-01-01T00-00-01Z",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(at: backupNamedDirectory, withIntermediateDirectories: false)
+
+        XCTAssertEqual(try store.loadProfiles().map(\.id), [profile.id])
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: generatedBackup.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: manualBackup.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: extensionlessBackup.path))
+        var isDirectory: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupNamedDirectory.path, isDirectory: &isDirectory))
+        XCTAssertTrue(isDirectory.boolValue)
+        XCTAssertEqual(try store.loadProfiles().map(\.id), [profile.id])
+    }
+
+    func testEncryptedStoreReadFailurePreservesLegacyPlaintextBackup() throws {
+        let profile = ConnectionProfile(
+            name: "Encrypted",
+            host: "encrypted.example.com",
+            username: "user",
+            authType: .password
+        )
+        try store.saveProfiles([profile])
+        let backupURL = baseDirectory.appendingPathComponent(
+            "profiles.json.bak-2025-01-01T00-00-00Z",
+            isDirectory: false
+        )
+        try Data("plaintext backup".utf8).write(to: backupURL)
+        let deniedStore = ConnectionStore(
+            baseDirectory: baseDirectory,
+            trustStore: trustStore,
+            encryptionService: ProfileEncryptionService(
+                keychain: ReadDeniedProfileEncryptionKeyStore(status: errSecInteractionNotAllowed)
             )
-            XCTAssertEqual(contents, legacyJSON)
+        )
+
+        XCTAssertThrowsError(try deniedStore.loadProfiles())
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path))
+    }
+
+    func testLegacyMigrationWriteFailurePreservesLegacyPlaintextBackup() throws {
+        let profileID = UUID()
+        let legacyJSON = """
+        [{"id": "\(profileID.uuidString)", "name": "Legacy",
+          "host": "legacy.example.com", "port": 22, "username": "legacy-user",
+          "authType": "password"}]
+        """
+        try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+        try legacyJSON.write(to: URL(fileURLWithPath: storeProfilesPath), atomically: true, encoding: .utf8)
+        let backupURL = baseDirectory.appendingPathComponent(
+            "profiles.json.bak-2025-01-01T00-00-00Z",
+            isDirectory: false
+        )
+        try Data("plaintext backup".utf8).write(to: backupURL)
+        let deniedStore = ConnectionStore(
+            baseDirectory: baseDirectory,
+            trustStore: trustStore,
+            encryptionService: ProfileEncryptionService(
+                keychain: ReadDeniedProfileEncryptionKeyStore(status: errSecInteractionNotAllowed)
+            )
+        )
+
+        XCTAssertThrowsError(try deniedStore.loadProfiles()) { error in
+            guard case ConnectionStoreError.writeFailed = error else {
+                return XCTFail("Expected writeFailed, got \(error)")
+            }
         }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path))
+    }
+
+    func testLegacyBackupDeletionFailureDoesNotMakeProfilesUnreadable() throws {
+        let profile = ConnectionProfile(
+            name: "Encrypted",
+            host: "encrypted.example.com",
+            username: "user",
+            authType: .password
+        )
+        try store.saveProfiles([profile])
+        let backupURL = baseDirectory.appendingPathComponent(
+            "profiles.json.bak-2025-01-01T00-00-00Z",
+            isDirectory: false
+        )
+        try Data("plaintext backup".utf8).write(to: backupURL)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: NSNumber(value: Int16(0o555))],
+            ofItemAtPath: baseDirectory.path
+        )
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: NSNumber(value: Int16(0o755))],
+                ofItemAtPath: baseDirectory.path
+            )
+        }
+
+        XCTAssertEqual(try store.loadProfiles().map(\.id), [profile.id])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path))
     }
 
     private final class Errors: @unchecked Sendable {

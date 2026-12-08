@@ -49,9 +49,6 @@ final class ConnectionStore: @unchecked Sendable {
     /// to hold it, and public methods that take it must never be called while
     /// it is held. Trust-store calls are made outside this lock where possible.
     private let mutationLock = NSLock()
-    /// Clock used to stamp legacy-migration backups. Injectable so tests can
-    /// force same-second backup name collisions.
-    var backupClock: () -> Date = { Date() }
     private let fileName = "profiles.json"
 
     init(
@@ -90,8 +87,8 @@ final class ConnectionStore: @unchecked Sendable {
     }
 
     func loadProfilesWithEndpointCheck() throws -> ProfileLoadResult {
-        // A legacy plaintext store is migrated (backed up and rewritten) on
-        // read, so reads must serialize with upsert/delete too; otherwise a
+        // A legacy plaintext store is migrated to encrypted storage on read,
+        // so reads must serialize with upsert/delete too; otherwise a
         // concurrent mutation can be overwritten by the migration write
         // (issue #1149). Reading may also persist refreshed private-key
         // bookmarks (issue #1146), so that write needs the same serialization.
@@ -260,6 +257,7 @@ final class ConnectionStore: @unchecked Sendable {
                         )
                     }
                 }
+                removeLegacyPlaintextBackupsLocked()
                 return profiles
             } catch let error as ProfileEncryptionError {
                 switch error {
@@ -280,10 +278,6 @@ final class ConnectionStore: @unchecked Sendable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         if let legacyProfiles = try? decoder.decode([ConnectionProfile].self, from: data) {
-            // Keep a timestamped backup before the one-way legacy -> encrypted
-            // migration so the plaintext is recoverable if the master key is
-            // later lost.
-            try backupProfilesFileIfPresent()
             // Refresh stale private-key bookmarks before the one-way migration
             // so the encrypted store starts with usable bookmark data
             // (issue #1146).
@@ -303,6 +297,7 @@ final class ConnectionStore: @unchecked Sendable {
             } catch {
                 throw ConnectionStoreError.writeFailed(error.localizedDescription)
             }
+            removeLegacyPlaintextBackupsLocked()
             return stored.map { $0.toConnectionProfile() }
         }
 
@@ -311,34 +306,44 @@ final class ConnectionStore: @unchecked Sendable {
         )
     }
 
-    /// Copies `profiles.json` to `profiles.json.bak-<timestamp>` when the file
-    /// exists. Used before the legacy plaintext → encrypted migration.
-    private func backupProfilesFileIfPresent() throws {
-        let url = profilesURL
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        // Colon and '+' are both replaced so the stamp stays filesystem-safe
-        // on every platform (offset renders as e.g. `+09-00` otherwise).
-        let stamp = formatter.string(from: backupClock())
-            .replacingOccurrences(of: ":", with: "-")
-            .replacingOccurrences(of: "+", with: "-")
-        let directory = url.deletingLastPathComponent()
-        var backup = directory.appendingPathComponent(
-            "profiles.json.bak-\(stamp)",
-            isDirectory: false
-        )
-        // Two migrations within the same second would collide on the stamp and
-        // fail with fileExists; add a suffix until the name is free.
-        var suffix = 1
-        while FileManager.default.fileExists(atPath: backup.path) {
-            backup = directory.appendingPathComponent(
-                "profiles.json.bak-\(stamp)-\(suffix)",
-                isDirectory: false
+    /// Removes plaintext migration backups created by earlier releases after
+    /// the encrypted store is readable. Cleanup is best-effort: a secondary
+    /// deletion failure must not make otherwise readable profiles unavailable
+    /// (the same policy as refreshed bookmark persistence in issue #1146).
+    /// The caller must hold `mutationLock`.
+    private func removeLegacyPlaintextBackupsLocked() {
+        let directory = profilesBaseDirectory
+        guard FileManager.default.fileExists(atPath: directory.path) else { return }
+        let backupNames: [String]
+        do {
+            backupNames = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        } catch {
+            AppLogging.connection.error(
+                "legacy plaintext backup enumeration failed: \(error.localizedDescription, privacy: .public)"
             )
-            suffix += 1
+            return
         }
-        try FileManager.default.copyItem(at: url, to: backup)
+
+        for name in backupNames where isLegacyPlaintextBackupName(name) {
+            let backupURL = directory.appendingPathComponent(name)
+            do {
+                let attributes = try FileManager.default.attributesOfItem(atPath: backupURL.path)
+                guard attributes[.type] as? FileAttributeType == .typeRegular else { continue }
+                try FileManager.default.removeItem(at: backupURL)
+            } catch {
+                AppLogging.connection.error(
+                    "legacy plaintext backup removal failed for \(name, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                )
+            }
+        }
+    }
+
+    /// Earlier releases used `profiles.json.bak-<ISO8601 stamp>` and added
+    /// `-<number>` only for same-second collisions. Restrict cleanup to that
+    /// exact app-generated shape so manually created recovery copies survive.
+    private func isLegacyPlaintextBackupName(_ name: String) -> Bool {
+        let pattern = #"^profiles\.json\.bak-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(?:Z|-\d{2}-\d{2})(?:-\d+)?$"#
+        return name.range(of: pattern, options: .regularExpression) != nil
     }
 
     private func writeEncryptedProfiles(
