@@ -11,8 +11,7 @@ use russh_sftp::client::error::Error as SftpClientError;
 use russh_sftp::client::fs::File as RemoteFileHandle;
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::{FileAttributes, OpenFlags};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio_util::sync::CancellationToken;
+use tokio::io::AsyncWriteExt;
 
 use crate::config::{DirectoryWalkLimits, DEFAULT_TRANSFER_CHUNK_SIZE_BYTES};
 use crate::error::{RemoteStatusCode, SftpError};
@@ -25,7 +24,6 @@ mod namespace;
 mod pipeline;
 mod transfers;
 
-use super::path::parent_remote_path;
 use super::tree::{join_remote_path, normalize_remote_path};
 
 /// Maximum entries collected for one interactive remote directory listing.
@@ -124,6 +122,72 @@ impl<'a> SftpClient<'a> {
         self
     }
 
+    /// Returns the byte offset to continue a previous attempt from, when a
+    /// leftover partial for this `(local, remote)` pair exists, is a strict
+    /// prefix of the source file, AND all its bytes match the current local
+    /// content (issue #313, #750). `Ok(None)` starts from scratch.
+    ///
+    /// A partial that is empty, at least as large as the source, or missing is
+    /// not a resumable state: the transfer either never started or the source
+    /// changed underneath it, and both are safest to redo from zero.
+    async fn find_resumable_upload_offset(
+        &self,
+        local_size: u64,
+        parent: &str,
+        local: &str,
+        remote: &str,
+    ) -> Result<Option<u64>, SftpError> {
+        let partial_path = join_remote_path(
+            parent,
+            Path::new(&partial_file_name(&resume_partial_suffix(local, remote))),
+        )?;
+        let Ok(metadata) = self.sftp().symlink_metadata(&partial_path).await else {
+            return Ok(None);
+        };
+        // Do not follow a planted symlink (or open a special file) even for
+        // prefix verification. Only regular partials are resumable.
+        if !metadata.file_type().is_file() {
+            return Ok(None);
+        }
+        let Some(size) = metadata.size else {
+            return Ok(None);
+        };
+        if size == 0 || size >= local_size {
+            return Ok(None);
+        }
+        // Verify through independent handles so a rejected partial cannot
+        // advance the source handle used by the actual upload.
+        let Ok(mut partial_file) = self.sftp().open(&partial_path).await else {
+            return Ok(None);
+        };
+        let Ok(mut verification_file) = tokio::fs::File::open(local).await else {
+            return Ok(None);
+        };
+        let mut partial_prefix = vec![0u8; RESUME_VERIFICATION_BYTES as usize];
+        let mut local_prefix = vec![0u8; RESUME_VERIFICATION_BYTES as usize];
+        let mut remaining = size;
+        use tokio::io::AsyncReadExt;
+        while remaining > 0 {
+            let verify_len = remaining.min(RESUME_VERIFICATION_BYTES) as usize;
+            if partial_file
+                .read_exact(&mut partial_prefix[..verify_len])
+                .await
+                .is_err()
+                || verification_file
+                    .read_exact(&mut local_prefix[..verify_len])
+                    .await
+                    .is_err()
+                || partial_prefix[..verify_len] != local_prefix[..verify_len]
+            {
+                drop(partial_file);
+                let _ = self.delete(&partial_path).await;
+                return Ok(None);
+            }
+            remaining -= verify_len as u64;
+        }
+        Ok(Some(size))
+    }
+
     fn sftp(&self) -> &SftpSession {
         self.session.sftp()
     }
@@ -139,144 +203,6 @@ fn append_cleanup_context(original: impl Into<String>, cleanup: Option<SftpError
         Some(cleanup) => format!("{original} (partial cleanup failed: {cleanup})"),
         None => original,
     }
-}
-
-async fn upload_from_reader(
-    reader: &mut (impl AsyncReadExt + Unpin),
-    partial: &mut PartialRemoteTransfer<'_>,
-    chunk_size: usize,
-    cancellation: &CancellationToken,
-    on_progress: &mut impl FnMut(u64),
-    local: &str,
-    remote: &str,
-) -> Result<(), SftpError> {
-    let mut buffer = vec![0_u8; chunk_size];
-    let mut transferred = 0_u64;
-    let mut reported = 0_u64;
-    // `File::write_all` queues at most `depth` packets. Subtracting the
-    // maximum possible queued bytes gives a conservative lower bound for
-    // acknowledged bytes without relying on unexposed ACK-ring internals.
-    let max_unacknowledged = (partial.client.session.upload_pipeline_depth() as u64)
-        .saturating_mul(DEFAULT_TRANSFER_CHUNK_SIZE_BYTES as u64);
-    loop {
-        if cancellation.is_cancelled() {
-            partial.abort(true).await?;
-            return Err(SftpError::Cancelled);
-        }
-
-        let bytes_read = match reader.read(&mut buffer).await {
-            Ok(bytes_read) => bytes_read,
-            Err(err) => {
-                let cleanup_err = partial.abort(false).await?;
-                return Err(SftpError::UploadFailed {
-                    local: local.to_string(),
-                    remote: remote.to_string(),
-                    message: append_cleanup_context(err.to_string(), cleanup_err),
-                });
-            }
-        };
-        if bytes_read == 0 {
-            break;
-        }
-
-        // `File::write_all` uses the SFTP session's configured write-ACK ring,
-        // so successive chunks are pipelined up to
-        // `transfer_upload_pipeline_depth`. Keep the timeout/cancellation race
-        // around every chunk to preserve the existing stalled-server behavior.
-        enum WriteFailure {
-            Timeout,
-            Io(io::Error),
-        }
-        let request_timeout = partial.client_timeout();
-        let write_outcome = tokio::time::timeout(
-            request_timeout,
-            partial.remote_file_mut()?.write_all(&buffer[..bytes_read]),
-        );
-        tokio::pin!(write_outcome);
-
-        let result = tokio::select! {
-            biased;
-            () = cancellation.cancelled() => {
-                let _ = partial.abort(false).await;
-                return Err(SftpError::Cancelled);
-            }
-            timed_write = &mut write_outcome => match timed_write {
-                Ok(write_result) => write_result.map_err(WriteFailure::Io),
-                Err(_) => Err(WriteFailure::Timeout),
-            },
-        };
-        // A cancellation racing the request timeout must still be classified
-        // as Cancelled (issue #654).
-        if cancellation.is_cancelled() {
-            let _ = partial.abort(false).await;
-            return Err(SftpError::Cancelled);
-        }
-        if let Err(failure) = result {
-            match failure {
-                WriteFailure::Timeout => {
-                    // The server may still have applied some of the in-flight
-                    // bytes: keep the partial so a later attempt can resume
-                    // instead of restarting (issue #313).
-                    partial.mark_keep_on_error();
-                    let _ = partial.abort(false).await;
-                    return Err(SftpError::UploadFailed {
-                        local: local.to_string(),
-                        remote: remote.to_string(),
-                        message: format!(
-                            "timed out after {request_timeout:?} waiting for the server to acknowledge a remote write"
-                        ),
-                    });
-                }
-                WriteFailure::Io(err) => {
-                    let cleanup_err = partial.abort(false).await?;
-                    return Err(SftpError::UploadFailed {
-                        local: local.to_string(),
-                        remote: remote.to_string(),
-                        message: append_cleanup_context(err.to_string(), cleanup_err),
-                    });
-                }
-            }
-        }
-        transferred += bytes_read as u64;
-        let acknowledged = transferred.saturating_sub(max_unacknowledged);
-        if acknowledged > reported {
-            reported = acknowledged;
-            on_progress(reported);
-        }
-    }
-
-    if cancellation.is_cancelled() {
-        partial.abort(true).await?;
-        return Err(SftpError::Cancelled);
-    }
-
-    let shutdown_result = {
-        let mut shutdown = Box::pin(partial.shutdown());
-        tokio::select! {
-            result = &mut shutdown => Some(result),
-            () = cancellation.cancelled() => None,
-        }
-    };
-    let Some(shutdown_result) = shutdown_result else {
-        let _ = partial.abort(false).await;
-        return Err(SftpError::Cancelled);
-    };
-    if let Err(err) = shutdown_result {
-        let cleanup_err = partial.abort(false).await?;
-        return Err(SftpError::UploadFailed {
-            local: local.to_string(),
-            remote: remote.to_string(),
-            message: append_cleanup_context(err.to_string(), cleanup_err),
-        });
-    }
-
-    // `shutdown` drains every pending WRITE ACK, so the full byte count is
-    // exact here. Avoid a duplicate callback when the lower bound caught up.
-    if transferred > reported {
-        on_progress(transferred);
-    }
-
-    Ok(())
 }
 
 const PARTIAL_SUFFIX_BYTES: usize = 16;
