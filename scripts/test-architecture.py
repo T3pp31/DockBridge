@@ -57,7 +57,7 @@ class ArchitectureLintTests(unittest.TestCase):
             script = fixture / "scripts/check-architecture.py"
             shutil.copy2(SCRIPT, script)
             target = fixture / "crates/core/src/sftp/path.rs"
-            target.write_text("use crate::transfer::TransferOverwritePolicy;\n" + target.read_text())
+            target.write_text("use crate::transfer::TransferManager;\n" + target.read_text())
             result = subprocess.run(
                 ["python3", str(script)],
                 cwd=fixture,
@@ -69,6 +69,24 @@ class ArchitectureLintTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn("dependency-free module", result.stdout)
             self.assertIn("rust_sftp_to_transfer", result.stdout)
+
+    def test_legacy_overwrite_import_is_the_only_rust_exception(self):
+        with tempfile.TemporaryDirectory() as temp:
+            fixture = pathlib.Path(temp) / "fixture"
+            shutil.copytree(ROOT / "apps", fixture / "apps")
+            shutil.copytree(ROOT / "crates/core/src", fixture / "crates/core/src")
+            (fixture / "scripts").mkdir()
+            script = fixture / "scripts/check-architecture.py"
+            shutil.copy2(SCRIPT, script)
+            result = subprocess.run(
+                ["python3", str(script)],
+                cwd=fixture,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

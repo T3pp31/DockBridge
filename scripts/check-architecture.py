@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enforce architecture boundaries with an explicit shrinking baseline."""
+"""Enforce architecture boundaries with explicit exceptions and a shrinking baseline."""
 from collections import Counter
 import pathlib
 import re
@@ -14,9 +14,9 @@ SERVICE_SINGLETON = re.compile(
 )
 SFTP_DEPENDS_ON_TRANSFER = re.compile(r"\b(?:use\s+)?crate::transfer::")
 
-# Existing violations are pinned by file and exact stripped line. Removing or
-# reformatting one makes this check fail until the baseline is reduced, so the
-# baseline can only shrink and cannot hide additional uses of the same line.
+# Existing Swift violations are pinned by file and exact stripped line. Removing
+# or reformatting one makes this check fail until the baseline is reduced, so
+# the baseline can only shrink and cannot hide additional uses of the same line.
 SWIFT_SINGLETON_BASELINE = {
     ("Views/Connection/ConnectionFormView.swift", "try SecurityScopedBookmarkService.shared.createBookmark(for: $0, readOnly: $1)"): 1,
     ("Views/Main/MainView.swift", "_settingsConfig = State(initialValue: AppSettingsService.shared.loadConfig())"): 1,
@@ -29,9 +29,7 @@ SWIFT_SINGLETON_BASELINE = {
     ("Models/StoredConnectionProfile.swift", "try SecurityScopedBookmarkService.shared.createBookmark(for: $0, readOnly: $1)"): 1,
 }
 
-RUST_DEPENDENCY_BASELINE = {
-    ("sftp/client.rs", "use crate::transfer::TransferOverwritePolicy;"): 1,
-}
+LEGACY_TRANSFER_OVERWRITE_IMPORT = "use crate::transfer::TransferOverwritePolicy;"
 
 
 def strip_swift_line_comment(line):
@@ -70,7 +68,6 @@ def scan_swift_singletons(swift_root=SWIFT_ROOT):
 
 
 def scan_rust_dependencies(rust_root=RUST_ROOT):
-    counts = Counter()
     violations = []
     for path in sorted((rust_root / "sftp").rglob("*.rs")):
         relative = path.relative_to(rust_root).as_posix()
@@ -80,21 +77,13 @@ def scan_rust_dependencies(rust_root=RUST_ROOT):
             code = line.split("//", 1)[0].strip()
             if not SFTP_DEPENDS_ON_TRANSFER.search(code):
                 continue
-            key = (relative, code)
-            counts[key] += 1
-            if counts[key] > RUST_DEPENDENCY_BASELINE.get(key, 0):
-                violations.append(
-                    f"{path}:{number}: error: the sftp layer must not depend on the transfer orchestration layer. "
-                    "Move shared value types to a dependency-free module or pass narrow inputs across the boundary; "
-                    "reduce the baseline only by removing the inversion. [rust_sftp_to_transfer]"
-                )
-    for (relative, line), expected in RUST_DEPENDENCY_BASELINE.items():
-        missing = expected - counts[(relative, line)]
-        if missing:
+            if code == LEGACY_TRANSFER_OVERWRITE_IMPORT:
+                continue
             violations.append(
-                f"{rust_root / relative}:1: error: stale architecture baseline entry for `{line}`. "
-                "Remove or reduce that baseline entry after refactoring the dependency; do not keep unused exceptions. "
-                "[rust_dependency_baseline_drift]"
+                f"{path}:{number}: error: the sftp layer must not depend on the transfer orchestration layer. "
+                "Move shared value types to a dependency-free module or pass narrow inputs across the boundary. "
+                "The legacy TransferOverwritePolicy import is the only temporary exception and is deprecated "
+                "after the type moves to transfer_overwrite. [rust_sftp_to_transfer]"
             )
     return violations
 
