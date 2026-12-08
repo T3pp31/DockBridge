@@ -127,6 +127,7 @@
 		F895BC47AD111DEC0EFEADE3 /* RemotePaneSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5735931B021F61A1D203DAE0 /* RemotePaneSheets.swift */; };
 		F928696ECA04334C09CC53BE /* RemotePaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6363786E59C3ED1BAFB92A9E /* RemotePaneView.swift */; };
 		FC84C9D8348DB26B6259EF3C /* TransferProgressFormatterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FD0B46A64878555411E395C /* TransferProgressFormatterTests.swift */; };
+		FFEF7BF901B6CBBE6982AD33 /* RemoteEditSessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25F5B6DB4EC6A71AC28D3E62 /* RemoteEditSessionStore.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -161,6 +162,7 @@
 		2036227144D88E4F42B5992E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		217AC25356251EBDE80BC460 /* TransferQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferQueueView.swift; sourceTree = "<group>"; };
 		253B051F20A172FAC19FF454 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		25F5B6DB4EC6A71AC28D3E62 /* RemoteEditSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteEditSessionStore.swift; sourceTree = "<group>"; };
 		292465ED4DCDE43E139A4E9C /* AppUpdateConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdateConfig.swift; sourceTree = "<group>"; };
 		2A864C589F24866F5373ACCF /* SecurityScopedBookmarkServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecurityScopedBookmarkServiceTests.swift; sourceTree = "<group>"; };
 		2AFF9ECABFAB281AAA5B20E5 /* MainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainView.swift; sourceTree = "<group>"; };
@@ -543,6 +545,7 @@
 			children = (
 				429B8932C928CB6004435E93 /* ConnectionListViewModel.swift */,
 				75F3539C18EE0A25D115F2B1 /* MainViewModel.swift */,
+				25F5B6DB4EC6A71AC28D3E62 /* RemoteEditSessionStore.swift */,
 				04F953F7F5F4706BD65DD16C /* TransferQueueViewModel.swift */,
 				7A85ACD689F14702D0EF4553 /* UpdateCheckViewModel.swift */,
 			);
@@ -829,6 +832,7 @@
 				828AAC6BFE8A9F87DF1A1DEE /* QuickLookPresenter.swift in Sources */,
 				981FF0E9AE91E4FDD492FB35 /* ReleaseCodeSignatureVerifier.swift in Sources */,
 				3B760719460A1B78D1DC57F7 /* RemoteBridging.swift in Sources */,
+				FFEF7BF901B6CBBE6982AD33 /* RemoteEditSessionStore.swift in Sources */,
 				F895BC47AD111DEC0EFEADE3 /* RemotePaneSheets.swift in Sources */,
 				F928696ECA04334C09CC53BE /* RemotePaneView.swift in Sources */,
 				748DA275DA31A9BA1F6053F4 /* RemotePath.swift in Sources */,
