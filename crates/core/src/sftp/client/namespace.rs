@@ -25,7 +25,7 @@ impl<'a> SftpClient<'a> {
     /// When `recursive` is `false`, a non-empty directory fails with
     /// [`SftpError::DirectoryNotEmpty`]. When `recursive` is `true`, children
     /// are removed depth-first (files first, directories last), respecting the
-    /// configured [`DirectoryWalkLimits`] (depth / file count / byte budget).
+    /// configured [`crate::config::DirectoryWalkLimits`] (depth / file count / byte budget).
     ///
     /// Returns the total number of entries removed. On a limit or I/O error the
     /// previously removed entries stay removed, but the count is not returned;
