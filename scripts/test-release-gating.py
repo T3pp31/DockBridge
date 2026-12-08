@@ -70,7 +70,7 @@ class ReleaseGatingTests(unittest.TestCase):
 
     def test_test_job_runs_rust_and_macos_suites(self):
         test_job = self.release["test"]
-        self.assertIn("run: cargo test --workspace --all-targets", test_job)
+        self.assertIn("run: cargo xtask verify quick", test_job)
         self.assertIn(f"uses: {MACOS_TEST_ACTION_REF}", test_job)
         self.assertIn("run: python3 scripts/test-release-gating.py", test_job)
         self.assertIn("build-for-testing", self.action)
@@ -169,9 +169,7 @@ class ReleaseGatingTests(unittest.TestCase):
         # suite. Compare the exact step definitions so drift fails offline CI.
         for step_name in (
             "Install Rust toolchain",
-            "Check formatting",
-            "Clippy",
-            "Test workspace (all targets)",
+            "Verify quick Rust checks",
             "Test vendored SFTP crate and hardened CLI feature",
         ):
             with self.subTest(step=step_name):

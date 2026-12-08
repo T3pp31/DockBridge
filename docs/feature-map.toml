@@ -1,6 +1,14 @@
 # Machine-readable feature inventory. Validate with:
 # cargo xtask feature-map --check
 
+[verification.rust]
+description = "Linux/CI上で実行するRust workspace検証"
+command = "cargo test --workspace --all-targets --locked"
+
+[verification.macos]
+description = "macOS Xcodeテスト検証"
+command = "xcodebuild -scheme DockBridge -destination 'platform=macOS' build-for-testing && xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"
+
 [[feature]]
 id = "connection-profiles"
 name = "接続プロファイル管理"
@@ -10,7 +18,7 @@ implementation = [
   "apps/macos/DockBridge/ViewModels/ConnectionListViewModel.swift",
   "apps/macos/DockBridge/Services/ConnectionStore.swift",
 ]
-verification = ["xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"]
+verification = ["macos"]
 test_ids = [
   "testSaveDeletesPasswordWhenSwitchingToPrivateKey",
   "testDeleteUpdatesListAndSelectionWhenTrustRemovalFails",
@@ -25,7 +33,7 @@ implementation = [
   "apps/macos/DockBridge/Models/SSHConfigParser.swift",
   "apps/macos/DockBridge/ViewModels/ConnectionListViewModel.swift",
 ]
-verification = ["xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"]
+verification = ["macos"]
 test_ids = [
   "testParsesBasicHost",
   "testImportSSHConfigDeduplicatesAliasesCaseInsensitively",
@@ -41,10 +49,7 @@ implementation = [
   "crates/core/src/security/known_hosts.rs",
   "crates/core/src/ssh/session.rs",
 ]
-verification = [
-  "cargo test --workspace --all-targets --locked",
-  "xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building",
-]
+verification = ["rust", "macos"]
 test_ids = [
   "accept_host_key_replaces_mismatched_fingerprint",
   "testHostKeyPromptShowsChallengeAndAcceptReturnsTrue",
@@ -60,10 +65,7 @@ implementation = [
   "crates/core/src/ssh/session.rs",
   "crates/uniffi/src/lib.rs",
 ]
-verification = [
-  "cargo test --workspace --all-targets --locked",
-  "xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building",
-]
+verification = ["rust", "macos"]
 test_ids = [
   "rsa_host_key_handshake_and_sftp_session_succeed",
   "testFailedNewConnectionRestoresPreviousActiveSession",
@@ -79,7 +81,7 @@ implementation = [
   "apps/macos/DockBridge/Services/RemoteSession.swift",
   "crates/uniffi/src/lib.rs",
 ]
-verification = ["xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"]
+verification = ["macos"]
 test_ids = [
   "testDisconnectActiveSessionFallsBackToMostRecentRemainingSession",
   "testDisconnectInactiveSessionDoesNotChangeActiveSession",
@@ -94,10 +96,7 @@ implementation = [
   "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
   "crates/core/src/sftp/client.rs",
 ]
-verification = [
-  "cargo test --workspace --all-targets --locked",
-  "xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building",
-]
+verification = ["rust", "macos"]
 test_ids = [
   "testReloadRemoteShowsDotFilesWhenSettingIsOn",
   "testRemoteParentEntryRemainsVisibleWhenHiddenFilesAreOff",
@@ -112,7 +111,7 @@ implementation = [
   "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
   "apps/macos/DockBridge/Models/LocalFileItem.swift",
 ]
-verification = ["xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"]
+verification = ["macos"]
 test_ids = [
   "testCommitLocalMkdirCreatesDirectoryInCurrentLocalPath",
   "testCommitLocalRenameRenamesItemAndUpdatesSelection",
@@ -128,7 +127,7 @@ implementation = [
   "crates/core/src/sftp/client.rs",
   "crates/core/src/transfer/manager.rs",
 ]
-verification = ["cargo test --workspace --all-targets --locked"]
+verification = ["rust"]
 test_ids = [
   "pipelined_upload_depth1_completes_without_deadlock",
   "pipelined_download_depth1_completes_without_deadlock",
@@ -143,10 +142,7 @@ implementation = [
   "apps/macos/DockBridge/ViewModels/TransferQueueViewModel.swift",
   "crates/core/src/transfer/manager.rs",
 ]
-verification = [
-  "cargo test --workspace --all-targets --locked",
-  "xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building",
-]
+verification = ["rust", "macos"]
 test_ids = [
   "testCancelInProgressLargeFileUpload",
   "testPollingBacksOffWhenIdleAndUsesOneSecondForPendingAndInProgress",
@@ -161,7 +157,7 @@ implementation = [
   "apps/macos/DockBridge/Models/FileDropValidation.swift",
   "apps/macos/DockBridge/UI/DropOperationSync.swift",
 ]
-verification = ["xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"]
+verification = ["macos"]
 test_ids = [
   "testOverwriteAskConfirmationPassesReplacePolicy",
   "testUploadToWritableRemoteDirectoryAcceptsDrop",
@@ -173,7 +169,7 @@ name = "外部アプリでのリモート編集"
 user_goal = "リモートファイルをローカルアプリで開き、保存内容を自動でアップロードする"
 entry_points = ["apps/macos/DockBridge/Views/Main/RemotePaneView.swift"]
 implementation = ["apps/macos/DockBridge/ViewModels/MainViewModel.swift"]
-verification = ["xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"]
+verification = ["macos"]
 test_ids = [
   "testRemoteEditChangeUploadsWithReplaceAndReturnsToWatching",
   "testCleanupDeletesCleanLeftoversButPreservesUnsyncedEdits",
@@ -188,7 +184,7 @@ implementation = [
   "apps/macos/DockBridge/Services/PathBookmarkStore.swift",
   "apps/macos/DockBridge/Models/PathNavigationHistory.swift",
 ]
-verification = ["xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"]
+verification = ["macos"]
 test_ids = [
   "testAddAndFilterBookmarksByPaneAndProfile",
   "testNavigateRecordsBackStack",
@@ -204,10 +200,7 @@ implementation = [
   "apps/macos/DockBridge/Models/AppConfig.swift",
   "crates/core/src/config.rs",
 ]
-verification = [
-  "cargo test --workspace --all-targets --locked",
-  "xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building",
-]
+verification = ["rust", "macos"]
 test_ids = [
   "testLoadConfigClampsUploadPipelineDepthToSupportedRange",
   "testEncodedConfigRoundTripPreservesEveryNonDefaultField",
@@ -223,7 +216,7 @@ implementation = [
   "apps/macos/DockBridge/Services/ProfileEncryptionService.swift",
   "apps/macos/DockBridge/Models/SensitiveString.swift",
 ]
-verification = ["xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"]
+verification = ["macos"]
 test_ids = [
   "testSaveLoadDeletePassword",
   "testEncryptDecryptRoundTrip",
@@ -240,7 +233,7 @@ implementation = [
   "apps/macos/DockBridge/Services/AppUpdateDownloadService.swift",
   "apps/macos/DockBridge/Services/ReleaseCodeSignatureVerifier.swift",
 ]
-verification = ["xcodebuild -scheme DockBridge -destination 'platform=macOS' test-without-building"]
+verification = ["macos"]
 test_ids = [
   "testCheckOnLaunchPresentsWithoutHostKeyPrompt",
   "testDownloadVerifyAndRevealRejectsChecksumMismatch",

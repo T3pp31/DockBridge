@@ -71,11 +71,8 @@ jobs:
           # cache key (version-pinned) remains authoritative.
           cache-bin: false
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Verify feature map
-        run: cargo xtask feature-map --check
+      - name: Verify quick Rust checks
+        run: cargo xtask verify quick
 
       - name: Shellcheck scripts
         run: |
@@ -156,12 +153,6 @@ jobs:
             exit 1
           fi
           echo "version=$cargo_version"
-
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: Test workspace (all targets)
-        run: cargo test --workspace --all-targets
 
       - name: Test vendored SFTP crate and hardened CLI feature
         run: |

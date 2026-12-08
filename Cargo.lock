@@ -817,16 +817,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dockbridge-fixture"
-version = "0.1.6"
-dependencies = [
- "dockbridge-core",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "dockbridge-uniffi"
 version = "0.1.6"
 dependencies = [
@@ -3333,6 +3323,7 @@ version = "0.1.6"
 dependencies = [
  "clap",
  "serde",
+ "tempfile",
  "toml",
 ]
 

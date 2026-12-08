@@ -1072,6 +1072,28 @@ mod tests {
 
                 prop_assert!(ensure_remote_path_within_root(&root, &child).is_ok());
             }
+
+            #[test]
+            fn sibling_paths_with_shared_prefix_are_rejected(
+                root_segments in prop::collection::vec("[A-Za-z0-9_-]{1,16}", 1..5),
+                sibling_suffix in "[A-Za-z0-9_-]{1,16}",
+            ) {
+                let root = format!("/{}", root_segments.join("/"));
+                let sibling = format!("{root}{sibling_suffix}");
+
+                prop_assert!(ensure_remote_path_within_root(&root, &sibling).is_err());
+            }
+
+            #[test]
+            fn unrelated_absolute_paths_are_rejected(
+                root_suffix in "[A-Za-z0-9_-]{1,16}",
+                outside_suffix in "[A-Za-z0-9_-]{1,16}",
+            ) {
+                let root = format!("/root_{root_suffix}");
+                let outside = format!("/outside_{outside_suffix}");
+
+                prop_assert!(ensure_remote_path_within_root(&root, &outside).is_err());
+            }
         }
     }
 

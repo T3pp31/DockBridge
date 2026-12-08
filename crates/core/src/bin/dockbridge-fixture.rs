@@ -1,7 +1,10 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-use dockbridge_core::sftp::test_server::TestSftpServer;
+use dockbridge_core::sftp::test_server::{
+    TestSftpServer, TEST_DOWNLOAD_REMOTE_PATH, TEST_PASSWORD, TEST_UPLOAD_REMOTE_PATH,
+    TEST_USERNAME,
+};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -21,11 +24,11 @@ impl SftpFixtureDescription {
         Self {
             host: server.addr.ip().to_string(),
             port: server.addr.port(),
-            username: "test",
-            password: "test",
+            username: TEST_USERNAME,
+            password: TEST_PASSWORD,
             local_root: server.root.clone(),
-            upload_remote_path: "/upload",
-            download_remote_path: "/download",
+            upload_remote_path: TEST_UPLOAD_REMOTE_PATH,
+            download_remote_path: TEST_DOWNLOAD_REMOTE_PATH,
             known_hosts_path: server.known_hosts_path(),
         }
     }
@@ -70,7 +73,9 @@ mod tests {
         assert_eq!(description.host, "127.0.0.1");
         assert_ne!(description.port, 0);
         assert!(description.local_root.is_absolute());
-        assert!(json.contains("\"username\":\"test\""));
-        assert!(json.contains("\"upload_remote_path\":\"/upload\""));
+        assert!(json.contains(&format!("\"username\":\"{TEST_USERNAME}\"")));
+        assert!(json.contains(&format!(
+            "\"upload_remote_path\":\"{TEST_UPLOAD_REMOTE_PATH}\""
+        )));
     }
 }

@@ -9,6 +9,11 @@ description = "DockBridge SSH/SFTP core library"
 [lints]
 workspace = true
 
+[[bin]]
+name = "dockbridge-fixture"
+path = "src/bin/dockbridge-fixture.rs"
+required-features = ["test-support"]
+
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
