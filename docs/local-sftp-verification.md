@@ -1,6 +1,4 @@
-# Linux VM Manual SFTP Demo (`sshd`)
-
-Linux クラウド VM（Docker 未導入環境）で `dockbridge` CLI をローカル OpenSSH SFTP サーバに対して手動検証する手順です。
+# Local SFTP verification
 
 ### Running the CLI against a real SFTP server (hello-world)
 
@@ -49,6 +47,16 @@ Use a disposable environment; stop the demo daemon after testing with
 `sudo kill "$(cat /tmp/sftpdemo/sshd.pid)"`, then remove the dedicated account
 with `sudo userdel --remove dockbridge-demo` and delete `/tmp/sftpdemo`.
 
+### Disposable in-process fixture
+
+For Rust CLI smoke tests that do not need OpenSSH-specific authentication or host-key behavior, run:
+
+```bash
+cargo xtask fixture sftp
+```
+
+The command prints one line of JSON containing the loopback host, port, disposable local root, credential values accepted by the fixture, upload/download remote paths, and the fixture's isolated known-hosts path. Keep the process running while using the fixture and stop it with Ctrl-C. This fixture accepts the printed test credentials without modelling real server authentication, so use the OpenSSH procedure above for auth, host-key, or server-compatibility verification.
+
 Optional private-key authentication: the setup above only provisions password authentication.
 Before using this example, authorize your public key for the account and set `KEY_PASSPHRASE`
 to your encrypted private key's passphrase in the **same shell invocation** as the command below.
@@ -69,9 +77,15 @@ Non-obvious gotchas discovered during setup:
 
 - The CLI config TOML uses `#[serde(default, deny_unknown_fields)]` on `AppConfig`, so a partial
   config (with only the keys you want to set) loads with defaults for the rest, and a typo'd key
-  name fails loudly instead of being silently ignored. Point `known_hosts_path` at a writable temp
-  file and set `merge_openssh_known_hosts_on_connect = false` to avoid touching `~/.ssh/known_hosts`.
+  name fails loudly instead of being silently ignored. When a field is omitted, the default comes
+  from `AppConfig::default()` (including `known_hosts_path` → `~/.dockbridge/known_hosts.json`),
+  never an empty path.
+  Point `known_hosts_path` at a writable temp file and set
+  `merge_openssh_known_hosts_on_connect = false` to avoid touching `~/.ssh/known_hosts`.
 - Remote paths resolve **absolute from `/`**, not the login home. Use full paths like
-  `/home/dockbridge-demo/upload/hello.txt`.
-- Uploads are atomic (`.dockbridge-<hex>.partial` + rename). Default overwrite policy is `Replace`;
-  use `TransferOverwritePolicy::FailIfExists` to reject existing destinations.
+  `/home/dockbridge-demo/upload/hello.txt` (a bare `upload/hello.txt` becomes `/upload/...` and fails).
+- Uploads are atomic: the CLI writes a random `.dockbridge-<hex>.partial` file with exclusive
+  create (`create_new` + `O_NOFOLLOW` on Unix) and renames it onto the target on success.
+  The default overwrite policy is `Replace`, which deletes an existing remote destination before
+  rename when needed. Use `TransferOverwritePolicy::FailIfExists` to reject transfers whose
+  destination already exists.

@@ -58,6 +58,37 @@ class VerifyCliTests(unittest.TestCase):
             ],
         )
 
+    def test_rust_checks_delegate_standard_gate_to_xtask(self) -> None:
+        calls = []
+        original_resolve_cargo = MODULE._resolve_cargo
+        original_resolve_tool = MODULE._resolve_tool
+        original_run_cmd = MODULE._run_cmd
+
+        def fake_run_cmd(name, group, command, cwd=REPO_ROOT, env=None):
+            calls.append((name, command))
+            return MODULE.CheckResult(name, group, "pass", 0, command)
+
+        try:
+            MODULE._resolve_cargo = lambda: "cargo"
+            MODULE._resolve_tool = lambda name, extra_paths=(): None
+            MODULE._run_cmd = fake_run_cmd
+            results = MODULE.run_rust_checks(repo_root=REPO_ROOT)
+        finally:
+            MODULE._resolve_cargo = original_resolve_cargo
+            MODULE._resolve_tool = original_resolve_tool
+            MODULE._run_cmd = original_run_cmd
+
+        names = [name for name, _ in calls]
+        self.assertIn("cargo-xtask-verify-quick", names)
+        self.assertEqual(
+            dict(calls)["cargo-xtask-verify-quick"],
+            ["cargo", "xtask", "verify", "quick"],
+        )
+        self.assertNotIn("cargo-fmt", names)
+        self.assertNotIn("cargo-clippy", names)
+        self.assertNotIn("cargo-test", names)
+        self.assertTrue(any(result.name == "cargo-deny" and result.status == "skip" for result in results))
+
     def test_json_mode_outputs_valid_json(self) -> None:
         proc = subprocess.run(
             [sys.executable, "-B", str(SCRIPT_PATH), "--swift", "--json"],

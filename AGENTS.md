@@ -1,43 +1,54 @@
 # AGENTS.md
 
-DockBridge is a macOS-native SFTP client split into two layers:
+## Environment boundaries
 
-- **Rust workspace** (`crates/core`, `crates/uniffi`, `crates/cli`): SSH/SFTP engine, UniFFI bridge, and CLI. Builds and tests on both Linux and macOS.
-- **macOS SwiftUI app** (`apps/macos`): requires macOS 15+ and Xcode 16+ (out of scope on Linux VMs).
+DockBridge is a macOS-native SFTP client with two parts:
 
-Architectural constraints, layer boundaries, unsafe API encapsulation, and comment policies are enforced mechanically by linters and CI guards rather than prose.
+- **Rust workspace** (`crates/core`, `crates/uniffi`, `crates/cli`) — the only part that builds and runs on the Linux cloud VM.
+- **Swift macOS app** (`apps/macos`) — requires macOS + Xcode 16+, so it cannot be built or tested on the Linux VM. Use the required macOS CI job for Swift compile and XCTest verification.
 
-## Verification
+## Deterministic verification
 
-Run the unified low-token verification CLI first after any change:
+Use xtask as the canonical Rust and Feature Map verification entry point:
 
-- Fast static guards & Python test suites: `python3 -B scripts/verify.py --fast`
-- Rust checks (format, clippy, tests, cargo-deny): `python3 -B scripts/verify.py --rust`
-- Swift syntax & SwiftLint: `python3 -B scripts/verify.py --swift` (add `--xcodebuild` on macOS)
-- E2E scripts (requires Docker): `python3 -B scripts/verify.py --e2e`
+```bash
+cargo xtask verify quick
+cargo xtask feature-map --check
+```
 
-Direct Rust commands (matching `.github/workflows/ci.yml`):
+Use the low-token Python CLI for cross-language static guards and macOS/E2E orchestration:
 
-- Format: `cargo fmt --all -- --check`
-- Lint: `cargo clippy --workspace --all-targets -- -D warnings`
-- Tests: `cargo test --workspace --all-targets` (CI runs `cargo test --workspace --all-targets`)
-- Build: `cargo build --workspace`
+```bash
+python3 -B scripts/verify.py --fast
+python3 -B scripts/verify.py --swift
+python3 -B scripts/verify.py --swift --xcodebuild  # on macOS
+python3 -B scripts/verify.py --e2e                # requires Docker
+```
 
-## Key References
+`python3 -B scripts/verify.py --rust` delegates the standard Rust gate to xtask quick and adds repository-specific hardened-feature, vendored-fork, and supply-chain checks. Do not manually reconstruct overlapping fmt/Clippy/test command sequences.
+
+When a change alters generated artifacts, regenerate and commit the generated output instead of editing it by hand. Feature or user-facing behavior changes must keep `docs/feature-map.toml` and its verification commands current, then regenerate `docs/feature-map.md` with `cargo xtask feature-map --markdown docs/feature-map.md`.
+
+## Generated artifact synchronization
+
+- After adding/removing Swift files under `apps/macos/DockBridge`, run `cd apps/macos && xcodegen generate`.
+- After changing `crates/uniffi` exports, regenerate bindings with `./scripts/generate-uniffi.sh`.
+- After changing `ConnectionStatus`, `TransferStatus`, or `RemoteEditSession.State`, update `scripts/generate-state-charts.py` and run `python3 -B scripts/generate-state-charts.py`.
+
+## Local SFTP verification
+
+Run `cargo xtask fixture sftp` only when a long-running loopback disposable server is needed and OpenSSH-specific auth behavior is not required; stop it with Ctrl-C after verification. Use only disposable local fixtures and credentials. Do not read, overwrite, or delete the developer's normal `known_hosts` store. The detailed OpenSSH fixture procedure and operational caveats are in `docs/local-sftp-verification.md`.
+
+## Key references
 
 - Architecture & dependency boundaries: [docs/architecture.md](docs/architecture.md)
-- User-facing Feature Map & shared vocabulary: [docs/feature-map.md](docs/feature-map.md)
+- User-facing Feature Map: [docs/feature-map.md](docs/feature-map.md)
 - Source-synced state charts: [docs/state-charts.md](docs/state-charts.md)
 - Security model & release signing: [docs/security.md](docs/security.md)
-- Linux VM manual OpenSSH SFTP demo: [docs/dev-linux-sftp-demo.md](docs/dev-linux-sftp-demo.md)
 
-## Human-Judgment Guidelines
+## Human-judgment guidelines
 
 Only rules that static tools cannot decide belong here:
 
-1. **Fix root causes, not guardrails**: Do not silence Clippy, SwiftLint, `check-swift-patterns.py`, `check-rust-boundaries.py`, or `check-comments.py` by relaxing configs or adding ad-hoc comments. When a non-doc comment is genuinely necessary, prefix it with `INVARIANT:`, `SECURITY:`, or `SAFETY:`, or link an issue (`#123`).
-2. **Keep generated artifacts in sync**:
-   - After adding/removing Swift files under `apps/macos/DockBridge`, run `cd apps/macos && xcodegen generate`.
-   - After changing `crates/uniffi` exports, regenerate bindings with `./scripts/generate-uniffi.sh`.
-   - After changing `ConnectionStatus`, `TransferStatus`, or `RemoteEditSession.State`, update `scripts/generate-state-charts.py` and run `python3 -B scripts/generate-state-charts.py`.
-3. **Security boundaries**: Never weaken host-key verification, path-traversal checks, symlink handling, or credential redaction to make a test or demo pass.
+1. **Fix root causes, not guardrails**: Do not silence Clippy, SwiftLint, `check-architecture.py`, `check-swift-patterns.py`, `check-rust-boundaries.py`, or `check-comments.py` by relaxing configs or adding ad-hoc comments. When a non-doc comment is genuinely necessary, prefix it with `INVARIANT:`, `SECURITY:`, or `SAFETY:`, or link an issue (`#123`).
+2. **Security boundaries**: Never weaken host-key verification, path-traversal checks, symlink handling, or credential redaction to make a test or demo pass.

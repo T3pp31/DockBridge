@@ -3,7 +3,7 @@
 
 Provides a single deterministic entry point for both AI agents and developers:
   python3 -B scripts/verify.py --fast       # static guards + all Python test suites (default)
-  python3 -B scripts/verify.py --rust       # cargo fmt, clippy, test, cargo-deny
+  python3 -B scripts/verify.py --rust       # xtask quick + hardened feature/supply-chain checks
   python3 -B scripts/verify.py --swift      # swiftc -parse, swiftlint, xcodegen diff
   python3 -B scripts/verify.py --e2e        # e2e-verify.sh + verify-transfer-cancel.sh
   python3 -B scripts/verify.py --all        # --fast + --rust + --swift
@@ -180,9 +180,7 @@ def run_rust_checks(repo_root: Path = REPO_ROOT) -> list[CheckResult]:
     py = _resolve_python()
     steps = [
         ("vendored-sftp-fork", [py, "-B", "scripts/verify-vendored-sftp-fork.py"]),
-        ("cargo-fmt", [cargo, "fmt", "--all", "--", "--check"]),
-        ("cargo-clippy", [cargo, "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]),
-        ("cargo-test", [cargo, "test", "--workspace", "--all-targets"]),
+        ("cargo-xtask-verify-quick", [cargo, "xtask", "verify", "quick"]),
         ("cargo-test-hardened-cli", [cargo, "test", "-p", "dockbridge-cli", "--features", "disable-cli-password"]),
     ]
     results = [_run_cmd(name, "rust", cmd, cwd=repo_root) for name, cmd in steps]
@@ -337,7 +335,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Unified low-token verification CLI for DockBridge."
     )
     parser.add_argument("--fast", action="store_true", help="Run static guards and Python test suites (default).")
-    parser.add_argument("--rust", action="store_true", help="Run Rust fmt, clippy, tests, and cargo-deny.")
+    parser.add_argument("--rust", action="store_true", help="Run xtask quick plus hardened-feature and cargo-deny checks.")
     parser.add_argument("--swift", action="store_true", help="Run Swift syntax parse and SwiftLint.")
     parser.add_argument("--xcodebuild", action="store_true", help="Include xcodebuild test in --swift.")
     parser.add_argument("--e2e", action="store_true", help="Run E2E verification shell scripts.")

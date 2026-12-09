@@ -28,7 +28,7 @@ class MacOSRustCITests(unittest.TestCase):
         self.assertIsNotNone(step, "macOS must explicitly run Rust tests")
         # Require a direct, unconditional host command: no --no-run, filters,
         # cross-compilation target, continue-on-error, or shell failure masking.
-        self.assertEqual(step.group(1).strip(), "run: cargo test --workspace --all-targets")
+        self.assertEqual(step.group(1).strip(), "run: cargo test --workspace --all-targets --locked")
         self.command = step.group(1).strip().removeprefix("run: ")
 
     def test_runs_on_macos_after_rust_setup_and_builds_before_swift(self):
@@ -52,7 +52,7 @@ class MacOSRustCITests(unittest.TestCase):
                     env={"PATH": "", "CARGO_TEST_EXIT": str(code)},
                     capture_output=True, text=True, timeout=5,
                 )
-                self.assertEqual(result.stdout.splitlines(), ["test", "--workspace", "--all-targets"])
+                self.assertEqual(result.stdout.splitlines(), ["test", "--workspace", "--all-targets", "--locked"])
                 self.assertEqual(result.returncode, code, result.stderr)
 
 

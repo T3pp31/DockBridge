@@ -127,7 +127,12 @@ def check(root: pathlib.Path) -> list[str]:
     core_src = root / "crates/core/src"
     if core_src.is_dir():
         for path in sorted(core_src.rglob("*.rs")):
-            if path.name in ("tests.rs", "test_server.rs") or "tests" in path.parts:
+            source_relative = path.relative_to(core_src)
+            if (
+                source_relative.parts[0] == "bin"
+                or path.name in ("tests.rs", "test_server.rs")
+                or "tests" in path.parts
+            ):
                 continue
             relative = path.relative_to(root).as_posix()
             prod = strip_comments_and_strings(strip_test_module(path.read_text(encoding="utf-8")))

@@ -50,6 +50,17 @@ class RustBoundaryGuardTests(unittest.TestCase):
             self.assertIn("no_process_exit_in_core", result.stdout)
             self.assertIn("2 violation(s)", result.stderr)
 
+    def test_core_binary_targets_are_not_library_boundary_violations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            src = root / "crates/core/src/bin/fixture.rs"
+            src.parent.mkdir(parents=True)
+            src.write_text(
+                'fn main() {\n    println!("machine-readable fixture output");\n    std::process::exit(0);\n}\n'
+            )
+            result = self.run_guard(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
