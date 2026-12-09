@@ -16,7 +16,7 @@ use crate::sftp::{
     WalkLocalDirectoryOptions,
 };
 use crate::ssh::SshSession;
-use crate::transfer::TransferOverwritePolicy;
+use crate::transfer_overwrite::TransferOverwritePolicy;
 
 /// Direction of a file transfer task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

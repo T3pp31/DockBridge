@@ -6,6 +6,7 @@ pub mod security;
 pub mod sftp;
 pub mod ssh;
 pub mod transfer;
+pub mod transfer_overwrite;
 
 pub use config::{
     clamp_transfer_chunk_size, ensure_known_hosts_parent, expand_tilde, u64_to_usize_or_invalid,
@@ -31,7 +32,5 @@ pub use ssh::{
     ConnectionProfile, HostKeyPrompt, KbdInteractivePrompt, PrivateKeyAlgorithm, SecretPassword,
     SshSession,
 };
-pub use transfer::{
-    BatchResult, TransferDirection, TransferManager, TransferOverwritePolicy, TransferStatus,
-    TransferTask,
-};
+pub use transfer::{BatchResult, TransferDirection, TransferManager, TransferStatus, TransferTask};
+pub use transfer_overwrite::TransferOverwritePolicy;
