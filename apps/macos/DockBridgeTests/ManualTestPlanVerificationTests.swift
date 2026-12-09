@@ -416,7 +416,7 @@ final class ManualTestPlanVerificationTests: XCTestCase {
         )
     }
 
-    /// Trusts Docker E2E host keys up front so connect never blocks on `DropOperationSync`.
+    /// Trusts Docker E2E host keys up front so connect does not present a host-key prompt.
     private static func seedTrustedE2EHostKeys(for store: HostKeyStore) throws {
         // Issue #839 F13: once isDockerE2EAvailable() passes, keyscan/fingerprint
         // errors must fail the test rather than silently skipping.

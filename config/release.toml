@@ -25,6 +25,9 @@ cyclonedx_spec_version = "1.5"
 xcode_version = "16.4"
 xcodegen_version = "2.45.4"
 xcodegen_sha256 = "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef"
+# Swift source safety lint. CI verifies the Linux archive before use.
+swiftlint_version = "0.62.2"
+swiftlint_linux_sha256 = "d44e21c234cded72e1735abb32e8c641fadaf60270ef49ea6abf979a47a31deb"
 
 [verification]
 # Manual offline-launch verification in scripts/verify-update-popup.sh.
