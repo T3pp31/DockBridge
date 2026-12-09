@@ -136,8 +136,9 @@ struct TestServerSettings {
 }
 
 struct AcceptAllPrompt;
+#[async_trait::async_trait]
 impl HostKeyPrompt for AcceptAllPrompt {
-    fn prompt_unknown_host(&self, _: &str, _: u16, _: &str) -> bool {
+    async fn prompt_unknown_host(&self, _: &str, _: u16, _: &str) -> bool {
         true
     }
 }
