@@ -161,9 +161,7 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         var disconnectError: Error?
         if let client, let rustSessionId = session.sessionId {
             do {
-                try await rustBridgeActor.runBlocking {
-                    try client.disconnect(sessionId: rustSessionId)
-                }
+                try await client.disconnect(sessionId: rustSessionId)
             } catch {
                 disconnectError = error
             }
@@ -175,8 +173,8 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
     }
 
     func getInitialDirectory() async throws -> String {
-        try await runOnBridge { client, sessionId in
-            try client.getInitialDirectory(sessionId: sessionId)
+        try await runOnBridgeAsync { client, sessionId in
+            try await client.getInitialDirectory(sessionId: sessionId)
         }
     }
 
@@ -189,13 +187,11 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
     func firstExistingHomeDirectoryCandidate(for username: String) async -> String? {
         guard let client, let rustSessionId = activeSession?.sessionId, isConnected else { return nil }
         for candidate in Self.homeDirectoryCandidates(for: username) {
-            let isDirectory = await rustBridgeActor.runBlocking {
-                (try? client.stat(
-                    sessionId: rustSessionId,
-                    path: candidate,
-                    followSymlinks: true
-                ))?.isDirectory == true
-            }
+            let isDirectory = (try? await client.stat(
+                sessionId: rustSessionId,
+                path: candidate,
+                followSymlinks: true
+            ))?.isDirectory == true
             if isDirectory {
                 return candidate
             }
@@ -209,8 +205,8 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         overwritePolicy: ResolvedTransferOverwritePolicy
     ) async throws {
         let rustOverwritePolicy = overwritePolicy.rustRecord
-        try await runOnBridge { client, sessionId in
-            try client.uploadEntry(
+        try await runOnBridgeAsync { client, sessionId in
+            try await client.uploadEntry(
                 sessionId: sessionId,
                 localPath: localPath,
                 remoteDirectory: remoteDirectory,
@@ -225,8 +221,8 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         overwritePolicy: ResolvedTransferOverwritePolicy
     ) async throws {
         let rustOverwritePolicy = overwritePolicy.rustRecord
-        try await runOnBridge { client, sessionId in
-            try client.downloadEntry(
+        try await runOnBridgeAsync { client, sessionId in
+            try await client.downloadEntry(
                 sessionId: sessionId,
                 remotePath: remotePath,
                 localDirectory: localDirectory,
@@ -236,14 +232,14 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
     }
 
     func deleteRemote(path: String) async throws {
-        try await runOnBridge { client, sessionId in
-            try client.delete(sessionId: sessionId, remotePath: path)
+        try await runOnBridgeAsync { client, sessionId in
+            try await client.delete(sessionId: sessionId, remotePath: path)
         }
     }
 
     func renameRemote(from: String, to: String) async throws {
-        try await runOnBridge { client, sessionId in
-            try client.rename(sessionId: sessionId, from: from, to: to)
+        try await runOnBridgeAsync { client, sessionId in
+            try await client.rename(sessionId: sessionId, from: from, to: to)
         }
     }
 
@@ -252,14 +248,14 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
     /// rejects a destination created in the meantime instead of silently
     /// overwriting it (issue #1155).
     func renameRemoteNoOverwrite(from: String, to: String) async throws {
-        try await runOnBridge { client, sessionId in
-            try client.renameNoOverwrite(sessionId: sessionId, from: from, to: to)
+        try await runOnBridgeAsync { client, sessionId in
+            try await client.renameNoOverwrite(sessionId: sessionId, from: from, to: to)
         }
     }
 
     func mkdirRemote(path: String) async throws {
-        try await runOnBridge { client, sessionId in
-            try client.createDirectory(sessionId: sessionId, remotePath: path)
+        try await runOnBridgeAsync { client, sessionId in
+            try await client.createDirectory(sessionId: sessionId, remotePath: path)
         }
     }
 
@@ -292,8 +288,8 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
     }
 
     func retryTransfer(taskId: UInt64) async throws {
-        try await runOnBridge { client, sessionId in
-            try client.retryTransfer(sessionId: sessionId, taskId: taskId)
+        try await runOnBridgeAsync { client, sessionId in
+            try await client.retryTransfer(sessionId: sessionId, taskId: taskId)
         }
     }
 
@@ -307,14 +303,8 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
 
     // MARK: - HostKeyHandler
 
-    nonisolated func promptUnknownHost(challenge: HostKeyChallenge) -> Bool {
-        do {
-            return try DropOperationSync.run { @MainActor in
-                await self.awaitHostKeyDecision(for: challenge)
-            }
-        } catch {
-            return false
-        }
+    nonisolated func promptUnknownHost(challenge: HostKeyChallenge) async -> Bool {
+        await awaitHostKeyDecision(for: challenge)
     }
 
     @MainActor
@@ -372,18 +362,12 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         name: String,
         instructions: String,
         prompts: [KbdInteractivePromptRecord]
-    ) -> [String?] {
-        do {
-            return try DropOperationSync.run { @MainActor in
-                await self.awaitKbdInteractiveAnswers(
-                    name: name,
-                    instructions: instructions,
-                    prompts: prompts
-                )
-            }
-        } catch {
-            return prompts.map { _ in nil }
-        }
+    ) async -> [String?] {
+        await awaitKbdInteractiveAnswers(
+            name: name,
+            instructions: instructions,
+            prompts: prompts
+        )
     }
 
     func respondToKbdInteractiveChallenge(_ answers: [String?]?) {
@@ -496,13 +480,11 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         }
 
         for candidate in Self.homeDirectoryCandidates(for: username) {
-            let isDirectory = await rustBridgeActor.runBlocking {
-                (try? client.stat(
-                    sessionId: sessionId,
-                    path: candidate,
-                    followSymlinks: true
-                ))?.isDirectory == true
-            }
+            let isDirectory = (try? await client.stat(
+                sessionId: sessionId,
+                path: candidate,
+                followSymlinks: true
+            ))?.isDirectory == true
             if isDirectory {
                 return candidate
             }
@@ -600,16 +582,10 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
             var record = profile.toRecord(password: password, passphrase: passphrase)
             defer { record.clearCredentials() }
 
-            let newSessionId = try await rustBridgeActor.runBlocking { [record] in
-                var detachedRecord = record
-                defer { detachedRecord.clearCredentials() }
-                return try client.connect(profile: detachedRecord)
-            }
+            let newSessionId = try await client.connect(profile: record)
             newSessionIdForCatch = newSessionId
 
-            let rawInitialDirectory = try await rustBridgeActor.runBlocking {
-                try client.getInitialDirectory(sessionId: newSessionId)
-            }
+            let rawInitialDirectory = try await client.getInitialDirectory(sessionId: newSessionId)
 
             let resolvedDirectory = try await resolveWorkingDirectory(
                 rawInitialDirectory,
@@ -631,9 +607,7 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
             return session
         } catch {
             if let pendingSessionId = newSessionIdForCatch {
-                _ = try? await rustBridgeActor.runBlocking {
-                    try client.disconnect(sessionId: pendingSessionId)
-                }
+                _ = try? await client.disconnect(sessionId: pendingSessionId)
             }
             removeSession(session, fallbackSessionID: previousActiveSessionID)
             throw error

@@ -2953,6 +2953,22 @@
         }
       }
     },
+    "The saved folder access bookmark is unavailable. Add the bookmark again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The saved folder access bookmark is unavailable. Add the bookmark again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存されたフォルダアクセス用ブックマークを利用できません。ブックマークをもう一度追加してください。"
+          }
+        }
+      }
+    },
     "Rust client is not initialized.": {
       "localizations": {
         "en": {
