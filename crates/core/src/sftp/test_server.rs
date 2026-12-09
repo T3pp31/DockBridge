@@ -108,6 +108,11 @@ pub struct FailureConfig {
     pub hang_write: AtomicBool,
     /// Notifies a single blocked WRITE handler to stop hanging and reply.
     pub write_unhang: tokio::sync::Notify,
+    /// When `true`, CLOSE requests are received but not acknowledged until
+    /// [`close_unhang`](Self::close_unhang) is notified.
+    pub hang_close: AtomicBool,
+    /// Notifies a single blocked CLOSE handler to stop hanging and reply.
+    pub close_unhang: tokio::sync::Notify,
     /// Whether the server advertises `posix-rename@openssh.com` in its
     /// SSH_FXP_VERSION and serves the extension. Defaults to `true` so tests
     /// exercise the OpenSSH-compatible atomic-overwrite path; set to `false`
@@ -136,8 +141,9 @@ struct TestServerSettings {
 }
 
 struct AcceptAllPrompt;
+#[async_trait::async_trait]
 impl HostKeyPrompt for AcceptAllPrompt {
-    fn prompt_unknown_host(&self, _: &str, _: u16, _: &str) -> bool {
+    async fn prompt_unknown_host(&self, _: &str, _: u16, _: &str) -> bool {
         true
     }
 }
@@ -764,6 +770,12 @@ impl russh_sftp::server::Handler for SftpHandler {
     }
 
     async fn close(&mut self, id: u32, handle: String) -> Result<Status, Self::Error> {
+        if self.failures.hang_close.load(Ordering::Relaxed) {
+            let unhang = self.failures.close_unhang.notified();
+            tokio::pin!(unhang);
+            unhang.as_mut().enable();
+            unhang.await;
+        }
         if self
             .failures
             .fail_remote_close
@@ -1414,8 +1426,7 @@ fn set_file_times_by_path(
     };
     let times = [to_timespec(atime), to_timespec(mtime)];
 
-    // SAFETY: both pointers reference live values for the duration of the call, and
-    // utimensat does not retain them after returning.
+    // SAFETY: both pointers reference live values for the call, and utimensat does not retain them.
     let result = unsafe { libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), 0) };
     if result == 0 {
         Ok(())

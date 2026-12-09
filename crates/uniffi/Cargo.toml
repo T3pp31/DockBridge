@@ -22,6 +22,7 @@ cli = ["uniffi/cli", "uniffi/cargo-metadata"]
 workspace = true
 
 [dependencies]
+async-trait.workspace = true
 dockbridge-core = { path = "../core" }
 tokio.workspace = true
 # uniffi 0.33 gates `#[uniffi::export]` scaffolding behind `macro-scaffolding`.
@@ -33,3 +34,4 @@ uniffi = { workspace = true, default-features = false, features = ["build"] }
 
 [dev-dependencies]
 dockbridge-core = { path = "../core", features = ["test-support"] }
+tempfile = "3"
