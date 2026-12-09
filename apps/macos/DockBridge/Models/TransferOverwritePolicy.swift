@@ -39,3 +39,42 @@ enum ResolvedTransferOverwritePolicy: String, Equatable, Sendable {
     case replace
     case failIfExists
 }
+
+enum TransferOverwritePrecheck: Equatable, Sendable {
+    case perform(ResolvedTransferOverwritePolicy)
+    case rejectExistingDestination
+    case askUser
+}
+
+/// Maps the user-facing overwrite policy and destination pre-check to a bridge-safe action.
+/// Missing or indeterminate destinations never degrade into an unconditional overwrite.
+enum TransferOverwritePlanner {
+    static func requiresDestinationCheck(_ policy: TransferOverwritePolicy) -> Bool {
+        switch policy {
+        case .replace:
+            return false
+        case .failIfExists, .ask:
+            return true
+        }
+    }
+
+    static func precheck(
+        policy: TransferOverwritePolicy,
+        destinationExists: Bool?
+    ) -> TransferOverwritePrecheck {
+        switch policy {
+        case .replace:
+            return .perform(.replace)
+        case .failIfExists:
+            if destinationExists == true {
+                return .rejectExistingDestination
+            }
+            if destinationExists == nil {
+                return .askUser
+            }
+            return .perform(.failIfExists)
+        case .ask:
+            return destinationExists == false ? .perform(.failIfExists) : .askUser
+        }
+    }
+}
