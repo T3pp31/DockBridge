@@ -615,11 +615,11 @@ fileprivate struct FfiConverterString: FfiConverter {
  * Main DockBridge client exposed to Swift.
  *
  * Callers must not invoke synchronous methods on the main thread: several
- * methods park the calling thread on `block_on` (including connect), and a
- * parked main thread prevents the async MainActor prompt callbacks from
- * making progress (issue #286). Transfer methods return immediately after enqueuing on the
- * shared Tokio runtime, so their progress is observed via
- * `get_transfer_queue` polling.
+ * methods park the calling thread on `block_on` (including transfer
+ * preparation and retry), and a parked main thread prevents the async
+ * MainActor prompt callbacks from making progress (issue #286). Transfer
+ * methods return immediately after enqueuing on the shared Tokio runtime,
+ * so their progress is observed via `get_transfer_queue` polling.
  *
  * Methods exported with `async_runtime = "tokio"` are the exception: they do
  * not park the calling thread and should be awaited directly rather than
@@ -709,11 +709,11 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
  * Main DockBridge client exposed to Swift.
  *
  * Callers must not invoke synchronous methods on the main thread: several
- * methods park the calling thread on `block_on` (including connect), and a
- * parked main thread prevents the async MainActor prompt callbacks from
- * making progress (issue #286). Transfer methods return immediately after enqueuing on the
- * shared Tokio runtime, so their progress is observed via
- * `get_transfer_queue` polling.
+ * methods park the calling thread on `block_on` (including transfer
+ * preparation and retry), and a parked main thread prevents the async
+ * MainActor prompt callbacks from making progress (issue #286). Transfer
+ * methods return immediately after enqueuing on the shared Tokio runtime,
+ * so their progress is observed via `get_transfer_queue` polling.
  *
  * Methods exported with `async_runtime = "tokio"` are the exception: they do
  * not park the calling thread and should be awaited directly rather than

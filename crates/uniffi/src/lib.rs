@@ -42,11 +42,11 @@ pub use secret::SecretCredential;
 /// Main DockBridge client exposed to Swift.
 ///
 /// Callers must not invoke synchronous methods on the main thread: several
-/// methods park the calling thread on `block_on` (including connect), and a
-/// parked main thread prevents the async MainActor prompt callbacks from
-/// making progress (issue #286). Transfer methods return immediately after enqueuing on the
-/// shared Tokio runtime, so their progress is observed via
-/// `get_transfer_queue` polling.
+/// methods park the calling thread on `block_on` (including transfer
+/// preparation and retry), and a parked main thread prevents the async
+/// MainActor prompt callbacks from making progress (issue #286). Transfer
+/// methods return immediately after enqueuing on the shared Tokio runtime,
+/// so their progress is observed via `get_transfer_queue` polling.
 ///
 /// Methods exported with `async_runtime = "tokio"` are the exception: they do
 /// not park the calling thread and should be awaited directly rather than
@@ -156,7 +156,11 @@ impl DockBridgeClient {
             .lock()
             .await
             .insert(session_id, Arc::new(session));
-        self.spawn_health_monitor_inner(session_id).await?;
+        if let Err(error) = self.spawn_health_monitor_inner(session_id).await {
+            self.remove_session_async(session_id, false, String::new())
+                .await;
+            return Err(error);
+        }
         Ok(session_id)
     }
 

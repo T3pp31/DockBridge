@@ -120,6 +120,10 @@ async fn async_connect_path_methods_round_trip() {
         .connect(profile)
         .await
         .expect("async connect must succeed");
+    assert!(
+        client.monitors.lock().await.contains_key(&session_id),
+        "successful connect must register a health monitor"
+    );
     let initial = client
         .get_initial_directory(session_id)
         .await
@@ -143,6 +147,44 @@ async fn async_connect_path_methods_round_trip() {
         client.get_initial_directory(session_id).await.is_err(),
         "disconnected session must be removed"
     );
+    assert!(
+        !client.monitors.lock().await.contains_key(&session_id),
+        "disconnect must remove the health monitor registration"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn async_stat_follow_symlinks_resolves_target_metadata() {
+    let server = TestSftpServer::start().await;
+    server
+        .write_remote_file("/links/target.txt", b"symlink target payload")
+        .await;
+    std::os::unix::fs::symlink(
+        server.root.join("links/target.txt"),
+        server.root.join("links/link.txt"),
+    )
+    .unwrap();
+    let client = client_with_session(
+        server.connect_session().await,
+        Arc::new(RecordingDisconnectHandler::default()),
+    );
+
+    let link_stat = client
+        .stat(1, "/links/link.txt".to_string(), false)
+        .await
+        .expect("symlink metadata must load");
+    assert_eq!(link_stat.name, "link.txt");
+    assert!(link_stat.is_symlink);
+
+    let target_stat = client
+        .stat(1, "/links/link.txt".to_string(), true)
+        .await
+        .expect("followed symlink metadata must load");
+    assert_eq!(target_stat.name, "link.txt");
+    assert!(!target_stat.is_symlink);
+    assert!(!target_stat.is_directory);
+    assert_eq!(target_stat.size, b"symlink target payload".len() as u64);
 }
 
 #[tokio::test]
