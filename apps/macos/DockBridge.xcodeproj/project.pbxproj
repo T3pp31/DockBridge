@@ -12,6 +12,7 @@
 		01F2514B464633505C3C302C /* PathBookmark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E3CF72A48E2654A4AE767C1 /* PathBookmark.swift */; };
 		07594B1F18FF731F296E16DB /* RemotePathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0425FC0D2CF057DFD6A34495 /* RemotePathTests.swift */; };
 		0A7E7B61F467A806DB3B642A /* LocalFileItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E161934AB4A2807AC6FBAC8F /* LocalFileItem.swift */; };
+		0BE6D922773F458E3BEA3813 /* ErrorRecoveryClassifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = C568DE81568DD2A634E8999C /* ErrorRecoveryClassifier.swift */; };
 		0FE80811B702FBDAF2CF36F6 /* ConnectionStatusBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E40A150A55326E39CF4FD0 /* ConnectionStatusBar.swift */; };
 		105770DB717D22E0B22AD381 /* SecureLocalFileReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FF66747EFAE3D01C48F7392 /* SecureLocalFileReader.swift */; };
 		108BF39C86A011402DEF2B33 /* TransferQueueNotificationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FE2C762D8C4C2D2DEA91C68 /* TransferQueueNotificationTests.swift */; };
@@ -241,6 +242,7 @@
 		BAFE71459129089A0FEF8727 /* ConnectionFormView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionFormView.swift; sourceTree = "<group>"; };
 		C094152383C89E8A0A64D14D /* AppSettingsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettingsService.swift; sourceTree = "<group>"; };
 		C0D177341D5C8309D376C81A /* UpdateAvailableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateAvailableView.swift; sourceTree = "<group>"; };
+		C568DE81568DD2A634E8999C /* ErrorRecoveryClassifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ErrorRecoveryClassifier.swift; sourceTree = "<group>"; };
 		C95B90FF08CEE72542F34F25 /* AppUpdateService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdateService.swift; sourceTree = "<group>"; };
 		CA5FF3DB1270E0704AF71C0F /* AppSettingsServiceRobustnessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettingsServiceRobustnessTests.swift; sourceTree = "<group>"; };
 		CADFEE9BB79021C72702910F /* TransferOverwritePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferOverwritePolicy.swift; sourceTree = "<group>"; };
@@ -419,6 +421,7 @@
 				AAE3604B17D67E05C9E12536 /* AuthType.swift */,
 				2FA46A525B09FCA097F1AA68 /* ConnectionProfile.swift */,
 				419F1069A6CD93922010975F /* ConnectionStatus.swift */,
+				C568DE81568DD2A634E8999C /* ErrorRecoveryClassifier.swift */,
 				3CE1F5466970DDEFD99E922A /* FileDragPayload.swift */,
 				36588669F6048754258FD882 /* FileDropError.swift */,
 				CE260329269DAC2FECA3F356 /* FileDropValidation.swift */,
@@ -802,6 +805,7 @@
 				CD6C8AE647F0F46AD3A84B00 /* DockBridgeUniffi.swift in Sources */,
 				3F38C28DDB4E13FA9B75469B /* DropTargetOverlay.swift in Sources */,
 				7F7A25D9C19A871D639ED4AB /* ErrorAlert.swift in Sources */,
+				0BE6D922773F458E3BEA3813 /* ErrorRecoveryClassifier.swift in Sources */,
 				CC0BB0C58031BCB4661706F5 /* ExpandingFrame.swift in Sources */,
 				8C5DEDF14BCECF08DCB417C8 /* FileDragPayload.swift in Sources */,
 				BA295992A6B766D72FA081DB /* FileDropError.swift in Sources */,
