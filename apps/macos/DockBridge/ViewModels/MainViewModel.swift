@@ -155,7 +155,7 @@ final class MainViewModel: ObservableObject {
         if let selected = selectedConnectionProfile {
             return selected
         }
-        return Self.profileMentioned(
+        return ErrorRecoveryClassifier.profileMentioned(
             in: errorMessage,
             profiles: connectionList.profiles
         )
