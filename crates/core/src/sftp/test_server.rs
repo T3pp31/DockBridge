@@ -24,6 +24,11 @@ use crate::config::AppConfig;
 use crate::security::KnownHostsManager;
 use crate::ssh::{ConnectionProfile, HostKeyPrompt, SshSession};
 
+pub const TEST_USERNAME: &str = "test";
+pub const TEST_PASSWORD: &str = "test";
+pub const TEST_UPLOAD_REMOTE_PATH: &str = "/upload";
+pub const TEST_DOWNLOAD_REMOTE_PATH: &str = "/download";
+
 #[derive(Default)]
 pub struct FailureConfig {
     /// Post-handshake connection phases that can stop replying in timeout tests.
@@ -1149,8 +1154,12 @@ impl TestSftpServer {
         fs::create_dir_all(&root).await.unwrap();
         // Tests commonly upload into /upload; create the standard sandbox
         // directories up front (issue #658).
-        fs::create_dir_all(root.join("upload")).await.unwrap();
-        fs::create_dir_all(root.join("download")).await.unwrap();
+        fs::create_dir_all(root.join(TEST_UPLOAD_REMOTE_PATH.trim_start_matches('/')))
+            .await
+            .unwrap();
+        fs::create_dir_all(root.join(TEST_DOWNLOAD_REMOTE_PATH.trim_start_matches('/')))
+            .await
+            .unwrap();
 
         let failures = Arc::new(FailureConfig::default());
         // Advertise posix-rename@openssh.com by default (OpenSSH-compatible);
@@ -1238,7 +1247,8 @@ impl TestSftpServer {
         let known_hosts = Arc::new(AsyncMutex::new(
             KnownHostsManager::load(&config.known_hosts_path).unwrap(),
         ));
-        let profile = ConnectionProfile::with_password("127.0.0.1", port, "test", "test");
+        let profile =
+            ConnectionProfile::with_password("127.0.0.1", port, TEST_USERNAME, TEST_PASSWORD);
 
         SshSession::connect(
             profile,
@@ -1295,8 +1305,12 @@ impl TestSftpServer {
         let known_hosts = Arc::new(AsyncMutex::new(
             KnownHostsManager::load(&config.known_hosts_path).unwrap(),
         ));
-        let profile =
-            ConnectionProfile::with_password("127.0.0.1", self.addr.port(), "test", password);
+        let profile = ConnectionProfile::with_password(
+            "127.0.0.1",
+            self.addr.port(),
+            TEST_USERNAME,
+            password,
+        );
 
         SshSession::connect(
             profile,
@@ -1446,7 +1460,7 @@ mod tests {
                 .await
                 .unwrap();
         assert!(client
-            .authenticate_password("test", "test")
+            .authenticate_password(TEST_USERNAME, TEST_PASSWORD)
             .await
             .unwrap()
             .success());

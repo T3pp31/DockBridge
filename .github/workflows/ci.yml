@@ -112,8 +112,8 @@ jobs:
           # cache key (version-pinned) remains authoritative.
           cache-bin: false
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+      - name: Verify quick Rust checks
+        run: cargo xtask verify quick
 
       - name: Shellcheck scripts
         run: |
@@ -157,6 +157,8 @@ jobs:
         run: python3 scripts/test-rust-test-docs.py
       - name: Test Rust workspace lint inheritance
         run: python3 scripts/test-rust-workspace-lints.py
+      - name: Test disposable xtask SFTP fixture
+        run: python3 scripts/test-xtask-fixture.py
       - name: Test shared xcodebuild settings (mocked tools)
         run: python3 scripts/test-ci-xcodebuild.py -v
       - name: Test macOS Rust test coverage
@@ -233,12 +235,6 @@ jobs:
 
       - name: SwiftLint production safety rules
         run: swiftlint-static lint --no-cache --force-exclude --strict --config .swiftlint.yml apps/macos/DockBridge
-
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: Test workspace (all targets)
-        run: cargo test --workspace --all-targets
 
       - name: Test vendored SFTP crate and hardened CLI feature
         run: |
@@ -397,7 +393,7 @@ jobs:
             -verify_arch x86_64
 
       - name: Test Rust workspace (all targets)
-        run: cargo test --workspace --all-targets
+        run: cargo test --workspace --all-targets --locked
 
       - name: Install pinned XcodeGen
         run: |
