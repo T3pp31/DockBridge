@@ -41,12 +41,12 @@ pub use secret::SecretCredential;
 
 /// Main DockBridge client exposed to Swift.
 ///
-/// Callers must not invoke synchronous methods on the main thread: several
-/// methods park the calling thread on `block_on` (including transfer
-/// preparation and retry), and a parked main thread prevents the async
-/// MainActor prompt callbacks from making progress (issue #286). Transfer
-/// methods return immediately after enqueuing on the shared Tokio runtime,
-/// so their progress is observed via `get_transfer_queue` polling.
+/// Callers must not invoke synchronous methods on the main thread: transfer
+/// preparation and retry still park the calling thread on `block_on`, and a
+/// parked main thread prevents the async MainActor prompt callbacks from
+/// making progress (issue #286). Transfer methods return immediately after
+/// enqueuing on the shared Tokio runtime, so their progress is observed via
+/// `get_transfer_queue` polling.
 ///
 /// Methods exported with `async_runtime = "tokio"` are the exception: they do
 /// not park the calling thread and should be awaited directly rather than
@@ -206,23 +206,12 @@ impl DockBridgeClient {
 
     #[uniffi::method(async_runtime = "tokio")]
     async fn get_initial_directory(&self, session_id: u64) -> Result<String, DockBridgeError> {
-        let sessions = Arc::clone(&self.sessions);
-        self.handle_session_result_async(
-            session_id,
-            async move {
-                let session = {
-                    let sessions = sessions.lock().await;
-                    sessions.get(&session_id).cloned().ok_or_else(|| {
-                        map_error_string(format!("session {session_id} not found"))
-                    })?
-                };
-                SftpClient::new(session.as_ref())
-                    .initial_directory()
-                    .await
-                    .map_err(map_error)
-            }
-            .await,
-        )
+        self.with_session(session_id, |session| async move {
+            SftpClient::new(session.as_ref())
+                .initial_directory()
+                .await
+                .map_err(map_error)
+        })
         .await
     }
 
@@ -232,24 +221,13 @@ impl DockBridgeClient {
         session_id: u64,
         path: String,
     ) -> Result<Vec<RemoteFileRecord>, DockBridgeError> {
-        let sessions = Arc::clone(&self.sessions);
         let files = self
-            .handle_session_result_async(
-                session_id,
-                async move {
-                    let session = {
-                        let sessions = sessions.lock().await;
-                        sessions.get(&session_id).cloned().ok_or_else(|| {
-                            map_error_string(format!("session {session_id} not found"))
-                        })?
-                    };
-                    SftpClient::new(session.as_ref())
-                        .list_directory(&path)
-                        .await
-                        .map_err(map_error)
-                }
-                .await,
-            )
+            .with_session(session_id, move |session| async move {
+                SftpClient::new(session.as_ref())
+                    .list_directory(&path)
+                    .await
+                    .map_err(map_error)
+            })
             .await?;
         Ok(files.into_iter().map(to_remote_file_record).collect())
     }
@@ -266,73 +244,44 @@ impl DockBridgeClient {
         path: String,
         follow_symlinks: bool,
     ) -> Result<RemoteFileRecord, DockBridgeError> {
-        let sessions = Arc::clone(&self.sessions);
         let file = self
-            .handle_session_result_async(
-                session_id,
-                async move {
-                    let session = {
-                        let sessions = sessions.lock().await;
-                        sessions.get(&session_id).cloned().ok_or_else(|| {
-                            map_error_string(format!("session {session_id} not found"))
-                        })?
-                    };
-                    SftpClient::new(session.as_ref())
-                        .stat(&path, follow_symlinks)
-                        .await
-                        .map_err(map_error)
-                }
-                .await,
-            )
+            .with_session(session_id, move |session| async move {
+                SftpClient::new(session.as_ref())
+                    .stat(&path, follow_symlinks)
+                    .await
+                    .map_err(map_error)
+            })
             .await?;
         Ok(to_remote_file_record(file))
     }
 
     /// Resolves the target of a remote symlink (SFTP READLINK).
-    fn read_link(&self, session_id: u64, path: String) -> Result<String, DockBridgeError> {
-        let sessions = Arc::clone(&self.sessions);
-        let target = self.handle_session_result(
-            session_id,
-            block_on(async move {
-                let session = {
-                    let sessions = sessions.lock().await;
-                    sessions.get(&session_id).cloned().ok_or_else(|| {
-                        map_error_string(format!("session {session_id} not found"))
-                    })?
-                };
-                SftpClient::new(session.as_ref())
-                    .read_link(&path)
-                    .await
-                    .map_err(map_error)
-            })?,
-        )?;
-        Ok(target)
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn read_link(&self, session_id: u64, path: String) -> Result<String, DockBridgeError> {
+        self.with_session(session_id, move |session| async move {
+            SftpClient::new(session.as_ref())
+                .read_link(&path)
+                .await
+                .map_err(map_error)
+        })
+        .await
     }
 
     /// Sets POSIX permission mode bits on a remote entry.
-    fn set_permissions(
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn set_permissions(
         &self,
         session_id: u64,
         path: String,
         mode: u32,
     ) -> Result<(), DockBridgeError> {
-        let sessions = Arc::clone(&self.sessions);
-        self.handle_session_result(
-            session_id,
-            block_on(async move {
-                let session = {
-                    let sessions = sessions.lock().await;
-                    sessions.get(&session_id).cloned().ok_or_else(|| {
-                        map_error_string(format!("session {session_id} not found"))
-                    })?
-                };
-                SftpClient::new(session.as_ref())
-                    .set_permissions(&path, mode)
-                    .await
-                    .map_err(map_error)
-            })?,
-        )?;
-        Ok(())
+        self.with_session(session_id, move |session| async move {
+            SftpClient::new(session.as_ref())
+                .set_permissions(&path, mode)
+                .await
+                .map_err(map_error)
+        })
+        .await
     }
 
     fn upload(
@@ -440,24 +389,15 @@ impl DockBridgeClient {
         Ok(())
     }
 
-    fn delete(&self, session_id: u64, remote_path: String) -> Result<(), DockBridgeError> {
-        let sessions = Arc::clone(&self.sessions);
-        self.handle_session_result(
-            session_id,
-            block_on(async move {
-                let session = {
-                    let sessions = sessions.lock().await;
-                    sessions.get(&session_id).cloned().ok_or_else(|| {
-                        map_error_string(format!("session {session_id} not found"))
-                    })?
-                };
-                SftpClient::new(session.as_ref())
-                    .delete(&remote_path)
-                    .await
-                    .map_err(map_error)
-            })?,
-        )?;
-        Ok(())
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn delete(&self, session_id: u64, remote_path: String) -> Result<(), DockBridgeError> {
+        self.with_session(session_id, move |session| async move {
+            SftpClient::new(session.as_ref())
+                .delete(&remote_path)
+                .await
+                .map_err(map_error)
+        })
+        .await
     }
 
     /// Deletes a remote entry, optionally recursing into directories.
@@ -465,101 +405,72 @@ impl DockBridgeClient {
     /// Returns the number of entries removed. Distinguishes between files,
     /// symlinks (removed as links) and directories (recursively removed when
     /// `recursive` is true, otherwise rejected when not empty).
-    fn delete_entry(
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn delete_entry(
         &self,
         session_id: u64,
         remote_path: String,
         recursive: bool,
     ) -> Result<u64, DockBridgeError> {
-        let sessions = Arc::clone(&self.sessions);
-        let count = self.handle_session_result(
-            session_id,
-            block_on(async move {
-                let session = {
-                    let sessions = sessions.lock().await;
-                    sessions.get(&session_id).cloned().ok_or_else(|| {
-                        map_error_string(format!("session {session_id} not found"))
-                    })?
-                };
+        let count = self
+            .with_session(session_id, move |session| async move {
                 SftpClient::new(session.as_ref())
                     .delete_entry(&remote_path, recursive)
                     .await
                     .map_err(map_error)
-            })?,
-        )?;
+            })
+            .await?;
         Ok(count as u64)
     }
 
-    fn rename(&self, session_id: u64, from: String, to: String) -> Result<(), DockBridgeError> {
-        let sessions = Arc::clone(&self.sessions);
-        self.handle_session_result(
-            session_id,
-            block_on(async move {
-                let session = {
-                    let sessions = sessions.lock().await;
-                    sessions.get(&session_id).cloned().ok_or_else(|| {
-                        map_error_string(format!("session {session_id} not found"))
-                    })?
-                };
-                SftpClient::new(session.as_ref())
-                    .rename(&from, &to)
-                    .await
-                    .map_err(map_error)
-            })?,
-        )?;
-        Ok(())
-    }
-
-    /// Renames without replacing an existing destination, so a concurrent
-    /// writer cannot be silently overwritten between a pre-check and the
-    /// rename (issue #1155).
-    fn rename_no_overwrite(
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn rename(
         &self,
         session_id: u64,
         from: String,
         to: String,
     ) -> Result<(), DockBridgeError> {
-        let sessions = Arc::clone(&self.sessions);
-        self.handle_session_result(
-            session_id,
-            block_on(async move {
-                let session = {
-                    let sessions = sessions.lock().await;
-                    sessions.get(&session_id).cloned().ok_or_else(|| {
-                        map_error_string(format!("session {session_id} not found"))
-                    })?
-                };
-                SftpClient::new(session.as_ref())
-                    .rename_no_overwrite(&from, &to)
-                    .await
-                    .map_err(map_error)
-            })?,
-        )?;
-        Ok(())
+        self.with_session(session_id, move |session| async move {
+            SftpClient::new(session.as_ref())
+                .rename(&from, &to)
+                .await
+                .map_err(map_error)
+        })
+        .await
     }
 
-    fn create_directory(
+    /// Renames without replacing an existing destination, so a concurrent
+    /// writer cannot be silently overwritten between a pre-check and the
+    /// rename (issue #1155).
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn rename_no_overwrite(
+        &self,
+        session_id: u64,
+        from: String,
+        to: String,
+    ) -> Result<(), DockBridgeError> {
+        self.with_session(session_id, move |session| async move {
+            SftpClient::new(session.as_ref())
+                .rename_no_overwrite(&from, &to)
+                .await
+                .map_err(map_error)
+        })
+        .await
+    }
+
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn create_directory(
         &self,
         session_id: u64,
         remote_path: String,
     ) -> Result<(), DockBridgeError> {
-        let sessions = Arc::clone(&self.sessions);
-        self.handle_session_result(
-            session_id,
-            block_on(async move {
-                let session = {
-                    let sessions = sessions.lock().await;
-                    sessions.get(&session_id).cloned().ok_or_else(|| {
-                        map_error_string(format!("session {session_id} not found"))
-                    })?
-                };
-                SftpClient::new(session.as_ref())
-                    .create_directory(&remote_path)
-                    .await
-                    .map_err(map_error)
-            })?,
-        )?;
-        Ok(())
+        self.with_session(session_id, move |session| async move {
+            SftpClient::new(session.as_ref())
+                .create_directory(&remote_path)
+                .await
+                .map_err(map_error)
+        })
+        .await
     }
 
     fn get_transfer_queue(&self) -> Vec<TransferTaskRecord> {
