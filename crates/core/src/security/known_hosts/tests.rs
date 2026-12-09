@@ -1,3 +1,6 @@
+use super::openssh::{openssh_hostname_hash, parse_openssh_host_pattern};
+use super::secure_io::{open_exclusive_local_file_sync, MAX_KNOWN_HOSTS_FILE_BYTES};
+use super::storage::backup_path_for;
 use super::*;
 use rand::rng;
 use russh::keys::PrivateKey;
