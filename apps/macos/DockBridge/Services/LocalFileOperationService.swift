@@ -33,7 +33,7 @@ enum LocalFileOperationService {
 
     static func trashItem(
         at url: URL,
-        using trashOperation: @Sendable (URL) throws -> Void
+        using trashOperation: @escaping @Sendable (URL) throws -> Void
     ) async throws {
         try await BlockingWork.run(priority: .userInitiated) {
             try trashOperation(url)
