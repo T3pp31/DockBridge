@@ -42,15 +42,15 @@ pub use secret::SecretCredential;
 /// Main DockBridge client exposed to Swift.
 ///
 /// Callers must not invoke synchronous methods on the main thread: several
-/// methods park the calling thread on `block_on` (including connect), and a
-/// parked main thread prevents the async MainActor prompt callbacks from
-/// making progress (issue #286). Transfer methods return immediately after enqueuing on the
-/// shared Tokio runtime, so their progress is observed via
-/// `get_transfer_queue` polling.
+/// methods park the calling thread on `block_on` (including transfer
+/// preparation and retry), and a parked main thread prevents the async
+/// MainActor prompt callbacks from making progress (issue #286). Transfer
+/// methods return immediately after enqueuing on the shared Tokio runtime,
+/// so their progress is observed via `get_transfer_queue` polling.
 ///
-/// Methods exported with `async_runtime = "tokio"` (currently
-/// `list_directory`) are the exception: they do not park the calling thread
-/// and should be awaited directly rather than wrapped in a detached task.
+/// Methods exported with `async_runtime = "tokio"` are the exception: they do
+/// not park the calling thread and should be awaited directly rather than
+/// wrapped in a detached task.
 #[derive(uniffi::Object)]
 pub struct DockBridgeClient {
     config: AppConfig,
@@ -129,7 +129,8 @@ impl DockBridgeClient {
         }))
     }
 
-    fn connect(&self, profile: ConnectionProfileRecord) -> Result<u64, DockBridgeError> {
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn connect(&self, profile: ConnectionProfileRecord) -> Result<u64, DockBridgeError> {
         let core_profile = to_core_profile(profile);
         let config = self.config.clone();
         let known_hosts = Arc::clone(&self.known_hosts);
@@ -140,28 +141,34 @@ impl DockBridgeClient {
             handler: Arc::clone(&self.auth_prompt_handler),
         });
 
-        let session = block_on(SshSession::connect(
+        let session = SshSession::connect(
             core_profile,
             &config,
             known_hosts,
             prompt,
             Some(auth_prompt),
-        ))?
+        )
+        .await
         .map_err(map_app_error)?;
 
         let session_id = self.next_session_id.fetch_add(1, Ordering::Relaxed);
-        block_on(async {
-            self.sessions
-                .lock()
-                .await
-                .insert(session_id, Arc::new(session));
-        })?;
-        self.spawn_health_monitor(session_id)?;
+        self.sessions
+            .lock()
+            .await
+            .insert(session_id, Arc::new(session));
+        if let Err(error) = self.spawn_health_monitor_inner(session_id).await {
+            self.remove_session_async(session_id, false, String::new())
+                .await;
+            return Err(error);
+        }
         Ok(session_id)
     }
 
-    fn disconnect(&self, session_id: u64) -> Result<(), DockBridgeError> {
-        self.remove_session(session_id, false, String::new())
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn disconnect(&self, session_id: u64) -> Result<(), DockBridgeError> {
+        self.remove_session_async(session_id, false, String::new())
+            .await;
+        Ok(())
     }
 
     fn known_hosts_status(&self) -> KnownHostsStatusRecord {
@@ -197,11 +204,12 @@ impl DockBridgeClient {
         known_hosts.repair_permissions().map_err(map_error)
     }
 
-    fn get_initial_directory(&self, session_id: u64) -> Result<String, DockBridgeError> {
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn get_initial_directory(&self, session_id: u64) -> Result<String, DockBridgeError> {
         let sessions = Arc::clone(&self.sessions);
-        self.handle_session_result(
+        self.handle_session_result_async(
             session_id,
-            block_on(async move {
+            async move {
                 let session = {
                     let sessions = sessions.lock().await;
                     sessions.get(&session_id).cloned().ok_or_else(|| {
@@ -212,8 +220,10 @@ impl DockBridgeClient {
                     .initial_directory()
                     .await
                     .map_err(map_error)
-            })?,
+            }
+            .await,
         )
+        .await
     }
 
     #[uniffi::method(async_runtime = "tokio")]
@@ -249,28 +259,32 @@ impl DockBridgeClient {
     /// When `follow_symlinks` is `false`, symlinks are reported as symlinks
     /// with their target resolved via READLINK. When `true`, the target's
     /// metadata is returned instead.
-    fn stat(
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn stat(
         &self,
         session_id: u64,
         path: String,
         follow_symlinks: bool,
     ) -> Result<RemoteFileRecord, DockBridgeError> {
         let sessions = Arc::clone(&self.sessions);
-        let file = self.handle_session_result(
-            session_id,
-            block_on(async move {
-                let session = {
-                    let sessions = sessions.lock().await;
-                    sessions.get(&session_id).cloned().ok_or_else(|| {
-                        map_error_string(format!("session {session_id} not found"))
-                    })?
-                };
-                SftpClient::new(session.as_ref())
-                    .stat(&path, follow_symlinks)
-                    .await
-                    .map_err(map_error)
-            })?,
-        )?;
+        let file = self
+            .handle_session_result_async(
+                session_id,
+                async move {
+                    let session = {
+                        let sessions = sessions.lock().await;
+                        sessions.get(&session_id).cloned().ok_or_else(|| {
+                            map_error_string(format!("session {session_id} not found"))
+                        })?
+                    };
+                    SftpClient::new(session.as_ref())
+                        .stat(&path, follow_symlinks)
+                        .await
+                        .map_err(map_error)
+                }
+                .await,
+            )
+            .await?;
         Ok(to_remote_file_record(file))
     }
 
