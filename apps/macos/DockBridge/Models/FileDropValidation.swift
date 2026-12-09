@@ -97,8 +97,7 @@ enum FileDropValidation {
 
     static func canMoveLocalItem(from source: URL, to directory: URL) -> Bool {
         // NOTE: This resolves ancestor and destination symlinks at check time.
-        // Callers should re-run this validation immediately before the actual
-        // move to narrow the TOCTOU window (see MainViewModel.moveLocalItem).
+        // INVARIANT: Validation is repeated immediately before mutation to narrow the TOCTOU window.
         // Keep the final source component unresolved: we move the link itself,
         // not its target.
         let standardizedSource = source.standardizedFileURL
