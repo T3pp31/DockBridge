@@ -43,6 +43,19 @@ class RustWorkspaceLintTests(unittest.TestCase):
     def test_every_workspace_crate_inherits_lints(self):
         self.assertEqual(members_missing_workspace_lints(ROOT), [])
 
+    def test_workspace_denies_dbg_macro_and_crates_deny_production_panics(self):
+        manifest = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+        self.assertIn('dbg_macro = "deny"', manifest)
+        for rel in (
+            "crates/core/src/lib.rs",
+            "crates/uniffi/src/lib.rs",
+            "crates/cli/src/main.rs",
+        ):
+            source = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("clippy::unwrap_used", source, rel)
+            self.assertIn("clippy::expect_used", source, rel)
+            self.assertIn("clippy::panic", source, rel)
+
     def test_missing_lint_inheritance_is_detected(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -2,6 +2,10 @@
 
 // UniFFI scaffolding emits a large `MetadataBuffer` const; allow it under `-D warnings`.
 #![allow(clippy::large_const_arrays)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 use std::collections::HashMap;
 use std::path::PathBuf;

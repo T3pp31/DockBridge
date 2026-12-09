@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import os
 
@@ -44,7 +43,7 @@ final class UpdateCheckViewModel: ObservableObject {
         settingsService: AppSettingsService = .shared,
         currentVersion: String = VersionComparator.currentAppVersion,
         inAppUpdateInstallationEnabled: Bool? = nil,
-        openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
+        openURL: @escaping (URL) -> Void = { SystemWorkspaceService.open($0) },
         now: @escaping () -> Date = { Date() },
         launchCheckInterval: TimeInterval = UpdateCheckViewModel.defaultLaunchCheckInterval
     ) {

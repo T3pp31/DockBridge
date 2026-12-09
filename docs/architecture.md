@@ -3,11 +3,11 @@
 ## Overview
 
 ```text
-Swift / SwiftUI App
+Swift / SwiftUI App (apps/macos/DockBridge)
   |
-  | UniFFI
+  | UniFFI (crates/uniffi)
   v
-Rust Core (dockbridge-core)
+Rust Core (crates/core)
   |
   v
 SSH / SFTP (russh + russh-sftp)
@@ -18,42 +18,47 @@ Remote Server
 
 ## Layer responsibilities
 
-| Layer | Responsibility |
-|-------|----------------|
-| SwiftUI | 2-pane UI, connection management, settings, host key dialogs |
-| Swift Services | Keychain, AppConfig assembly, connection profiles |
-| UniFFI | Type-safe bridge between Swift and Rust |
-| Rust Core | SSH/SFTP, transfer queue, known hosts, error classification, transfer overwrite policy |
+| Layer | Directory | Responsibility |
+|-------|-----------|----------------|
+| App & Views | `apps/macos/DockBridge/{App,Views}` | SwiftUI scenes, 2-pane UI, sheets, dialogs, and user input wiring |
+| UI Primitives | `apps/macos/DockBridge/UI` | Reusable layout modifiers, design tokens, formatters, Quick Look, clipboard |
+| ViewModels | `apps/macos/DockBridge/ViewModels` | `@MainActor` UI state orchestration, navigation history, transfer queue polling, remote edit sessions |
+| Services | `apps/macos/DockBridge/Services` | Bridge integration, Keychain, settings, connection/trust stores, OS side effects, concurrency wrappers |
+| Models | `apps/macos/DockBridge/Models` | Pure value types, path normalization, validation, SSH config parsing, UniFFI extensions |
+| UniFFI | `crates/uniffi` | Type-safe Swift/Rust bridge (`DockBridgeClient`, typed `DockBridgeError`, session registry) |
+| Rust Core | `crates/core` | SSH/SFTP protocol handling, pipelined transfer manager, known_hosts store, security & error classification |
+| CLI | `crates/cli` | Development and automation CLI (`dockbridge`) built directly on `crates/core` |
+
+## Dependency direction & encapsulation rules
+
+- **Rust workspace**: `crates/core` has no dependency on `crates/uniffi` or `crates/cli`. Both `crates/uniffi` and `crates/cli` depend only on `crates/core`.
+- **Swift layers**:
+  - `Models/` must remain free of `SwiftUI` and `Services/` dependencies.
+  - `Views/` must not access `DockBridgeClient`, `NSWorkspace`, or `Task.sleep` directly; delegate OS side effects and async coordination to `ViewModels/` and `Services/`.
+- **Encapsulated primitives** (enforced by static guards):
+  - `Services/BlockingWork.swift`: sole entry point for offloading synchronous local work off the main actor.
+  - `Services/RustBridgeActor.swift`: sole entry point for remaining synchronous Rust FFI calls.
+  - `Services/AppClock.swift`: injectable clock/sleep abstraction (`AppClock` / `SystemAppClock`); sole production caller of `Task.sleep`.
+  - `Services/SystemWorkspaceService.swift`: sole production caller of `NSWorkspace.shared` (opening URLs/files, revealing items in Finder, resolving file icons).
 
 ## Configuration flow
 
-- **macOS app**: Swift reads settings → builds `AppConfig` → passes via UniFFI to Rust
-- **CLI**: reads `config/default.toml` directly
+- **macOS app**: Swift reads settings (`AppSettingsService`) → builds `AppConfigRecord` → passes via UniFFI to Rust.
+- **CLI**: reads `config/default.toml` (or `--config` / `$DOCKBRIDGE_CONFIG`) directly into `AppConfig`.
+
+## Error & concurrency boundary
+
+- **Typed UniFFI errors**: `crates/uniffi/src/errors.rs` maps `dockbridge_core::AppError` into typed `DockBridgeError` variants (`ConnectionLost`, `HostKeyMismatch`, `HostKeyRejected`, `AuthFailed`, `PrivateKeyLoadFailed`, `Cancelled`, `Config`, `Other`) so Swift classifies errors without brittle string parsing.
+- **Async UniFFI operations**: connection, directory listing, file transfers, and remote mutations run asynchronously across UniFFI; lightweight queue queries remain serialized via `RustBridgeActor`.
 
 ## Host key verification
 
-- Fingerprint format: OpenSSH SHA256 (`SHA256:...`)
-- Storage: macOS app (sandboxed) uses its container data directory; CLI uses `~/.dockbridge/known_hosts.json` (mode 0600)
-- Swift shows accept/reject UI; Rust performs verification
+- Fingerprint format: OpenSSH SHA256 (`SHA256:...`).
+- Storage: macOS app (sandboxed) uses its container data directory; CLI uses `~/.dockbridge/known_hosts.json` (mode `0600`).
+- Swift presents accept/reject dialogs; Rust performs cryptographic verification and atomic locked persistence.
 
 ## Known limitations
 
-- **UniFFI is synchronous**: every exported `DockBridgeClient` method runs a
-  blocking Tokio `block_on`. A large transfer therefore occupies a Swift
-  cooperative thread for its whole duration; Swift wraps calls in
-  `Task.detached`. Async UniFFI exports and `Task.cancel` propagation are
-  planned but not yet implemented.
-- **Errors are flattened**: `DockBridgeError` is a single
-  `Generic { message }` variant at the UniFFI boundary. Swift re-parses
-  strings to classify auth / host-key / cancellation errors. Typed error
-  variants are planned.
-- **No file watching**: local directory changes (e.g. in Finder) are not
-  auto-refreshed; the local pane reloads on navigation / explicit actions.
-  This section will be updated if FSEvents/DispatchSource watching is added.
-- **known_hosts stores are not shared between app and CLI**: the macOS app
-  (sandboxed) stores its store under its container data directory, while the
-  CLI uses `~/.dockbridge/known_hosts.json` (see `config/default.toml`). Both
-  are mode 0600. Editing one does not affect the other.
-- **Two known_hosts sources**: the app uses its own JSON store plus an
-  optional merge from OpenSSH `~/.ssh/known_hosts` on connect
-  (`merge_openssh_known_hosts_on_connect`).
+- **No local file watching**: local directory changes made outside DockBridge (e.g. in Finder) are not auto-refreshed; the local pane reloads on navigation or explicit actions.
+- **Separate known_hosts stores for app and CLI**: the sandboxed macOS app stores its store in its container data directory, while the CLI uses `~/.dockbridge/known_hosts.json`. Editing one does not affect the other.
+- **Two known_hosts sources**: the app maintains its own JSON store and optionally merges OpenSSH `~/.ssh/known_hosts` on connect (`merge_openssh_known_hosts_on_connect`).

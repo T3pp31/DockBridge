@@ -2,6 +2,7 @@
 import importlib.util
 import pathlib
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -21,7 +22,7 @@ CHECKER = load_checker()
 
 def run_fixture(fixture: pathlib.Path):
     return subprocess.run(
-        ["python3", str(SCRIPT), "--root", str(fixture)],
+        [sys.executable, str(SCRIPT), "--root", str(fixture)],
         cwd=ROOT,
         stdin=subprocess.DEVNULL,
         capture_output=True,

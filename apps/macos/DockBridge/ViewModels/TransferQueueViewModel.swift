@@ -52,6 +52,7 @@ final class TransferQueueViewModel: ObservableObject {
         }
     }
     private let settings: AppSettingsService
+    private let clock: any AppClock
     private let nowProvider: () -> Date
     private let isAppActiveProvider: () -> Bool
     private let notificationPoster: (_ identifier: String, _ title: String, _ body: String, _ playSound: Bool) -> Void
@@ -70,6 +71,7 @@ final class TransferQueueViewModel: ObservableObject {
     init(
         bridge: any RemoteBridging,
         settings: AppSettingsService = .shared,
+        clock: any AppClock = SystemAppClock(),
         now: @escaping () -> Date = Date.init,
         isAppActive: @escaping () -> Bool = { NSApp.isActive },
         postNotification: @escaping (_ identifier: String, _ title: String, _ body: String, _ playSound: Bool) -> Void = {
@@ -78,6 +80,7 @@ final class TransferQueueViewModel: ObservableObject {
     ) {
         self.bridge = bridge
         self.settings = settings
+        self.clock = clock
         self.nowProvider = now
         self.isAppActiveProvider = isAppActive
         self.notificationPoster = postNotification
@@ -104,7 +107,7 @@ final class TransferQueueViewModel: ObservableObject {
                     }
                 }
                 let delay: Duration = hasActive ? .seconds(1) : .seconds(5)
-                try? await Task.sleep(for: delay)
+                try? await self.clock.sleep(for: delay)
             }
         }
     }

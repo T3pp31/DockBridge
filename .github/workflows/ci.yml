@@ -212,6 +212,21 @@ jobs:
       - name: Check architecture boundaries
         run: python3 scripts/check-architecture.py
 
+      - name: Check Rust workspace architecture boundaries
+        run: python3 scripts/check-rust-boundaries.py
+
+      - name: Test Rust workspace architecture boundaries
+        run: python3 scripts/test-rust-boundaries.py
+
+      - name: Check generated state charts freshness
+        run: python3 scripts/generate-state-charts.py --check
+
+      - name: Test state charts generator
+        run: python3 scripts/test-state-charts.py
+
+      - name: Test unified verification CLI
+        run: python3 scripts/test-verify.py
+
       - name: Install pinned SwiftLint
         run: |
           version="$(bash scripts/release-config.sh swiftlint_version)"

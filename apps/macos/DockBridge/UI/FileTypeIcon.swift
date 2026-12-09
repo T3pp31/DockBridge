@@ -44,7 +44,7 @@ enum FileTypeIcon {
     }
 
     static func appKitIcon(for filename: String, isDirectory: Bool) -> NSImage {
-        NSWorkspace.shared.icon(for: resolvedUTType(for: filename, isDirectory: isDirectory))
+        SystemWorkspaceService.icon(for: resolvedUTType(for: filename, isDirectory: isDirectory))
     }
     #endif
 

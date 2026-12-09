@@ -12,7 +12,9 @@ fn strip_quoted_segments(message: &str, preserve_error_text: bool) -> String {
     let mut result = String::with_capacity(message.len());
     let mut rest = message;
     while let Some(start) = rest.find(['\'', '"']) {
-        let quote = rest[start..].chars().next().unwrap();
+        let Some(quote) = rest[start..].chars().next() else {
+            break;
+        };
         let after_open = &rest[start + quote.len_utf8()..];
         let mut escaped = false;
         let end = after_open.char_indices().find_map(|(index, character)| {

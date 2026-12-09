@@ -41,6 +41,7 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
     private let bookmarkService: SecurityScopedBookmarkService
     private let clientFactory: ClientFactory
     private let rustBridgeActor: RustBridgeActor
+    private let clock: any AppClock
     private var sessionCancellables: [UUID: AnyCancellable] = [:]
     /// Insertion order of open sessions; used to pick a fallback active
     /// session without depending on Rust-side sessionId reuse.
@@ -51,6 +52,7 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         hostKeyStore: HostKeyStore = .shared,
         bookmarkService: SecurityScopedBookmarkService = .shared,
         rustBridgeActor: RustBridgeActor = RustBridgeActor(),
+        clock: any AppClock = SystemAppClock(),
         clientFactory: @escaping ClientFactory = { record, hostKeyHandler, authPromptHandler, connectionEventHandler in
             try DockBridgeClient(
                 appConfig: record,
@@ -64,6 +66,7 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         self.hostKeyStore = hostKeyStore
         self.bookmarkService = bookmarkService
         self.rustBridgeActor = rustBridgeActor
+        self.clock = clock
         self.clientFactory = clientFactory
         super.init()
     }
@@ -337,7 +340,7 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
                         }
                     }
                     do {
-                        try await Task.sleep(for: .seconds(timeoutSecs))
+                        try await self.clock.sleep(for: .seconds(timeoutSecs))
                     } catch {
                         return
                     }
@@ -424,7 +427,7 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
                         }
                     }
                     do {
-                        try await Task.sleep(for: .seconds(timeoutSecs))
+                        try await self.clock.sleep(for: .seconds(timeoutSecs))
                     } catch {
                         return
                     }

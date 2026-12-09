@@ -13,6 +13,8 @@ pub(super) fn openssh_marker_to_known_host_marker(marker: &OpenSshMarker) -> Kno
 
 pub(super) fn openssh_hostname_hash(salt: &[u8], host: &str, port: u16) -> [u8; 20] {
     // OpenSSH |1| entries use HMAC-SHA1 with the salt as the HMAC key.
+    // INVARIANT: HMAC-SHA1 accepts keys of any length; InvalidLength is never returned.
+    #[allow(clippy::expect_used)]
     let mut hasher = Hmac::<Sha1>::new_from_slice(salt).expect("HMAC accepts keys of any length");
     hasher.update(openssh_host_pattern(host, port).as_bytes());
     hasher.finalize().into_bytes().into()
