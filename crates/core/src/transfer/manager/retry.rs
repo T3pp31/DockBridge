@@ -99,11 +99,7 @@ impl TransferManager {
     /// Sleeps with exponential backoff + jitter (1s, 2s, 4s, ... capped at 30s)
     /// between retry attempts. Returns `true` when the transfer was cancelled
     /// during the wait (so the caller aborts immediately).
-    pub(super) async fn sleep_backoff(
-        &self,
-        cancellation: CancellationToken,
-        retry_index: u32,
-    ) -> bool {
+    async fn sleep_backoff(&self, cancellation: CancellationToken, retry_index: u32) -> bool {
         #[cfg(test)]
         let delay = Duration::from_millis(
             self.backoff_override_ms
@@ -225,7 +221,7 @@ pub(super) fn backoff_delay_ms(retry_index: u32) -> u64 {
 /// Decided from the typed [`SftpError`] variant, not the formatted message
 /// string. String matching on "failure" / "no such file" misfires for paths
 /// like `~/Documents/failure-report.txt` (issue #308).
-pub(crate) fn is_non_retryable_error(error: &SftpError) -> bool {
+pub(super) fn is_non_retryable_error(error: &SftpError) -> bool {
     match error {
         // A local listing-size policy cannot be fixed by retrying the same server response.
         SftpError::DirectoryListingLimitExceeded { .. } => true,
@@ -254,5 +250,60 @@ pub(crate) fn is_non_retryable_error(error: &SftpError) -> bool {
                 || lower.contains("already exists and overwrite is disabled")
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio_util::sync::CancellationToken;
+
+    use crate::config::AppConfig;
+    use crate::transfer::TransferManager;
+
+    #[tokio::test]
+    async fn sleep_backoff_uses_captured_cancellation_token() {
+        let mut manager = TransferManager::new(&AppConfig::default());
+        manager.backoff_override_ms = Some(0);
+        manager.register_cancellation_token(22);
+        manager.request_cancellation(22);
+
+        let captured = manager.cancellation_token(22);
+        manager.remove_cancellation_token(22);
+
+        assert!(manager.sleep_backoff(captured, 1).await);
+    }
+
+    #[tokio::test]
+    async fn sleep_backoff_wakes_when_cancelled_during_wait() {
+        let mut manager = TransferManager::new(&AppConfig::default());
+        manager.backoff_override_ms = Some(60_000);
+        let cancellation = CancellationToken::new();
+
+        let backoff = manager.sleep_backoff(cancellation.clone(), 1);
+        let backoff_started = &manager.backoff_started;
+        let cancel_during_wait = {
+            let cancellation = cancellation.clone();
+            async move {
+                backoff_started.notified().await;
+                cancellation.cancel();
+            }
+        };
+        let (cancelled, ()) = tokio::time::timeout(Duration::from_secs(1), async {
+            tokio::join!(backoff, cancel_during_wait)
+        })
+        .await
+        .expect("cancellation must interrupt the 60-second backoff");
+
+        assert!(cancelled);
+    }
+
+    #[tokio::test]
+    async fn sleep_backoff_returns_false_when_not_cancelled() {
+        let mut manager = TransferManager::new(&AppConfig::default());
+        manager.backoff_override_ms = Some(0);
+
+        assert!(!manager.sleep_backoff(CancellationToken::new(), 1).await);
     }
 }

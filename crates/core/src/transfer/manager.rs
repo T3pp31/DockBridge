@@ -1467,51 +1467,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn sleep_backoff_uses_captured_cancellation_token() {
-        let mut manager = TransferManager::new(&AppConfig::default());
-        manager.backoff_override_ms = Some(0);
-        manager.register_cancellation_token(22);
-        manager.request_cancellation(22);
-
-        let captured = manager.cancellation_token(22);
-        manager.remove_cancellation_token(22);
-
-        assert!(manager.sleep_backoff(captured, 1).await);
-    }
-
-    #[tokio::test]
-    async fn sleep_backoff_wakes_when_cancelled_during_wait() {
-        let mut manager = TransferManager::new(&AppConfig::default());
-        manager.backoff_override_ms = Some(60_000);
-        let cancellation = CancellationToken::new();
-
-        let backoff = manager.sleep_backoff(cancellation.clone(), 1);
-        let backoff_started = &manager.backoff_started;
-        let cancel_during_wait = {
-            let cancellation = cancellation.clone();
-            async move {
-                backoff_started.notified().await;
-                cancellation.cancel();
-            }
-        };
-        let (cancelled, ()) = tokio::time::timeout(Duration::from_secs(1), async {
-            tokio::join!(backoff, cancel_during_wait)
-        })
-        .await
-        .expect("cancellation must interrupt the 60-second backoff");
-
-        assert!(cancelled);
-    }
-
-    #[tokio::test]
-    async fn sleep_backoff_returns_false_when_not_cancelled() {
-        let mut manager = TransferManager::new(&AppConfig::default());
-        manager.backoff_override_ms = Some(0);
-
-        assert!(!manager.sleep_backoff(CancellationToken::new(), 1).await);
-    }
-
     #[test]
     fn finalize_clears_in_flight_marking() {
         let manager = TransferManager::new(&AppConfig::default());
