@@ -508,28 +508,27 @@ impl DockBridgeClient {
                 "task {task_id} belongs to session {original_session_id}, not {session_id}"
             )));
         }
-        let session = {
-            let sessions = self.sessions.lock().await;
-            sessions
-                .get(&session_id)
-                .cloned()
-                .ok_or_else(|| map_error_string(format!("session {session_id} not found")))?
-        };
         let retry_manager = Arc::clone(&self.transfer_manager);
         // See `upload_entry`: run the retried transfer on the shared runtime
         // and return before the transfer completes. Failures surface as
         // `TransferStatus::Failed` in the queue.
-        runtime()?.spawn(async move {
-            if let Err(err) = retry_manager
-                .retry_transfer(session.as_ref(), task_id)
-                .await
-            {
-                eprintln!(
-                    "dockbridge: background retry failed for session {session_id} task {task_id}: {err}"
-                );
+        self.with_session(session_id, move |session| {
+            let retry_manager = Arc::clone(&retry_manager);
+            async move {
+                runtime()?.spawn(async move {
+                    if let Err(err) = retry_manager
+                        .retry_transfer(session.as_ref(), task_id)
+                        .await
+                    {
+                        eprintln!(
+                            "dockbridge: background retry failed for session {session_id} task {task_id}: {err}"
+                        );
+                    }
+                });
+                Ok(())
             }
-        });
-        Ok(())
+        })
+        .await
     }
 }
 
