@@ -2616,10 +2616,6 @@ public func FfiConverterCallbackInterfaceConnectionEventHandler_lift(_ handle: U
 
 /**
  * Callback invoked when a host key is not yet trusted.
- *
- * Keep `uniffi::export` outside `async_trait`: UniFFI must first record the
- * async foreign-callback signature, then `async_trait` makes the Rust trait
- * object-safe for the adapter below.
  */
 public protocol HostKeyHandler: AnyObject, Sendable {
     
@@ -2779,9 +2775,6 @@ public func FfiConverterCallbackInterfaceHostKeyHandler_lift(_ handle: UInt64) t
 /**
  * Callback invoked when the server requests keyboard-interactive input
  * (PAM/2FA challenges). Returns one answer per prompt; `None` cancels.
- *
- * The attribute order follows `HostKeyHandler` so UniFFI exports an async
- * foreign callback while the Rust trait remains object-safe.
  */
 public protocol KeyboardInteractivePromptHandler: AnyObject, Sendable {
     
