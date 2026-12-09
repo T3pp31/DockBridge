@@ -52,6 +52,8 @@ final class FakeBridge: RemoteBridging {
     var uploadFails = false
     /// Simulates read-impossible remote state so `download` throws.
     var downloadFails = false
+    /// When set, successful downloads materialize this content at the destination.
+    var downloadFileContents: String?
     /// Simulates delete errors.
     var deleteFails = false
 
@@ -111,6 +113,16 @@ final class FakeBridge: RemoteBridging {
         downloaded.append((remotePath, localDirectory, overwritePolicy))
         if failTransfers || downloadFails {
             throw DockBridgeError.Other(message: "simulated download failure")
+        }
+        if let downloadFileContents {
+            let directory = URL(fileURLWithPath: localDirectory, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let fileName = (remotePath as NSString).lastPathComponent
+            try downloadFileContents.write(
+                to: directory.appendingPathComponent(fileName),
+                atomically: true,
+                encoding: .utf8
+            )
         }
     }
 

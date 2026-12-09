@@ -28,6 +28,27 @@ final class RustBridgeActorTests: XCTestCase {
             XCTFail("Unexpected error: \(error)")
         }
     }
+
+    func testBlockingWorkReturnsOperationValue() async {
+        let value = await BlockingWork.run {
+            42
+        }
+
+        XCTAssertEqual(value, 42)
+    }
+
+    func testBlockingWorkPropagatesOperationError() async {
+        do {
+            _ = try await BlockingWork.run { () throws -> Void in
+                throw SampleError()
+            }
+            XCTFail("Expected operation error")
+        } catch is SampleError {
+            return
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
 }
 
 private struct SampleError: Error {}
