@@ -18,11 +18,16 @@ require_notarized_updates = true
 sbom_name_template = "{app_name}-{version}.cdx.json"
 sbom_manifest_path = "crates/uniffi/Cargo.toml"
 cargo_cyclonedx_version = "0.5.9"
+cargo_deny_version = "0.22.3"
+cargo_deny_linux_sha256 = "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c"
 cyclonedx_spec_version = "1.5"
 # Xcode project generation tool. CI verifies the release archive before use.
 xcode_version = "16.4"
 xcodegen_version = "2.45.4"
 xcodegen_sha256 = "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef"
+# Swift source safety lint. CI verifies the Linux archive before use.
+swiftlint_version = "0.62.2"
+swiftlint_linux_sha256 = "d44e21c234cded72e1735abb32e8c641fadaf60270ef49ea6abf979a47a31deb"
 
 [verification]
 # Manual offline-launch verification in scripts/verify-update-popup.sh.

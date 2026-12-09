@@ -147,6 +147,7 @@ final class ProfileTrustSigningKeyStore: @unchecked Sendable {
         } catch {
             // Leave `legacyKeyCleanupCompleted` false on transient Keychain
             // errors so a later load can retry best-effort cleanup.
+            AppLogging.keychain.error("legacy profile trust key cleanup failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 

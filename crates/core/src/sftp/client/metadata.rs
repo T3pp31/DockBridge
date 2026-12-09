@@ -4,7 +4,8 @@ use russh_sftp::protocol::FileAttributes;
 use crate::error::SftpError;
 use crate::sftp::tree::{normalize_remote_path, validated_remote_entry};
 
-use super::{is_remote_no_such_file_error, RemoteFile, SftpClient};
+use super::errors::is_remote_no_such_file_error;
+use super::{RemoteFile, SftpClient};
 
 impl<'a> SftpClient<'a> {
     /// Resolves a relative remote path to an absolute path.

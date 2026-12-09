@@ -162,14 +162,14 @@ final class ConnectionListViewModel: ObservableObject {
         panel.prompt = String(localized: "Import")
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
-        let readResult = await Task.detached(priority: .userInitiated) {
+        let readResult = await BlockingWork.run(priority: .userInitiated) {
             () -> (contents: String?, error: String?) in
             do {
                 return (contents: try String(contentsOf: url, encoding: .utf8), error: nil)
             } catch {
                 return (contents: nil, error: error.localizedDescription)
             }
-        }.value
+        }
 
         guard let contents = readResult.contents else {
             let format = String(localized: "Could not read SSH config file: %@")
@@ -437,12 +437,12 @@ final class ConnectionListViewModel: ObservableObject {
             let keychain = keychain
             let bookmarkService = bookmarkService
             let transient = transientCredentials[profile.id]
-            let usesRsa = await Task.detached(priority: .userInitiated) {
+            let usesRsa = await BlockingWork.run(priority: .userInitiated) {
                 if let transient {
                     return Self.inspectRsa(profile: profile, bookmarkService: bookmarkService, passphrase: transient.passphrase)
                 }
                 return inspector(profile, keychain, bookmarkService)
-            }.value
+            }
             onRsaInspectionCompleted?(usesRsa)
             guard generation == connectRequestGeneration,
                   pendingConnectProfile?.id == profile.id,
