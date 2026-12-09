@@ -160,6 +160,7 @@ entry_points = ["apps/macos/DockBridge/Views/Transfer/TransferQueueView.swift"]
 implementation = [
   "apps/macos/DockBridge/ViewModels/TransferQueueViewModel.swift",
   "crates/core/src/transfer/manager.rs",
+  "crates/core/src/transfer/manager/retry.rs",
 ]
 verification = ["rust", "macos"]
 test_ids = [
