@@ -15,6 +15,9 @@ default = ["disable-cli-password"]
 # Remove the insecure --password CLI flag; only --password-stdin remains.
 disable-cli-password = []
 
+[lints]
+workspace = true
+
 [dependencies]
 async-trait.workspace = true
 anyhow.workspace = true

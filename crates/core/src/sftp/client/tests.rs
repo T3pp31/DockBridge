@@ -1603,6 +1603,7 @@ async fn open_local_partial_for_append_rejects_fifo_without_blocking() {
     let temp_dir = tempfile::tempdir().unwrap();
     let fifo = temp_dir.path().join(".dockbridge-fifo.partial");
     let fifo_path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: fifo_path is live for the call, and mkfifo does not retain the pointer.
     assert_eq!(unsafe { libc::mkfifo(fifo_path.as_ptr(), 0o600) }, 0);
 
     let err = PartialLocalTransfer::open_local_partial_for_append(&fifo)

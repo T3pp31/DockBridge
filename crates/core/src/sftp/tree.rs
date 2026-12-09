@@ -1192,6 +1192,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         // Root bypasses DAC permissions, as in the file-walk permission test.
+        // SAFETY: geteuid has no pointer inputs or memory-safety failure modes.
         if unsafe { libc::geteuid() } == 0 {
             return;
         }
@@ -1327,6 +1328,7 @@ mod tests {
 
         // Effective UID 0 bypasses DAC permissions, so this test cannot create
         // an unreadable directory on root-run environments.
+        // SAFETY: geteuid has no pointer inputs or memory-safety failure modes.
         if unsafe { libc::geteuid() } == 0 {
             return;
         }
