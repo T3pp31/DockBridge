@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Deterministic source guards for Swift patterns that must stay encapsulated."""
+"""Deterministic source guards for Swift patterns and layer boundaries."""
+from __future__ import annotations
+
 import argparse
 import pathlib
 import re
@@ -13,6 +15,7 @@ class Rule:
     pattern: re.Pattern[str]
     message: str
     allowed_files: frozenset[str] = frozenset()
+    scope_prefixes: tuple[str, ...] = ()
     multiline: bool = False
     target: str = "code"
 
@@ -27,6 +30,51 @@ RULES = (
             "Services/BlockingWork.swift",
             "Services/RustBridgeActor.swift",
         }),
+    ),
+    Rule(
+        "no_direct_task_sleep",
+        re.compile(r"\bTask\.sleep\b"),
+        "Direct Task.sleep makes polling and timeouts non-deterministic. "
+        "Inject AppClock (defaulting to SystemAppClock()) instead of calling Task.sleep directly.",
+        frozenset({
+            "Services/AppClock.swift",
+        }),
+    ),
+    Rule(
+        "no_direct_nsworkspace",
+        re.compile(r"\bNSWorkspace\b"),
+        "Direct NSWorkspace calls leak desktop OS side effects across layers. "
+        "Delegate to SystemWorkspaceService instead.",
+        frozenset({
+            "Services/SystemWorkspaceService.swift",
+        }),
+    ),
+    Rule(
+        "no_direct_dispatch_queue",
+        re.compile(r"\bDispatchQueue\b"),
+        "Avoid raw DispatchQueue in Swift Concurrency code. "
+        "Use async/await, @MainActor, BlockingWork, or RustBridgeActor instead.",
+    ),
+    Rule(
+        "no_swiftui_in_models",
+        re.compile(r"^\s*import\s+SwiftUI\b"),
+        "Models/ must stay UI-framework independent. "
+        "Move SwiftUI views or modifiers to Views/ or UI/.",
+        scope_prefixes=("Models/",),
+    ),
+    Rule(
+        "no_direct_uniffi_client_in_views",
+        re.compile(r"\bDockBridgeClient\b"),
+        "Views/ must not touch DockBridgeClient directly. "
+        "Route remote operations through ViewModels/ and RemoteBridging.",
+        scope_prefixes=("Views/",),
+    ),
+    Rule(
+        "no_direct_filemanager_in_views",
+        re.compile(r"\bFileManager\.default\b"),
+        "Views/ must not perform direct FileManager.default I/O. "
+        "Move filesystem logic into Services/ or ViewModels/ via BlockingWork.",
+        scope_prefixes=("Views/",),
     ),
     Rule(
         "no_print",
@@ -110,15 +158,15 @@ def masked_swift_sources(source: str) -> tuple[str, str]:
             index = end
             continue
 
-        if source.startswith('\"\"\"', index):
-            end = source.find('\"\"\"', index + 3)
+        if source.startswith('"""', index):
+            end = source.find('"""', index + 3)
             end = length if end == -1 else end + 3
             segment = source[index:end]
             emit_ignored(segment)
             index = end
             continue
 
-        if source[index] == '\"':
+        if source[index] == '"':
             end = index + 1
             escaped = False
             while end < length:
@@ -127,7 +175,7 @@ def masked_swift_sources(source: str) -> tuple[str, str]:
                     escaped = False
                 elif char == "\\":
                     escaped = True
-                elif char == '\"':
+                elif char == '"':
                     end += 1
                     break
                 end += 1
@@ -157,6 +205,8 @@ def check(root: pathlib.Path, rules: tuple[Rule, ...] = RULES) -> list[str]:
         source = path.read_text()
         code, comments = masked_swift_sources(source)
         for rule in rules:
+            if rule.scope_prefixes and not relative.startswith(rule.scope_prefixes):
+                continue
             if relative in rule.allowed_files:
                 continue
             target = comments if rule.target == "comments" else code

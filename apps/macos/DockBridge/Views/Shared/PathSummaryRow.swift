@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 struct PathSummaryRow<Actions: View>: View {
@@ -58,9 +57,7 @@ struct PathSummaryRow<Actions: View>: View {
     private func revealInFinder() {
         // Select the path itself in Finder rather than opening it; the
         // isDirectory flag previously corrupted file paths (issue #640).
-        NSWorkspace.shared.activateFileViewerSelecting([
-            URL(fileURLWithPath: path)
-        ])
+        SystemWorkspaceService.revealInFinder(URL(fileURLWithPath: path))
     }
 }
 

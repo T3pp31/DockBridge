@@ -12,7 +12,7 @@ final class QuickLookPresenter: NSResponder, QLPreviewPanelDataSource, QLPreview
     /// can be tested without a real panel or launching apps.
     struct Dependencies {
         var previewPanel: () -> QLPreviewPanel? = { QLPreviewPanel.shared() }
-        var openFile: (URL) -> Void = { NSWorkspace.shared.open($0) }
+        var openFile: (URL) -> Void = { SystemWorkspaceService.open($0) }
         /// Preview rule, not a plain existence check: only existing regular
         /// files are previewable; directories are excluded.
         var isPreviewableFile: (URL) -> Bool = { url in

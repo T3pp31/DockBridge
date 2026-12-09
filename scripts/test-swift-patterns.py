@@ -3,6 +3,7 @@
 import importlib.util
 import pathlib
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -10,6 +11,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts/check-swift-patterns.py"
 SPEC = importlib.util.spec_from_file_location("check_swift_patterns", SCRIPT)
 CHECK_MODULE = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = CHECK_MODULE
 SPEC.loader.exec_module(CHECK_MODULE)
 
 
@@ -22,7 +24,7 @@ def write_fixture(root: pathlib.Path, relative: str, source: str) -> None:
 class SwiftPatternGuardTests(unittest.TestCase):
     def run_guard(self, root: pathlib.Path):
         return subprocess.run(
-            ["python3", str(SCRIPT), str(root)],
+            [sys.executable, str(SCRIPT), str(root)],
             capture_output=True,
             text=True,
             timeout=5,
@@ -130,6 +132,48 @@ class SwiftPatternGuardTests(unittest.TestCase):
                 frozenset({"Services/AllowedPrint.swift"}),
             )
             self.assertEqual(CHECK_MODULE.check(root, rules=(rule,)), [])
+
+    def test_layer_boundary_and_encapsulation_rules_enforce_guidance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            write_fixture(root, "Models/BadModel.swift", "import SwiftUI\nstruct M {}\n")
+            write_fixture(
+                root,
+                "Views/BadView.swift",
+                "func f() async {\n"
+                "    try? await Task.sleep(for: .seconds(1))\n"
+                "    NSWorkspace.shared.open(URL(fileURLWithPath: \"/\"))\n"
+                "    _ = FileManager.default.currentDirectoryPath\n"
+                "    let _: DockBridgeClient? = nil\n"
+                "    DispatchQueue.main.async {}\n"
+                "}\n",
+            )
+            result = self.run_guard(root)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("no_swiftui_in_models", result.stdout)
+            self.assertIn("no_direct_task_sleep", result.stdout)
+            self.assertIn("Inject AppClock", result.stdout)
+            self.assertIn("no_direct_nsworkspace", result.stdout)
+            self.assertIn("SystemWorkspaceService", result.stdout)
+            self.assertIn("no_direct_filemanager_in_views", result.stdout)
+            self.assertIn("no_direct_uniffi_client_in_views", result.stdout)
+            self.assertIn("no_direct_dispatch_queue", result.stdout)
+
+    def test_appclock_and_workspace_service_boundaries_are_exempt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            write_fixture(
+                root,
+                "Services/AppClock.swift",
+                "struct SystemAppClock { func sleep() async throws { try await Task.sleep(for: .seconds(1)) } }\n",
+            )
+            write_fixture(
+                root,
+                "Services/SystemWorkspaceService.swift",
+                "enum SystemWorkspaceService { static func open(_ u: URL) { NSWorkspace.shared.open(u) } }\n",
+            )
+            result = self.run_guard(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_swiftlint_config_and_ci_invocation_are_pinned(self):
         config = (ROOT / ".swiftlint.yml").read_text()

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Ratchet non-doc comments in production Rust and Swift sources."""
+from __future__ import annotations
+
 import argparse
 import bisect
 import json
@@ -126,11 +128,22 @@ def extract_comments(source: str, path: str) -> list[Comment]:
     return comments
 
 
+RUST_TEST_MODULE_MARKER = re.compile(r"(?m)^#\[cfg\(test\)\]")
+
+
+def strip_rust_test_module(source: str) -> str:
+    match = RUST_TEST_MODULE_MARKER.search(source)
+    return source[: match.start()] if match else source
+
+
 def production_sources(root: pathlib.Path):
     for crate in sorted((root / "crates").glob("*")):
         source_root = crate / "src"
         if source_root.is_dir():
-            yield from sorted(source_root.rglob("*.rs"))
+            for path in sorted(source_root.rglob("*.rs")):
+                if path.name in ("tests.rs", "test_server.rs"):
+                    continue
+                yield path
     app_root = root / "apps/macos/DockBridge"
     for path in sorted(app_root.rglob("*.swift")):
         relative = path.relative_to(app_root).as_posix()
@@ -143,7 +156,10 @@ def collect_comments(root: pathlib.Path) -> list[Comment]:
     comments = []
     for path in production_sources(root):
         relative = path.relative_to(root).as_posix()
-        comments.extend(extract_comments(path.read_text(encoding="utf-8"), relative))
+        source = path.read_text(encoding="utf-8")
+        if path.suffix == ".rs":
+            source = strip_rust_test_module(source)
+        comments.extend(extract_comments(source, relative))
     return comments
 
 

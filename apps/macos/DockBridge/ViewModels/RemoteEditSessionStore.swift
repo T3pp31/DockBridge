@@ -79,16 +79,19 @@ final class RemoteEditSessionStore: ObservableObject {
     private let remoteEditTempRoot: URL
     private let openFileOperation: (URL) -> Bool
     private let bridge: any RemoteBridging
+    private let clock: any AppClock
     weak var delegate: (any RemoteEditSessionStoreDelegate)?
 
     init(
         bridge: any RemoteBridging,
         remoteEditTempRoot: URL,
-        openFileOperation: @escaping (URL) -> Bool
+        openFileOperation: @escaping (URL) -> Bool,
+        clock: any AppClock = SystemAppClock()
     ) {
         self.bridge = bridge
         self.remoteEditTempRoot = remoteEditTempRoot
         self.openFileOperation = openFileOperation
+        self.clock = clock
     }
 
 
@@ -241,10 +244,10 @@ final class RemoteEditSessionStore: ObservableObject {
         guard editMonitorTask == nil,
               !remoteEditSessions.isEmpty,
               bridge.isConnected else { return }
-        editMonitorTask = Task { [weak self] in
+        editMonitorTask = Task { [weak self, clock] in
             while !Task.isCancelled {
                 do {
-                    try await Task.sleep(for: .seconds(1))
+                    try await clock.sleep(for: .seconds(1))
                 } catch {
                     break
                 }

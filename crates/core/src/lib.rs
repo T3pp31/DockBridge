@@ -1,5 +1,10 @@
 //! DockBridge core library for SSH/SFTP operations.
 
+#![cfg_attr(
+    not(any(test, feature = "test-support")),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
+
 pub mod config;
 pub mod error;
 pub mod security;

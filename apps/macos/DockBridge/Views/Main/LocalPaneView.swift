@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 struct LocalPaneView: View {
@@ -49,7 +48,7 @@ struct LocalPaneView: View {
                                     }
                                 }
                                 Button(String(localized: "Reveal in Finder")) {
-                                    NSWorkspace.shared.activateFileViewerSelecting([item.url])
+                                    SystemWorkspaceService.revealInFinder(item.url)
                                 }
                                 Button(String(localized: "Get Info")) {
                                     Task { await viewModel.showLocalInfo(item) }

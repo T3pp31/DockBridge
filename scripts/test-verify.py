@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Tests for scripts/verify.py."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPT_PATH = REPO_ROOT / "scripts" / "verify.py"
+
+SPEC = importlib.util.spec_from_file_location("dockbridge_verify", SCRIPT_PATH)
+assert SPEC is not None and SPEC.loader is not None
+MODULE = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = MODULE
+SPEC.loader.exec_module(MODULE)
+
+
+class VerifyCliTests(unittest.TestCase):
+    def test_format_text_report_hides_passing_output_by_default(self) -> None:
+        results = [
+            MODULE.CheckResult("ok-check", "fast", "pass", 12, ["true"], "verbose stdout"),
+            MODULE.CheckResult("bad-check", "fast", "fail", 34, ["false"], "boom details"),
+            MODULE.CheckResult("opt-check", "rust", "skip", 0, ["cargo"], "cargo missing"),
+        ]
+        report = MODULE.format_text_report(results, verbose=False)
+        self.assertIn("1 passed, 1 failed, 1 skipped", report)
+        self.assertIn("boom details", report)
+        self.assertIn("cargo missing", report)
+        self.assertNotIn("verbose stdout", report)
+        self.assertNotIn("ok-check", report)
+
+    def test_format_text_report_verbose_includes_passing_names(self) -> None:
+        results = [
+            MODULE.CheckResult("ok-check", "fast", "pass", 12, ["true"], ""),
+        ]
+        report = MODULE.format_text_report(results, verbose=True)
+        self.assertIn("ok-check", report)
+
+    def test_fast_guards_succeed_without_recursive_loop(self) -> None:
+        results = MODULE.run_fast_checks(include_python_tests=False)
+        failures = [r for r in results if r.status != "pass"]
+        self.assertEqual(failures, [], f"unexpected fast guard failures: {failures}")
+
+    def test_xcodebuild_test_command_disables_signing(self) -> None:
+        command = MODULE.xcodebuild_test_command("xcodebuild")
+        self.assertEqual(
+            command[-4:],
+            [
+                "CODE_SIGN_IDENTITY=-",
+                "CODE_SIGNING_REQUIRED=NO",
+                "CODE_SIGNING_ALLOWED=NO",
+                "DEVELOPMENT_TEAM=",
+            ],
+        )
+
+    def test_json_mode_outputs_valid_json(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, "-B", str(SCRIPT_PATH), "--swift", "--json"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        payload = json.loads(proc.stdout)
+        self.assertIn("passed", payload)
+        self.assertIn("failed", payload)
+        self.assertIn("skipped", payload)
+        self.assertEqual(payload["failed"], 0, f"swift parse failed: {payload}")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -311,7 +311,7 @@ final class MainViewModel: ObservableObject {
             try FileManager.default.trashItem(at: url, resultingItemURL: nil)
         },
         remoteEditTempRoot: URL? = nil,
-        openFileOperation: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }
+        openFileOperation: @escaping (URL) -> Bool = { SystemWorkspaceService.open($0) }
     ) {
         self.settings = settings
         self.bookmarkService = bookmarkService
@@ -923,7 +923,7 @@ final class MainViewModel: ObservableObject {
             navigateLocal(into: item)
             return
         }
-        NSWorkspace.shared.open(item.url)
+        SystemWorkspaceService.open(item.url)
     }
 
     /// Previews a local file with the system Quick Look panel (Issue #228).

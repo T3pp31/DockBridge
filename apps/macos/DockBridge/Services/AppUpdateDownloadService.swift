@@ -167,7 +167,7 @@ final class AppUpdateDownloadService: AppUpdateDownloading, @unchecked Sendable 
         signatureVerifier: AppBundleSignatureVerifying = ReleaseCodeSignatureVerifier(),
         dmgMounter: DMGImageMounting = HdiutilDMGImageMounter(),
         fileManager: FileManager = .default,
-        revealInFinder: @escaping @MainActor @Sendable (URL) -> Bool = { NSWorkspace.shared.open($0) }
+        revealInFinder: @escaping @MainActor @Sendable (URL) -> Bool = { SystemWorkspaceService.open($0) }
     ) {
         self.downloadSession = downloadSession
         self.dataSession = dataSession

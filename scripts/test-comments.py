@@ -4,6 +4,7 @@ import importlib.util
 import json
 import pathlib
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -11,6 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts/check-comments.py"
 SPEC = importlib.util.spec_from_file_location("check_comments", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)
 
 
@@ -29,7 +31,7 @@ def write_baseline(root: pathlib.Path, comments: list[str]) -> None:
 class CommentRatchetTests(unittest.TestCase):
     def run_check(self, root: pathlib.Path):
         return subprocess.run(
-            ["python3", str(SCRIPT), str(root)],
+            [sys.executable, str(SCRIPT), str(root)],
             capture_output=True,
             text=True,
             timeout=5,
@@ -156,7 +158,7 @@ class CommentRatchetTests(unittest.TestCase):
                 "// legacy explanation\n// INVARIANT: approved ordering constraint\n",
             )
             result = subprocess.run(
-                ["python3", str(SCRIPT), str(root), "--write-baseline"],
+                [sys.executable, str(SCRIPT), str(root), "--write-baseline"],
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -222,6 +224,19 @@ class CommentRatchetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             write_source(root, "apps/macos/DockBridge/Generated/Generated.swift", "// generated implementation note\n")
+            write_baseline(root, [])
+            result = self.run_check(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_rust_inline_test_modules_and_test_files_are_excluded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            write_source(
+                root,
+                "crates/core/src/lib.rs",
+                "fn prod() {}\n#[cfg(test)]\nmod tests {\n    // Given: a test fixture\n}\n",
+            )
+            write_source(root, "crates/core/src/tests.rs", "// Given: external test module\n")
             write_baseline(root, [])
             result = self.run_check(root)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

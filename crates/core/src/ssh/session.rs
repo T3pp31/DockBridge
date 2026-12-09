@@ -330,8 +330,14 @@ impl PromptAwareDeadline {
         Self::from_duration(Duration::from_secs(secs))
     }
 
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, PromptDeadlineState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     fn pause(&self) -> PromptDeadlinePause<'_> {
-        let mut state = self.state.lock().expect("prompt deadline lock poisoned");
+        let mut state = self.lock_state();
         let paused = match &mut *state {
             PromptDeadlineState::Active(deadline) => {
                 let remaining = deadline.saturating_duration_since(TokioInstant::now());
@@ -355,7 +361,7 @@ impl PromptAwareDeadline {
     fn resume(&self) {
         let mut wakers = Vec::new();
         {
-            let mut state = self.state.lock().expect("prompt deadline lock poisoned");
+            let mut state = self.lock_state();
             let mut activation = None;
             match &mut *state {
                 PromptDeadlineState::Paused { count, .. } if *count > 1 => {
@@ -381,7 +387,7 @@ impl PromptAwareDeadline {
     }
 
     fn current_deadline_or_register_waker(&self, waker: &std::task::Waker) -> Option<TokioInstant> {
-        let mut state = self.state.lock().expect("prompt deadline lock poisoned");
+        let mut state = self.lock_state();
         match &mut *state {
             PromptDeadlineState::Active(deadline) => Some(*deadline),
             PromptDeadlineState::Paused { wakers, .. } => {
@@ -394,7 +400,7 @@ impl PromptAwareDeadline {
     }
 
     fn current_deadline(&self) -> Option<TokioInstant> {
-        match *self.state.lock().expect("prompt deadline lock poisoned") {
+        match *self.lock_state() {
             PromptDeadlineState::Active(deadline) => Some(deadline),
             PromptDeadlineState::Paused { .. } => None,
         }
@@ -420,7 +426,9 @@ struct PromptAwareTimeout<F> {
 
 impl<F: std::future::Future> PromptAwareTimeout<F> {
     fn new(future: F, deadline: Arc<PromptAwareDeadline>) -> Self {
-        let initial_deadline = deadline.current_deadline().expect("deadline starts active");
+        let initial_deadline = deadline
+            .current_deadline()
+            .unwrap_or_else(TokioInstant::now);
         Self {
             future: Box::pin(future),
             deadline,

@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
-DOC = pathlib.Path(__file__).resolve().parents[1] / "AGENTS.md"
+DOC = pathlib.Path(__file__).resolve().parents[1] / "docs" / "dev-linux-sftp-demo.md"
 BASH = shutil.which("bash")
 
 # Only shell builtins run: no real openssl, sudo, cargo, or network access.
