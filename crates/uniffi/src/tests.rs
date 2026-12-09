@@ -205,6 +205,11 @@ async fn async_remote_namespace_methods_round_trip() {
         .create_directory(1, "/ops/nested".to_string())
         .await
         .expect("create_directory must succeed");
+    let nested_stat = client
+        .stat(1, "/ops/nested".to_string(), false)
+        .await
+        .expect("created directory must be visible");
+    assert!(nested_stat.is_directory);
     client
         .rename_no_overwrite(
             1,
@@ -213,6 +218,26 @@ async fn async_remote_namespace_methods_round_trip() {
         )
         .await
         .expect("rename_no_overwrite must succeed");
+    server
+        .write_remote_file("/ops/other.txt", b"replacement payload")
+        .await;
+    client
+        .rename_no_overwrite(
+            1,
+            "/ops/other.txt".to_string(),
+            "/ops/renamed.txt".to_string(),
+        )
+        .await
+        .expect_err("rename_no_overwrite must refuse an existing destination");
+    let protected_stat = client
+        .stat(1, "/ops/renamed.txt".to_string(), false)
+        .await
+        .expect("protected destination must remain visible");
+    assert_eq!(protected_stat.size, b"payload".len() as u64);
+    client
+        .delete(1, "/ops/other.txt".to_string())
+        .await
+        .expect("rename source must remain removable after refusal");
     client
         .set_permissions(1, "/ops/renamed.txt".to_string(), 0o600)
         .await
@@ -254,11 +279,19 @@ async fn async_remote_namespace_methods_round_trip() {
             .is_err(),
         "deleted file must no longer exist"
     );
+    client
+        .delete_entry(1, "/ops".to_string(), false)
+        .await
+        .expect_err("non-recursive delete_entry must reject a non-empty directory");
     let removed = client
         .delete_entry(1, "/ops".to_string(), true)
         .await
         .expect("recursive delete_entry must succeed");
-    assert!(removed >= 2, "expected link and directories to be removed");
+    assert_eq!(removed, 3, "expected link, nested directory, and /ops");
+    assert!(
+        client.stat(1, "/ops".to_string(), false).await.is_err(),
+        "recursive delete_entry must remove /ops itself"
+    );
 }
 
 #[tokio::test]

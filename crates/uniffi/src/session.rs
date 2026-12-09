@@ -84,10 +84,11 @@ impl DockBridgeClient {
                 crate::errors::map_error_string(format!("session {session_id} not found"))
             })
         };
-        let result = match session {
-            Ok(session) => operation(session).await,
-            Err(error) => Err(error),
+        let session = match session {
+            Ok(session) => session,
+            Err(error) => return Err(error),
         };
+        let result = operation(session).await;
         self.handle_session_result_async(session_id, result).await
     }
 
