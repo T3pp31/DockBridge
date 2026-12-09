@@ -1412,6 +1412,7 @@ fn set_file_times_by_path(
     };
     let times = [to_timespec(atime), to_timespec(mtime)];
 
+    // SAFETY: both pointers reference live values for the call, and utimensat does not retain them.
     let result = unsafe { libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), 0) };
     if result == 0 {
         Ok(())
@@ -1629,6 +1630,7 @@ mod tests {
 
         // Root bypasses directory search permissions; the mapping itself is
         // still tested unconditionally in metadata_errors_preserve_status_codes.
+        // SAFETY: geteuid has no pointer inputs or memory-safety failure modes.
         if unsafe { libc::geteuid() } == 0 {
             eprintln!("directory search permissions cannot be tested as root");
             return;
