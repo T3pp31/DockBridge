@@ -460,18 +460,18 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
         self.cancelTransferError = cancelTransferError
     }
 
-    func connect(profile: ConnectionProfileRecord) throws -> UInt64 {
+    func connect(profile: ConnectionProfileRecord) async throws -> UInt64 {
         try connectResult.get()
     }
 
-    func disconnect(sessionId: UInt64) throws {
+    func disconnect(sessionId: UInt64) async throws {
         lock.withLock { _disconnectedSessionIDs.append(sessionId) }
         if let disconnectError {
             throw disconnectError
         }
     }
 
-    func getInitialDirectory(sessionId: UInt64) throws -> String {
+    func getInitialDirectory(sessionId: UInt64) async throws -> String {
         try initialDirectoryResult.get()
     }
 
@@ -503,7 +503,7 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
     func renameNoOverwrite(sessionId: UInt64, from: String, to: String) throws {}
     func retryTransfer(sessionId: UInt64, taskId: UInt64) throws {}
     func setPermissions(sessionId: UInt64, path: String, mode: UInt32) throws {}
-    func stat(sessionId: UInt64, path: String, followSymlinks: Bool) throws -> RemoteFileRecord {
+    func stat(sessionId: UInt64, path: String, followSymlinks: Bool) async throws -> RemoteFileRecord {
         throw DockBridgeError.Other(message: "not implemented")
     }
     func upload(sessionId: UInt64, localPath: String, remotePath: String, overwritePolicy: TransferOverwritePolicyRecord) throws {}

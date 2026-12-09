@@ -90,6 +90,62 @@ async fn list_directory_async_returns_remote_files() {
 }
 
 #[tokio::test]
+async fn async_connect_path_methods_round_trip() {
+    let server = TestSftpServer::start().await;
+    server
+        .write_remote_file("/connect/item.txt", b"payload")
+        .await;
+    let host_key_handler = RecordingHostKeyHandler {
+        accept: true,
+        challenges: std::sync::Mutex::new(Vec::new()),
+    };
+    let config = app_config_record_with_chunk_size(4096, &server.known_hosts_path());
+    let client = DockBridgeClient::new(
+        config,
+        Box::new(host_key_handler),
+        Box::new(NoopAuthPromptHandler),
+        Box::new(RecordingDisconnectHandler::default()),
+    )
+    .expect("client construction must succeed");
+    let profile = ConnectionProfileRecord {
+        host: "127.0.0.1".to_string(),
+        port: server.addr.port(),
+        username: "test".to_string(),
+        auth_type: AuthTypeRecord::Password {
+            password: SecretCredential::new_for_test("test".to_string()),
+        },
+    };
+
+    let session_id = client
+        .connect(profile)
+        .await
+        .expect("async connect must succeed");
+    let initial = client
+        .get_initial_directory(session_id)
+        .await
+        .expect("initial directory must load");
+    assert!(!initial.is_empty());
+    let files = client
+        .list_directory(session_id, "/connect".to_string())
+        .await
+        .expect("list directory must succeed");
+    assert_eq!(files.len(), 1);
+    let stat = client
+        .stat(session_id, "/connect/item.txt".to_string(), false)
+        .await
+        .expect("stat must succeed");
+    assert_eq!(stat.name, "item.txt");
+    client
+        .disconnect(session_id)
+        .await
+        .expect("disconnect must succeed");
+    assert!(
+        client.get_initial_directory(session_id).await.is_err(),
+        "disconnected session must be removed"
+    );
+}
+
+#[tokio::test]
 async fn list_directory_connection_lost_removes_session_and_notifies_once() {
     let server = TestSftpServer::start().await;
     server
@@ -272,10 +328,10 @@ async fn session_removal_suppresses_late_monitor_notifications() {
         let monitor = tokio::spawn(std::future::pending::<()>());
         client.monitors.lock().await.insert(1, monitor);
 
-        tokio::task::spawn_blocking({
-            let client = Arc::clone(&client);
-            move || {
-                if notify {
+        if notify {
+            tokio::task::spawn_blocking({
+                let client = Arc::clone(&client);
+                move || {
                     let result = client.handle_session_result::<()>(
                         1,
                         Err(DockBridgeError::ConnectionLost {
@@ -286,13 +342,13 @@ async fn session_removal_suppresses_late_monitor_notifications() {
                         result,
                         Err(DockBridgeError::ConnectionLost { .. })
                     ));
-                } else {
-                    client.disconnect(1).unwrap();
                 }
-            }
-        })
-        .await
-        .unwrap();
+            })
+            .await
+            .unwrap();
+        } else {
+            client.disconnect(1).await.unwrap();
+        }
 
         // Deterministically run the tail of a health check that already
         // observed failure, as if abort arrived after its last yield.

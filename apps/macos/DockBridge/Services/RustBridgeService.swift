@@ -161,9 +161,7 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         var disconnectError: Error?
         if let client, let rustSessionId = session.sessionId {
             do {
-                try await rustBridgeActor.runBlocking {
-                    try client.disconnect(sessionId: rustSessionId)
-                }
+                try await client.disconnect(sessionId: rustSessionId)
             } catch {
                 disconnectError = error
             }
@@ -175,8 +173,8 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
     }
 
     func getInitialDirectory() async throws -> String {
-        try await runOnBridge { client, sessionId in
-            try client.getInitialDirectory(sessionId: sessionId)
+        try await runOnBridgeAsync { client, sessionId in
+            try await client.getInitialDirectory(sessionId: sessionId)
         }
     }
 
@@ -189,13 +187,11 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
     func firstExistingHomeDirectoryCandidate(for username: String) async -> String? {
         guard let client, let rustSessionId = activeSession?.sessionId, isConnected else { return nil }
         for candidate in Self.homeDirectoryCandidates(for: username) {
-            let isDirectory = await rustBridgeActor.runBlocking {
-                (try? client.stat(
-                    sessionId: rustSessionId,
-                    path: candidate,
-                    followSymlinks: true
-                ))?.isDirectory == true
-            }
+            let isDirectory = (try? await client.stat(
+                sessionId: rustSessionId,
+                path: candidate,
+                followSymlinks: true
+            ))?.isDirectory == true
             if isDirectory {
                 return candidate
             }
@@ -484,13 +480,11 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         }
 
         for candidate in Self.homeDirectoryCandidates(for: username) {
-            let isDirectory = await rustBridgeActor.runBlocking {
-                (try? client.stat(
-                    sessionId: sessionId,
-                    path: candidate,
-                    followSymlinks: true
-                ))?.isDirectory == true
-            }
+            let isDirectory = (try? await client.stat(
+                sessionId: sessionId,
+                path: candidate,
+                followSymlinks: true
+            ))?.isDirectory == true
             if isDirectory {
                 return candidate
             }
@@ -588,16 +582,10 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
             var record = profile.toRecord(password: password, passphrase: passphrase)
             defer { record.clearCredentials() }
 
-            let newSessionId = try await rustBridgeActor.runBlocking { [record] in
-                var detachedRecord = record
-                defer { detachedRecord.clearCredentials() }
-                return try client.connect(profile: detachedRecord)
-            }
+            let newSessionId = try await client.connect(profile: record)
             newSessionIdForCatch = newSessionId
 
-            let rawInitialDirectory = try await rustBridgeActor.runBlocking {
-                try client.getInitialDirectory(sessionId: newSessionId)
-            }
+            let rawInitialDirectory = try await client.getInitialDirectory(sessionId: newSessionId)
 
             let resolvedDirectory = try await resolveWorkingDirectory(
                 rawInitialDirectory,
@@ -619,9 +607,7 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
             return session
         } catch {
             if let pendingSessionId = newSessionIdForCatch {
-                _ = try? await rustBridgeActor.runBlocking {
-                    try client.disconnect(sessionId: pendingSessionId)
-                }
+                _ = try? await client.disconnect(sessionId: pendingSessionId)
             }
             removeSession(session, fallbackSessionID: previousActiveSessionID)
             throw error

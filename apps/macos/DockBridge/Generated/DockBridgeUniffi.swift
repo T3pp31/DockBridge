@@ -621,9 +621,9 @@ fileprivate struct FfiConverterString: FfiConverter {
  * shared Tokio runtime, so their progress is observed via
  * `get_transfer_queue` polling.
  *
- * Methods exported with `async_runtime = "tokio"` (currently
- * `list_directory`) are the exception: they do not park the calling thread
- * and should be awaited directly rather than wrapped in a detached task.
+ * Methods exported with `async_runtime = "tokio"` are the exception: they do
+ * not park the calling thread and should be awaited directly rather than
+ * wrapped in a detached task.
  */
 public protocol DockBridgeClientProtocol: AnyObject, Sendable {
     
@@ -633,7 +633,7 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
     
     func clearCompletedTransfers() 
     
-    func connect(profile: ConnectionProfileRecord) throws  -> UInt64
+    func connect(profile: ConnectionProfileRecord) async throws  -> UInt64
     
     func createDirectory(sessionId: UInt64, remotePath: String) throws 
     
@@ -648,13 +648,13 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
      */
     func deleteEntry(sessionId: UInt64, remotePath: String, recursive: Bool) throws  -> UInt64
     
-    func disconnect(sessionId: UInt64) throws 
+    func disconnect(sessionId: UInt64) async throws 
     
     func download(sessionId: UInt64, remotePath: String, localPath: String, overwritePolicy: TransferOverwritePolicyRecord) throws 
     
     func downloadEntry(sessionId: UInt64, remotePath: String, localDirectory: String, overwritePolicy: TransferOverwritePolicyRecord) throws 
     
-    func getInitialDirectory(sessionId: UInt64) throws  -> String
+    func getInitialDirectory(sessionId: UInt64) async throws  -> String
     
     func getTransferQueue()  -> [TransferTaskRecord]
     
@@ -698,7 +698,7 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
      * with their target resolved via READLINK. When `true`, the target's
      * metadata is returned instead.
      */
-    func stat(sessionId: UInt64, path: String, followSymlinks: Bool) throws  -> RemoteFileRecord
+    func stat(sessionId: UInt64, path: String, followSymlinks: Bool) async throws  -> RemoteFileRecord
     
     func upload(sessionId: UInt64, localPath: String, remotePath: String, overwritePolicy: TransferOverwritePolicyRecord) throws 
     
@@ -715,9 +715,9 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
  * shared Tokio runtime, so their progress is observed via
  * `get_transfer_queue` polling.
  *
- * Methods exported with `async_runtime = "tokio"` (currently
- * `list_directory`) are the exception: they do not park the calling thread
- * and should be awaited directly rather than wrapped in a detached task.
+ * Methods exported with `async_runtime = "tokio"` are the exception: they do
+ * not park the calling thread and should be awaited directly rather than
+ * wrapped in a detached task.
  */
 open class DockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -809,14 +809,20 @@ open func clearCompletedTransfers()  {try! rustCall() {
 }
 }
     
-open func connect(profile: ConnectionProfileRecord)throws  -> UInt64  {
-    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_connect(
-            self.uniffiCloneHandle(),
-        FfiConverterTypeConnectionProfileRecord_lower(profile),uniffiCallStatus
-    )
-})
+open func connect(profile: ConnectionProfileRecord)async throws  -> UInt64  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_connect(
+                        self.uniffiCloneHandle(),FfiConverterTypeConnectionProfileRecord_lower(profile)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_u64,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_u64,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_u64,
+            liftFunc: FfiConverterUInt64.lift,
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
 open func createDirectory(sessionId: UInt64, remotePath: String)throws   {try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
@@ -858,13 +864,20 @@ open func deleteEntry(sessionId: UInt64, remotePath: String, recursive: Bool)thr
 })
 }
     
-open func disconnect(sessionId: UInt64)throws   {try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_disconnect(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),uniffiCallStatus
-    )
-}
+open func disconnect(sessionId: UInt64)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_disconnect(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_void,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_void,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
 open func download(sessionId: UInt64, remotePath: String, localPath: String, overwritePolicy: TransferOverwritePolicyRecord)throws   {try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
@@ -891,14 +904,20 @@ open func downloadEntry(sessionId: UInt64, remotePath: String, localDirectory: S
 }
 }
     
-open func getInitialDirectory(sessionId: UInt64)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_get_initial_directory(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),uniffiCallStatus
-    )
-})
+open func getInitialDirectory(sessionId: UInt64)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_get_initial_directory(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
 open func getTransferQueue() -> [TransferTaskRecord]  {
@@ -1044,16 +1063,20 @@ open func setPermissions(sessionId: UInt64, path: String, mode: UInt32)throws   
      * with their target resolved via READLINK. When `true`, the target's
      * metadata is returned instead.
      */
-open func stat(sessionId: UInt64, path: String, followSymlinks: Bool)throws  -> RemoteFileRecord  {
-    return try  FfiConverterTypeRemoteFileRecord_lift(try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_stat(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),
-        FfiConverterString.lower(path),
-        FfiConverterBool.lower(followSymlinks),uniffiCallStatus
-    )
-})
+open func stat(sessionId: UInt64, path: String, followSymlinks: Bool)async throws  -> RemoteFileRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_stat(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId),FfiConverterString.lower(path),FfiConverterBool.lower(followSymlinks)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeRemoteFileRecord_lift,
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
 open func upload(sessionId: UInt64, localPath: String, remotePath: String, overwritePolicy: TransferOverwritePolicyRecord)throws   {try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
@@ -3418,7 +3441,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_clear_completed_transfers() != 32369) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_connect() != 25088) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_connect() != 26345) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_create_directory() != 58510) {
@@ -3430,7 +3453,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_delete_entry() != 55797) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_disconnect() != 3130) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_disconnect() != 58684) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_download() != 33085) {
@@ -3439,7 +3462,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_download_entry() != 23068) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_get_initial_directory() != 25280) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_get_initial_directory() != 56907) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_get_transfer_queue() != 45041) {
@@ -3478,7 +3501,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_set_permissions() != 57122) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_stat() != 37616) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_stat() != 60991) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_upload() != 14979) {

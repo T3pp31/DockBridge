@@ -95,11 +95,6 @@ impl DockBridgeClient {
         result
     }
 
-    pub(super) fn spawn_health_monitor(&self, session_id: u64) -> Result<(), DockBridgeError> {
-        let _ = block_on(self.spawn_health_monitor_inner(session_id))?;
-        Ok(())
-    }
-
     pub(super) async fn spawn_health_monitor_inner(
         &self,
         session_id: u64,
