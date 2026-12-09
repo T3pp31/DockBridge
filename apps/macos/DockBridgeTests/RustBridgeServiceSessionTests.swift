@@ -321,6 +321,56 @@ final class RustBridgeServiceSessionTests: XCTestCase {
         }
     }
 
+    func testConnectUsesSecondHomeCandidateWhenFirstIsNotDirectory() async throws {
+        func record(path: String, isDirectory: Bool) -> RemoteFileRecord {
+            RemoteFileRecord(
+                name: URL(fileURLWithPath: path).lastPathComponent,
+                path: path,
+                isDirectory: isDirectory,
+                isSymlink: false,
+                size: 0,
+                modifiedAtSecs: nil,
+                permissions: nil,
+                uid: nil,
+                gid: nil,
+                symlinkTarget: nil,
+                symlinkTargetIsDir: nil
+            )
+        }
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(42),
+            initialDirectoryResult: .success("/"),
+            statResults: [
+                "/home/alice": record(path: "/home/alice", isDirectory: false),
+                "/Users/alice": record(path: "/Users/alice", isDirectory: true),
+            ]
+        )
+        let bridge = try makeBridgeWithMockClient(mockClient)
+        let profile = ConnectionProfile(name: "Home", host: "home.example.com", port: 22, username: "alice")
+
+        let session = try await bridge.connectToNewSession(profile: profile, password: nil, passphrase: nil)
+
+        XCTAssertEqual(session.initialRemoteDirectory, "/Users/alice")
+        XCTAssertEqual(bridge.initialRemoteDirectory, "/Users/alice")
+        XCTAssertEqual(mockClient.statPaths, ["/home/alice", "/Users/alice"])
+        XCTAssertEqual(mockClient.statFollowSymlinks, [true, true])
+    }
+
+    func testConnectFallsBackToInitialDirectoryWhenHomeCandidatesAreUnavailable() async throws {
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(43),
+            initialDirectoryResult: .success("/")
+        )
+        let bridge = try makeBridgeWithMockClient(mockClient)
+        let profile = ConnectionProfile(name: "Fallback", host: "fallback.example.com", port: 22, username: "alice")
+
+        let session = try await bridge.connectToNewSession(profile: profile, password: nil, passphrase: nil)
+
+        XCTAssertEqual(session.initialRemoteDirectory, "/")
+        XCTAssertEqual(mockClient.statPaths, ["/home/alice", "/Users/alice"])
+        XCTAssertEqual(mockClient.statFollowSymlinks, [true, true])
+    }
+
     func testFailedInitialDirectoryDisconnectsRustSessionAndRestoresPreviousActiveSession() async throws {
         let mockClient = MockDockBridgeClient(
             connectResult: .success(42),
@@ -435,6 +485,9 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
     private var _disconnectedSessionIDs: [UInt64] = []
     private var _transferQueueMainThreadFlags: [Bool] = []
     private var _cancelTransferMainThreadFlags: [Bool] = []
+    private var _statPaths: [String] = []
+    private var _statFollowSymlinks: [Bool] = []
+    private let statResults: [String: RemoteFileRecord]
 
     var disconnectedSessionIDs: [UInt64] {
         lock.withLock { _disconnectedSessionIDs }
@@ -448,30 +501,40 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
         lock.withLock { _cancelTransferMainThreadFlags }
     }
 
+    var statPaths: [String] {
+        lock.withLock { _statPaths }
+    }
+
+    var statFollowSymlinks: [Bool] {
+        lock.withLock { _statFollowSymlinks }
+    }
+
     init(
         connectResult: Result<UInt64, Error>,
         initialDirectoryResult: Result<String, Error>,
         disconnectError: Error? = nil,
-        cancelTransferError: Error? = nil
+        cancelTransferError: Error? = nil,
+        statResults: [String: RemoteFileRecord] = [:]
     ) {
         self.connectResult = connectResult
         self.initialDirectoryResult = initialDirectoryResult
         self.disconnectError = disconnectError
         self.cancelTransferError = cancelTransferError
+        self.statResults = statResults
     }
 
-    func connect(profile: ConnectionProfileRecord) throws -> UInt64 {
+    func connect(profile: ConnectionProfileRecord) async throws -> UInt64 {
         try connectResult.get()
     }
 
-    func disconnect(sessionId: UInt64) throws {
+    func disconnect(sessionId: UInt64) async throws {
         lock.withLock { _disconnectedSessionIDs.append(sessionId) }
         if let disconnectError {
             throw disconnectError
         }
     }
 
-    func getInitialDirectory(sessionId: UInt64) throws -> String {
+    func getInitialDirectory(sessionId: UInt64) async throws -> String {
         try initialDirectoryResult.get()
     }
 
@@ -483,11 +546,11 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
     }
     func clearAllTransfers() throws {}
     func clearCompletedTransfers() {}
-    func createDirectory(sessionId: UInt64, remotePath: String) throws {}
-    func delete(sessionId: UInt64, remotePath: String) throws {}
-    func deleteEntry(sessionId: UInt64, remotePath: String, recursive: Bool) throws -> UInt64 { 0 }
-    func download(sessionId: UInt64, remotePath: String, localPath: String, overwritePolicy: TransferOverwritePolicyRecord) throws {}
-    func downloadEntry(sessionId: UInt64, remotePath: String, localDirectory: String, overwritePolicy: TransferOverwritePolicyRecord) throws {}
+    func createDirectory(sessionId: UInt64, remotePath: String) async throws {}
+    func delete(sessionId: UInt64, remotePath: String) async throws {}
+    func deleteEntry(sessionId: UInt64, remotePath: String, recursive: Bool) async throws -> UInt64 { 0 }
+    func download(sessionId: UInt64, remotePath: String, localPath: String, overwritePolicy: TransferOverwritePolicyRecord) async throws {}
+    func downloadEntry(sessionId: UInt64, remotePath: String, localDirectory: String, overwritePolicy: TransferOverwritePolicyRecord) async throws {}
     func getTransferQueue() -> [TransferTaskRecord] {
         lock.withLock { _transferQueueMainThreadFlags.append(Thread.isMainThread) }
         return []
@@ -498,14 +561,21 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
     func knownHostsReset(backup: Bool) throws {}
     func knownHostsStatus() -> KnownHostsStatusRecord { .available }
     func listDirectory(sessionId: UInt64, path: String) async throws -> [RemoteFileRecord] { [] }
-    func readLink(sessionId: UInt64, path: String) throws -> String { "" }
-    func rename(sessionId: UInt64, from: String, to: String) throws {}
-    func renameNoOverwrite(sessionId: UInt64, from: String, to: String) throws {}
-    func retryTransfer(sessionId: UInt64, taskId: UInt64) throws {}
-    func setPermissions(sessionId: UInt64, path: String, mode: UInt32) throws {}
-    func stat(sessionId: UInt64, path: String, followSymlinks: Bool) throws -> RemoteFileRecord {
+    func readLink(sessionId: UInt64, path: String) async throws -> String { "" }
+    func rename(sessionId: UInt64, from: String, to: String) async throws {}
+    func renameNoOverwrite(sessionId: UInt64, from: String, to: String) async throws {}
+    func retryTransfer(sessionId: UInt64, taskId: UInt64) async throws {}
+    func setPermissions(sessionId: UInt64, path: String, mode: UInt32) async throws {}
+    func stat(sessionId: UInt64, path: String, followSymlinks: Bool) async throws -> RemoteFileRecord {
+        lock.withLock {
+            _statPaths.append(path)
+            _statFollowSymlinks.append(followSymlinks)
+        }
+        if let result = statResults[path] {
+            return result
+        }
         throw DockBridgeError.Other(message: "not implemented")
     }
-    func upload(sessionId: UInt64, localPath: String, remotePath: String, overwritePolicy: TransferOverwritePolicyRecord) throws {}
-    func uploadEntry(sessionId: UInt64, localPath: String, remoteDirectory: String, overwritePolicy: TransferOverwritePolicyRecord) throws {}
+    func upload(sessionId: UInt64, localPath: String, remotePath: String, overwritePolicy: TransferOverwritePolicyRecord) async throws {}
+    func uploadEntry(sessionId: UInt64, localPath: String, remoteDirectory: String, overwritePolicy: TransferOverwritePolicyRecord) async throws {}
 }
