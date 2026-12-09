@@ -355,18 +355,18 @@ final class KnownHostsErrorMessageTests: XCTestCase {
 final class ErrorRecoveryKindTests: XCTestCase {
     func testAuthMessagesMapToEditConnection() {
         XCTAssertEqual(
-            MainViewModel.recoveryKind(
+            ErrorRecoveryClassifier.recoveryKind(
                 for: String(localized: "Check the username and password."),
                 isDisconnected: false
             ),
             .editConnection
         )
         XCTAssertEqual(
-            MainViewModel.recoveryKind(for: "authentication failed", isDisconnected: true),
+            ErrorRecoveryClassifier.recoveryKind(for: "authentication failed", isDisconnected: true),
             .editConnection
         )
         XCTAssertEqual(
-            MainViewModel.recoveryKind(
+            ErrorRecoveryClassifier.recoveryKind(
                 for: "Access to the private key was denied. Open the connection settings.",
                 isDisconnected: false
             ),
@@ -377,11 +377,11 @@ final class ErrorRecoveryKindTests: XCTestCase {
     func testPermissionDeniedDoesNotMapToEditConnection() {
         let friendly = DockBridgeError.friendlyMessage(for: "failed to upload: permission denied")
         XCTAssertEqual(
-            MainViewModel.recoveryKind(for: friendly, isDisconnected: false),
+            ErrorRecoveryClassifier.recoveryKind(for: friendly, isDisconnected: false),
             .showInQueue
         )
         XCTAssertNotEqual(
-            MainViewModel.recoveryKind(for: "permission denied", isDisconnected: false),
+            ErrorRecoveryClassifier.recoveryKind(for: "permission denied", isDisconnected: false),
             .editConnection
         )
     }
@@ -391,25 +391,25 @@ final class ErrorRecoveryKindTests: XCTestCase {
             for: "failed to list directory '/root': Permission denied"
         )
         XCTAssertEqual(
-            MainViewModel.recoveryKind(for: friendly, isDisconnected: false),
+            ErrorRecoveryClassifier.recoveryKind(for: friendly, isDisconnected: false),
             .none
         )
     }
 
     func testTransferFailuresMapToShowInQueue() {
         XCTAssertEqual(
-            MainViewModel.recoveryKind(for: "failed to upload '/tmp/a' to '/remote/a'", isDisconnected: false),
+            ErrorRecoveryClassifier.recoveryKind(for: "failed to upload '/tmp/a' to '/remote/a'", isDisconnected: false),
             .showInQueue
         )
         XCTAssertEqual(
-            MainViewModel.recoveryKind(for: "failed to download remote file", isDisconnected: false),
+            ErrorRecoveryClassifier.recoveryKind(for: "failed to download remote file", isDisconnected: false),
             .showInQueue
         )
     }
 
     func testDisconnectedMapsToReconnect() {
         XCTAssertEqual(
-            MainViewModel.recoveryKind(
+            ErrorRecoveryClassifier.recoveryKind(
                 for: String(localized: "The connection was closed. Reconnect and try again."),
                 isDisconnected: true
             ),
@@ -421,14 +421,14 @@ final class ErrorRecoveryKindTests: XCTestCase {
         let alpha = ConnectionProfile(name: "Alpha", host: "alpha.example", username: "alice")
         let beta = ConnectionProfile(name: "Beta", host: "beta.example", username: "bob")
         let message = "session closed for \(alpha.endpointLabel)"
-        let matched = MainViewModel.profileMentioned(in: message, profiles: [alpha, beta])
+        let matched = ErrorRecoveryClassifier.profileMentioned(in: message, profiles: [alpha, beta])
         XCTAssertEqual(matched?.id, alpha.id)
     }
 
     func testProfileMentionedReturnsNilWhenAmbiguous() {
         let one = ConnectionProfile(name: "", host: "shared.example", username: "a")
         let two = ConnectionProfile(name: "", host: "shared.example", username: "b")
-        let matched = MainViewModel.profileMentioned(
+        let matched = ErrorRecoveryClassifier.profileMentioned(
             in: "error talking to shared.example",
             profiles: [one, two]
         )

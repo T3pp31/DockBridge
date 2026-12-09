@@ -72,6 +72,23 @@ test_ids = [
 ]
 
 [[feature]]
+id = "connection-error-recovery"
+name = "接続エラー recovery"
+user_goal = "接続や転送の失敗内容に応じて、再接続・接続設定修正・転送queue確認へ進む"
+entry_points = ["apps/macos/DockBridge/Views/Main/MainView.swift"]
+implementation = [
+  "apps/macos/DockBridge/Models/ConnectionStatus.swift",
+  "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
+]
+verification = ["macos"]
+test_ids = [
+  "testAuthMessagesMapToEditConnection",
+  "testDisconnectedMapsToReconnect",
+  "testProfileMentionedReturnsNilWhenAmbiguous",
+  "testTransferFailuresMapToShowInQueue",
+]
+
+[[feature]]
 id = "multi-session-management"
 name = "複数セッション管理"
 user_goal = "複数のSFTP接続を保持し、表示対象セッションを切り替える"
