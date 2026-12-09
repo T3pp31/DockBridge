@@ -2,35 +2,23 @@ import Foundation
 
 enum RemoteNamespaceOperationError: LocalizedError {
     case notConnected
-    case invalidMove
-    case invalidEntryName
-    case invalidPath(String)
     case destinationCheckUnavailable
     case destinationAlreadyExists
-    case operationFailed(Error)
 
     var errorDescription: String? {
         switch self {
         case .notConnected:
             return String(localized: "Not connected to a remote host.")
-        case .invalidMove:
-            return FileDropError.invalidMove.localizedDescription
-        case .invalidEntryName:
-            return RemoteEntryNameError.invalidCharacters.localizedDescription
-        case .invalidPath(let path):
-            return RemotePathError.invalidPath(path).localizedDescription
         case .destinationCheckUnavailable:
             return String(localized: "Unable to check the remote destination. Try again.")
         case .destinationAlreadyExists:
             return String(localized: "A file already exists at the destination.")
-        case .operationFailed(let error):
-            return error.dockBridgeUserMessage
         }
     }
 }
 
-/// Remote namespace mutations used by the remote pane. User-initiated moves
-/// and renames never silently replace an existing destination.
+/// Remote namespace mutations and destination existence checks. User-initiated
+/// moves and renames never silently replace an existing destination.
 @MainActor
 enum RemoteNamespaceOperationService {
     /// `true` and `false` are conclusive; `nil` means the check could not run.
@@ -46,12 +34,10 @@ enum RemoteNamespaceOperationService {
         from source: String,
         toDirectory directory: String
     ) async throws {
-        guard bridge.isConnected else {
-            throw RemoteNamespaceOperationError.notConnected
-        }
         guard FileDropValidation.canMoveRemoteItem(from: source, to: directory) else {
-            throw RemoteNamespaceOperationError.invalidMove
+            throw FileDropError.invalidMove
         }
+        try requireConnected(bridge)
 
         let name = (source as NSString).lastPathComponent
         let destination = RemotePath.join(directory, name)
@@ -64,11 +50,12 @@ enum RemoteNamespaceOperationService {
         to name: String
     ) async throws {
         guard RemotePath.isValidEntryName(name) else {
-            throw RemoteNamespaceOperationError.invalidEntryName
+            throw RemoteEntryNameError.invalidCharacters
         }
         guard let parent = try? RemotePath.parent(of: targetPath) else {
-            throw RemoteNamespaceOperationError.invalidPath(targetPath)
+            throw RemotePathError.invalidPath(targetPath)
         }
+        try requireConnected(bridge)
         let newPath = RemotePath.join(parent, name)
         try await renameNoOverwriteAfterDestinationCheck(bridge: bridge, from: targetPath, to: newPath)
     }
@@ -79,29 +66,22 @@ enum RemoteNamespaceOperationService {
         in directory: String
     ) async throws {
         guard RemotePath.isValidEntryName(name) else {
-            throw RemoteNamespaceOperationError.invalidEntryName
+            throw RemoteEntryNameError.invalidCharacters
         }
+        try requireConnected(bridge)
         let path = RemotePath.join(directory, name)
-        do {
-            try await bridge.mkdirRemote(path: path)
-        } catch {
-            throw RemoteNamespaceOperationError.operationFailed(error)
-        }
+        try await bridge.mkdirRemote(path: path)
     }
 
     static func deleteItem(bridge: any RemoteBridging, path: String) async throws {
-        do {
-            try await bridge.deleteRemote(path: path)
-        } catch {
-            throw RemoteNamespaceOperationError.operationFailed(error)
-        }
+        try requireConnected(bridge)
+        try await bridge.deleteRemote(path: path)
     }
 
-    static func userMessage(for error: Error) -> String {
-        if let operationError = error as? RemoteNamespaceOperationError {
-            return operationError.localizedDescription
+    private static func requireConnected(_ bridge: any RemoteBridging) throws {
+        guard bridge.isConnected else {
+            throw RemoteNamespaceOperationError.notConnected
         }
-        return error.dockBridgeUserMessage
     }
 
     /// The pre-check is not atomic with the rename; a no-overwrite rename
@@ -118,10 +98,6 @@ enum RemoteNamespaceOperationService {
         if destinationExists {
             throw RemoteNamespaceOperationError.destinationAlreadyExists
         }
-        do {
-            try await bridge.renameRemoteNoOverwrite(from: source, to: destination)
-        } catch {
-            throw RemoteNamespaceOperationError.operationFailed(error)
-        }
+        try await bridge.renameRemoteNoOverwrite(from: source, to: destination)
     }
 }

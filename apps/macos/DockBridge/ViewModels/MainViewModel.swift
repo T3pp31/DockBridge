@@ -1176,7 +1176,7 @@ final class MainViewModel: ObservableObject {
             await reloadRemote()
             return true
         } catch {
-            errorMessage = RemoteNamespaceOperationService.userMessage(for: error)
+            errorMessage = error.dockBridgeUserMessage
             return false
         }
     }
@@ -1199,7 +1199,7 @@ final class MainViewModel: ObservableObject {
             try await RemoteNamespaceOperationService.deleteItem(bridge: bridge, path: path)
             await reloadRemote()
         } catch {
-            errorMessage = RemoteNamespaceOperationService.userMessage(for: error)
+            errorMessage = error.dockBridgeUserMessage
         }
     }
 
@@ -1226,7 +1226,7 @@ final class MainViewModel: ObservableObject {
             renameText = ""
             await reloadRemote()
         } catch {
-            errorMessage = RemoteNamespaceOperationService.userMessage(for: error)
+            errorMessage = error.dockBridgeUserMessage
         }
     }
 
@@ -1242,7 +1242,7 @@ final class MainViewModel: ObservableObject {
             showMkdirPrompt = false
             await reloadRemote()
         } catch {
-            errorMessage = RemoteNamespaceOperationService.userMessage(for: error)
+            errorMessage = error.dockBridgeUserMessage
         }
     }
 
