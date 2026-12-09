@@ -307,14 +307,8 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
 
     // MARK: - HostKeyHandler
 
-    nonisolated func promptUnknownHost(challenge: HostKeyChallenge) -> Bool {
-        do {
-            return try DropOperationSync.run { @MainActor in
-                await self.awaitHostKeyDecision(for: challenge)
-            }
-        } catch {
-            return false
-        }
+    nonisolated func promptUnknownHost(challenge: HostKeyChallenge) async -> Bool {
+        await awaitHostKeyDecision(for: challenge)
     }
 
     @MainActor
@@ -372,18 +366,12 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         name: String,
         instructions: String,
         prompts: [KbdInteractivePromptRecord]
-    ) -> [String?] {
-        do {
-            return try DropOperationSync.run { @MainActor in
-                await self.awaitKbdInteractiveAnswers(
-                    name: name,
-                    instructions: instructions,
-                    prompts: prompts
-                )
-            }
-        } catch {
-            return prompts.map { _ in nil }
-        }
+    ) async -> [String?] {
+        await awaitKbdInteractiveAnswers(
+            name: name,
+            instructions: instructions,
+            prompts: prompts
+        )
     }
 
     func respondToKbdInteractiveChallenge(_ answers: [String?]?) {

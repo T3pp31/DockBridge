@@ -1,3 +1,8 @@
+//! Async callback interfaces must keep `uniffi::export` outside
+//! `async_trait`: UniFFI first records the async foreign-callback signature,
+//! then `async_trait` makes the Rust trait object-safe for adapters. Preserve
+//! that attribute order when adding another async callback interface.
+
 use std::sync::Arc;
 
 use dockbridge_core::{AuthPromptHandler, HostKeyPrompt};
@@ -6,8 +11,9 @@ use crate::records::HostKeyChallenge;
 
 /// Callback invoked when a host key is not yet trusted.
 #[uniffi::export(callback_interface)]
+#[async_trait::async_trait]
 pub trait HostKeyHandler: Send + Sync {
-    fn prompt_unknown_host(&self, challenge: HostKeyChallenge) -> bool;
+    async fn prompt_unknown_host(&self, challenge: HostKeyChallenge) -> bool;
 }
 
 /// Callback invoked when an active SSH/SFTP session is lost.
@@ -30,8 +36,9 @@ pub struct KbdInteractivePromptRecord {
 /// Callback invoked when the server requests keyboard-interactive input
 /// (PAM/2FA challenges). Returns one answer per prompt; `None` cancels.
 #[uniffi::export(callback_interface)]
+#[async_trait::async_trait]
 pub trait KeyboardInteractivePromptHandler: Send + Sync {
-    fn prompt(
+    async fn prompt(
         &self,
         name: String,
         instructions: String,
@@ -43,24 +50,27 @@ pub(crate) struct UniffiAuthPrompt {
     pub(crate) handler: Arc<dyn KeyboardInteractivePromptHandler>,
 }
 
+#[async_trait::async_trait]
 impl AuthPromptHandler for UniffiAuthPrompt {
-    fn prompt(
+    async fn prompt(
         &self,
         name: &str,
         instructions: &str,
         prompts: &[dockbridge_core::KbdInteractivePrompt],
     ) -> Vec<Option<String>> {
-        self.handler.prompt(
-            name.to_string(),
-            instructions.to_string(),
-            prompts
-                .iter()
-                .map(|prompt| KbdInteractivePromptRecord {
-                    text: prompt.text.clone(),
-                    echo: prompt.echo,
-                })
-                .collect(),
-        )
+        self.handler
+            .prompt(
+                name.to_string(),
+                instructions.to_string(),
+                prompts
+                    .iter()
+                    .map(|prompt| KbdInteractivePromptRecord {
+                        text: prompt.text.clone(),
+                        echo: prompt.echo,
+                    })
+                    .collect(),
+            )
+            .await
     }
 }
 
@@ -68,28 +78,33 @@ pub(crate) struct UniffiHostKeyPrompt {
     pub(crate) handler: Arc<dyn HostKeyHandler>,
 }
 
+#[async_trait::async_trait]
 impl HostKeyPrompt for UniffiHostKeyPrompt {
-    fn prompt_unknown_host(&self, host: &str, port: u16, fingerprint_sha256: &str) -> bool {
-        self.handler.prompt_unknown_host(HostKeyChallenge {
-            host: host.to_string(),
-            port,
-            fingerprint_sha256: fingerprint_sha256.to_string(),
-            expected_fingerprint_sha256: None,
-        })
+    async fn prompt_unknown_host(&self, host: &str, port: u16, fingerprint_sha256: &str) -> bool {
+        self.handler
+            .prompt_unknown_host(HostKeyChallenge {
+                host: host.to_string(),
+                port,
+                fingerprint_sha256: fingerprint_sha256.to_string(),
+                expected_fingerprint_sha256: None,
+            })
+            .await
     }
 
-    fn prompt_mismatch_host(
+    async fn prompt_mismatch_host(
         &self,
         host: &str,
         port: u16,
         expected_fingerprint_sha256: &str,
         actual_fingerprint_sha256: &str,
     ) -> bool {
-        self.handler.prompt_unknown_host(HostKeyChallenge {
-            host: host.to_string(),
-            port,
-            fingerprint_sha256: actual_fingerprint_sha256.to_string(),
-            expected_fingerprint_sha256: Some(expected_fingerprint_sha256.to_string()),
-        })
+        self.handler
+            .prompt_unknown_host(HostKeyChallenge {
+                host: host.to_string(),
+                port,
+                fingerprint_sha256: actual_fingerprint_sha256.to_string(),
+                expected_fingerprint_sha256: Some(expected_fingerprint_sha256.to_string()),
+            })
+            .await
     }
 }

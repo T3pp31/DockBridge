@@ -16,6 +16,7 @@ default = ["disable-cli-password"]
 disable-cli-password = []
 
 [dependencies]
+async-trait.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 dockbridge-core = { path = "../core" }

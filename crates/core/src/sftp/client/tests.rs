@@ -33,8 +33,9 @@ use crate::transfer::TransferOverwritePolicy;
 use russh_sftp::client::error::Error as SftpClientError;
 
 struct AcceptAllPromptProxy;
+#[async_trait::async_trait]
 impl crate::ssh::HostKeyPrompt for AcceptAllPromptProxy {
-    fn prompt_unknown_host(&self, _: &str, _: u16, _: &str) -> bool {
+    async fn prompt_unknown_host(&self, _: &str, _: u16, _: &str) -> bool {
         true
     }
 }
@@ -4056,8 +4057,9 @@ struct StaticAuthPrompt {
     answer: Option<String>,
 }
 
+#[async_trait::async_trait]
 impl crate::ssh::AuthPromptHandler for StaticAuthPrompt {
-    fn prompt(
+    async fn prompt(
         &self,
         _name: &str,
         _instructions: &str,
