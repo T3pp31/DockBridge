@@ -221,6 +221,16 @@ def xcodebuild_test_command(xcodebuild: str) -> list[str]:
     ]
 
 
+def resolve_swiftlint() -> str | None:
+    return _resolve_tool(
+        "swiftlint",
+        ("/opt/homebrew/bin/swiftlint", "/usr/local/bin/swiftlint"),
+    ) or _resolve_tool(
+        "swiftlint-static",
+        (str(Path.home() / ".cargo/bin/swiftlint-static"),),
+    )
+
+
 def run_swift_checks(repo_root: Path = REPO_ROOT, run_xcodebuild: bool = False) -> list[CheckResult]:
     results: list[CheckResult] = []
 
@@ -244,7 +254,7 @@ def run_swift_checks(repo_root: Path = REPO_ROOT, run_xcodebuild: bool = False) 
             )
         )
 
-    swiftlint = _resolve_tool("swiftlint", ("/opt/homebrew/bin/swiftlint", "/usr/local/bin/swiftlint"))
+    swiftlint = resolve_swiftlint()
     if swiftlint:
         results.append(
             _run_cmd(
