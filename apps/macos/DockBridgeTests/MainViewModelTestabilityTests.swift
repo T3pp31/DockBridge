@@ -878,6 +878,14 @@ final class MainViewModelTestabilityTests: XCTestCase {
 
     func testTransferOverwritePlannerPrecheckMatrix() {
         XCTAssertEqual(
+            TransferOverwritePlanner.precheck(policy: .replace, destinationExists: true),
+            .perform(.replace)
+        )
+        XCTAssertEqual(
+            TransferOverwritePlanner.precheck(policy: .replace, destinationExists: false),
+            .perform(.replace)
+        )
+        XCTAssertEqual(
             TransferOverwritePlanner.precheck(policy: .replace, destinationExists: nil),
             .perform(.replace)
         )
@@ -905,6 +913,12 @@ final class MainViewModelTestabilityTests: XCTestCase {
             TransferOverwritePlanner.precheck(policy: .ask, destinationExists: nil),
             .askUser
         )
+    }
+
+    func testTransferOverwritePlannerOwnsDestinationCheckRequirement() {
+        XCTAssertFalse(TransferOverwritePlanner.requiresDestinationCheck(.replace))
+        XCTAssertTrue(TransferOverwritePlanner.requiresDestinationCheck(.failIfExists))
+        XCTAssertTrue(TransferOverwritePlanner.requiresDestinationCheck(.ask))
     }
 
     func testOverwriteAskShowsSheetWhenDestinationExists() async throws {

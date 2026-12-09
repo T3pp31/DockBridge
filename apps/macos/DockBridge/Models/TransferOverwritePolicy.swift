@@ -49,6 +49,15 @@ enum TransferOverwritePrecheck: Equatable, Sendable {
 /// Maps the user-facing overwrite policy and destination pre-check to a bridge-safe action.
 /// Missing or indeterminate destinations never degrade into an unconditional overwrite.
 enum TransferOverwritePlanner {
+    static func requiresDestinationCheck(_ policy: TransferOverwritePolicy) -> Bool {
+        switch policy {
+        case .replace:
+            return false
+        case .failIfExists, .ask:
+            return true
+        }
+    }
+
     static func precheck(
         policy: TransferOverwritePolicy,
         destinationExists: Bool?

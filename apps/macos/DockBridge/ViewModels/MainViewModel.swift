@@ -1122,10 +1122,10 @@ final class MainViewModel: ObservableObject {
     ) async -> Bool {
         let policy = settings.loadConfig().transferOverwritePolicy
         let destinationState: Bool?
-        if policy == .replace {
-            destinationState = nil
-        } else {
+        if TransferOverwritePlanner.requiresDestinationCheck(policy) {
             destinationState = await destinationExists(at: destinationPath, side: destinationSide)
+        } else {
+            destinationState = nil
         }
 
         switch TransferOverwritePlanner.precheck(
