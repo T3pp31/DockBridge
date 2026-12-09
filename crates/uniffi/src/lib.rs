@@ -318,9 +318,7 @@ impl DockBridgeClient {
         let overwrite_policy: TransferOverwritePolicy = overwrite_policy.into();
         let upload_manager = Arc::clone(&self.transfer_manager);
         let prepare_manager = Arc::clone(&upload_manager);
-        // Await registration so path/walk errors reach Swift. The transfer
-        // itself remains on the shared runtime because it may run for a long
-        // time (issue #286); queue progress is observed by polling.
+        // INVARIANT: Registration is awaited while the transfer runs on the shared runtime (issue #286).
         let (upload_session, prepared) = self
             .with_session(session_id, move |session| {
                 let prepare_manager = Arc::clone(&prepare_manager);
@@ -358,8 +356,7 @@ impl DockBridgeClient {
         let overwrite_policy: TransferOverwritePolicy = overwrite_policy.into();
         let download_manager = Arc::clone(&self.transfer_manager);
         let prepare_manager = Arc::clone(&download_manager);
-        // See `upload_entry`: return registration errors before completion
-        // and run the potentially long transfer on the shared runtime.
+        // INVARIANT: Registration errors are returned before spawning the shared-runtime transfer.
         let (download_session, prepared) = self
             .with_session(session_id, move |session| {
                 let prepare_manager = Arc::clone(&prepare_manager);
@@ -509,9 +506,7 @@ impl DockBridgeClient {
             )));
         }
         let retry_manager = Arc::clone(&self.transfer_manager);
-        // See `upload_entry`: run the retried transfer on the shared runtime
-        // and return before the transfer completes. Failures surface as
-        // `TransferStatus::Failed` in the queue.
+        // INVARIANT: Retried transfers run on the shared runtime and surface failures in the queue.
         self.with_session(session_id, move |session| {
             let retry_manager = Arc::clone(&retry_manager);
             async move {

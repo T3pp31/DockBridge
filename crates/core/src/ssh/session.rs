@@ -1281,8 +1281,6 @@ mod tests {
         ) -> Vec<Option<String>> {
             assert_eq!(prompts.len(), 1);
             self.called.store(true, Ordering::SeqCst);
-            // The asynchronous wait alone exceeds the entire post-handshake
-            // timeout, so success proves prompt time is excluded.
             tokio::time::sleep(Duration::from_secs(AUTH_PROMPT_TEST_TIMEOUT_SECS + 1)).await;
             self.answers.clone()
         }
