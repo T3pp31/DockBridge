@@ -111,6 +111,7 @@ user_goal = "リモートディレクトリを移動し、ファイル一覧と�
 entry_points = ["apps/macos/DockBridge/Views/Main/RemotePaneView.swift"]
 implementation = [
   "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
+  "apps/macos/DockBridge/Services/RemoteNamespaceOperationService.swift",
   "crates/core/src/sftp/client.rs",
 ]
 verification = ["rust", "macos"]

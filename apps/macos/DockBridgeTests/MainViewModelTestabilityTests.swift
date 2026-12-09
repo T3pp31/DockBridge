@@ -177,6 +177,7 @@ final class MainViewModelTestabilityTests: XCTestCase {
     }
 
     func testConfirmedRemoteDeleteFailureIsReportedWithoutRetrying() async {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
         bridge.deleteFails = true
         let item = makeRemoteItem(name: "file.txt", path: "/file.txt")
         viewModel.requestDeleteRemote(item: item)
@@ -191,6 +192,36 @@ final class MainViewModelTestabilityTests: XCTestCase {
 
         await viewModel.confirmDeleteRemote()
         XCTAssertEqual(bridge.deleted, [item.path])
+    }
+
+    func testRemoteNamespaceMutationsRequireConnectionBeforeRemoteCalls() async {
+        let notConnectedMessage = String(localized: "Not connected to a remote host.")
+
+        let moved = await viewModel.moveRemoteItem(from: "/source/file.txt", toDirectory: "/target")
+        XCTAssertFalse(moved)
+        XCTAssertEqual(viewModel.errorMessage, notConnectedMessage)
+
+        viewModel.errorMessage = nil
+        viewModel.beginRename(item: makeRemoteItem(name: "old.txt", path: "/target/old.txt"))
+        viewModel.renameText = "new.txt"
+        await viewModel.commitRename()
+        XCTAssertEqual(viewModel.errorMessage, notConnectedMessage)
+
+        viewModel.errorMessage = nil
+        viewModel.mkdirName = "new-directory"
+        viewModel.showMkdirPrompt = true
+        await viewModel.commitMkdir()
+        XCTAssertEqual(viewModel.errorMessage, notConnectedMessage)
+
+        viewModel.errorMessage = nil
+        viewModel.requestDeleteRemote(item: makeRemoteItem(name: "file.txt", path: "/file.txt"))
+        await viewModel.confirmDeleteRemote()
+        XCTAssertEqual(viewModel.errorMessage, notConnectedMessage)
+
+        XCTAssertTrue(bridge.listedDirectories.isEmpty)
+        XCTAssertTrue(bridge.renamedNoOverwrite.isEmpty)
+        XCTAssertTrue(bridge.createdDirectories.isEmpty)
+        XCTAssertTrue(bridge.deleted.isEmpty)
     }
 
     private final class RecordingFileDropScopeService: FileDropSecurityScopeService {
