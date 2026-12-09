@@ -116,9 +116,9 @@ class ArchitectureLintTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("rust_sftp_to_transfer", result.stdout)
 
-    def test_legacy_overwrite_exception_is_exact_and_pinned(self):
+    def test_legacy_overwrite_exception_is_removed(self):
         client = ROOT / "crates/core/src/sftp/client.rs"
-        self.assertIn("use crate::transfer::TransferOverwritePolicy;", client.read_text())
+        self.assertNotIn("use crate::transfer::TransferOverwritePolicy;", client.read_text())
 
         def mutate(fixture):
             target = fixture / "crates/core/src/sftp/path.rs"
@@ -136,18 +136,6 @@ class ArchitectureLintTests(unittest.TestCase):
         result = self.with_fixture(mutate)
         self.assertEqual(result.returncode, 1)
         self.assertIn("rust_sftp_to_transfer", result.stdout)
-
-    def test_removed_rust_legacy_import_fails_as_drift(self):
-        def mutate(fixture):
-            target = fixture / "crates/core/src/sftp/client.rs"
-            source = target.read_text()
-            line = "use crate::transfer::TransferOverwritePolicy;"
-            self.assertIn(line, source)
-            target.write_text(source.replace(line + "\n", "", 1))
-
-        result = self.with_fixture(mutate)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("rust_transfer_baseline_drift", result.stdout)
 
     def test_double_slash_inside_string_does_not_hide_singleton_use(self):
         def mutate(fixture):

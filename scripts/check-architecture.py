@@ -30,10 +30,7 @@ SWIFT_SINGLETON_BASELINE = {
     ("Models/StoredConnectionProfile.swift", "try SecurityScopedBookmarkService.shared.createBookmark(for: $0, readOnly: $1)"): 1,
 }
 
-LEGACY_TRANSFER_OVERWRITE_IMPORT = "use crate::transfer::TransferOverwritePolicy;"
-RUST_TRANSFER_BASELINE = {
-    ("sftp/client.rs", LEGACY_TRANSFER_OVERWRITE_IMPORT): 1,
-}
+RUST_TRANSFER_BASELINE = {}
 
 
 def blank_segment(segment: str) -> str:
@@ -173,8 +170,7 @@ def scan_rust_dependencies(rust_root=RUST_ROOT):
             violations.append(
                 f"{path}:{number}: error: the sftp layer must not depend on the transfer orchestration layer. "
                 "Move shared value types to a dependency-free module or pass narrow inputs across the boundary. "
-                "The pinned legacy TransferOverwritePolicy import is the only temporary exception and is deprecated "
-                "after the type moves to transfer_overwrite. [rust_sftp_to_transfer]"
+                "[rust_sftp_to_transfer]"
             )
     for (relative, line), expected in RUST_TRANSFER_BASELINE.items():
         missing = expected - counts[(relative, line)]
