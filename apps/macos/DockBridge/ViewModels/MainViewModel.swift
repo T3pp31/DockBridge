@@ -1154,18 +1154,10 @@ final class MainViewModel: ObservableObject {
     ) async -> Bool? {
         switch side {
         case .remote:
-            return await remoteDestinationExists(path: path)
+            return await RemoteNamespaceOperationService.destinationExists(bridge: bridge, path: path)
         case .local:
             return FileManager.default.fileExists(atPath: path)
         }
-    }
-
-    /// `true` and `false` are conclusive; `nil` means the check could not run.
-    private func remoteDestinationExists(path: String) async -> Bool? {
-        guard let parent = try? RemotePath.parent(of: path) else { return nil }
-        let name = (path as NSString).lastPathComponent
-        guard let items = try? await bridge.listDirectory(path: parent) else { return nil }
-        return items.contains { $0.name == name && !$0.isParentDirectory }
     }
 
     func moveLocalItem(from source: URL, toDirectory directory: URL) async throws {
@@ -1175,39 +1167,16 @@ final class MainViewModel: ObservableObject {
 
     @discardableResult
     func moveRemoteItem(from source: String, toDirectory directory: String) async -> Bool {
-        guard bridge.isConnected else {
-            errorMessage = String(localized: "Not connected to a remote host.")
-            return false
-        }
-
-        guard FileDropValidation.canMoveRemoteItem(from: source, to: directory) else {
-            errorMessage = FileDropError.invalidMove.localizedDescription
-            return false
-        }
-
-        let name = (source as NSString).lastPathComponent
-        let destination = RemotePath.join(directory, name)
-
         do {
-            // Refuse to silently replace an existing item at the destination
-            // (issue #694). The rename must be re-issued by the user after
-            // resolving the conflict.
-            guard let destinationExists = await remoteDestinationExists(path: destination) else {
-                errorMessage = String(localized: "Unable to check the remote destination. Try again.")
-                return false
-            }
-            if destinationExists {
-                errorMessage = String(localized: "A file already exists at the destination.")
-                return false
-            }
-            // The pre-check is not atomic with the rename; a no-overwrite
-            // rename rejects a destination created in the meantime instead of
-            // silently replacing it (issue #1155).
-            try await bridge.renameRemoteNoOverwrite(from: source, to: destination)
+            try await RemoteNamespaceOperationService.moveItem(
+                bridge: bridge,
+                from: source,
+                toDirectory: directory
+            )
             await reloadRemote()
             return true
         } catch {
-            errorMessage = error.dockBridgeUserMessage
+            errorMessage = RemoteNamespaceOperationService.userMessage(for: error)
             return false
         }
     }
@@ -1227,10 +1196,10 @@ final class MainViewModel: ObservableObject {
 
     private func deleteRemote(path: String) async {
         do {
-            try await bridge.deleteRemote(path: path)
+            try await RemoteNamespaceOperationService.deleteItem(bridge: bridge, path: path)
             await reloadRemote()
         } catch {
-            errorMessage = error.dockBridgeUserMessage
+            errorMessage = RemoteNamespaceOperationService.userMessage(for: error)
         }
     }
 
@@ -1242,57 +1211,38 @@ final class MainViewModel: ObservableObject {
     func commitRename() async {
         guard let target = renameTarget else { return }
         let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard RemotePath.isValidEntryName(name) else {
-            errorMessage = RemoteEntryNameError.invalidCharacters.localizedDescription
-            return
-        }
         guard name != target.name else {
             renameTarget = nil
             renameText = ""
             return
         }
-        guard let parent = try? RemotePath.parent(of: target.path) else {
-            errorMessage = RemotePathError.invalidPath(target.path).localizedDescription
-            return
-        }
-        let newPath = RemotePath.join(parent, name)
-
         do {
-            // Refuse to silently replace an existing item (issue #694).
-            guard let destinationExists = await remoteDestinationExists(path: newPath) else {
-                errorMessage = String(localized: "Unable to check the remote destination. Try again.")
-                return
-            }
-            if destinationExists {
-                errorMessage = String(localized: "A file already exists at the destination.")
-                return
-            }
-            // Same non-atomic check-then-rename window as moveRemoteItem;
-            // reject a concurrently created destination (issue #1155).
-            try await bridge.renameRemoteNoOverwrite(from: target.path, to: newPath)
+            try await RemoteNamespaceOperationService.renameItem(
+                bridge: bridge,
+                targetPath: target.path,
+                to: name
+            )
             renameTarget = nil
             renameText = ""
             await reloadRemote()
         } catch {
-            errorMessage = error.dockBridgeUserMessage
+            errorMessage = RemoteNamespaceOperationService.userMessage(for: error)
         }
     }
 
     func commitMkdir() async {
         let name = mkdirName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard RemotePath.isValidEntryName(name) else {
-            errorMessage = RemoteEntryNameError.invalidCharacters.localizedDescription
-            return
-        }
-        let path = RemotePath.join(remotePath, name)
-
         do {
-            try await bridge.mkdirRemote(path: path)
+            try await RemoteNamespaceOperationService.makeDirectory(
+                bridge: bridge,
+                named: name,
+                in: remotePath
+            )
             mkdirName = ""
             showMkdirPrompt = false
             await reloadRemote()
         } catch {
-            errorMessage = error.dockBridgeUserMessage
+            errorMessage = RemoteNamespaceOperationService.userMessage(for: error)
         }
     }
 

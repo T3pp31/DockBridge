@@ -105,6 +105,7 @@
 		BBADE4A7EDAB9D21CD2D734B /* ConnectionStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07392119102E5D693ACB05D4 /* ConnectionStoreTests.swift */; };
 		BE20F542BF8E932C0DD60B33 /* TransferQueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 217AC25356251EBDE80BC460 /* TransferQueueView.swift */; };
 		C51819B6B2C6FA11AF6D058B /* ProfileEncryptionServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06CE89B5F0AAB15B4DB8FB05 /* ProfileEncryptionServiceTests.swift */; };
+		C673E12FBB116A4ABE8DD60E /* RemoteNamespaceOperationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D86FE0772E951CC27F441BB2 /* RemoteNamespaceOperationService.swift */; };
 		C7280B049213595638A6A69D /* TransferProgressFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0982DD7A12934B346657D92F /* TransferProgressFormatter.swift */; };
 		C776331D5192F1B4302BF450 /* WindowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF98F05962F3A26C39E36708 /* WindowLayout.swift */; };
 		C9D31B58F85C4B098801C142 /* GoToPathSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81136E0581349A8B6441902 /* GoToPathSheet.swift */; };
@@ -254,6 +255,7 @@
 		D1E40A150A55326E39CF4FD0 /* ConnectionStatusBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionStatusBar.swift; sourceTree = "<group>"; };
 		D4AA653A427B1586D7483BA6 /* GetInfoSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GetInfoSheet.swift; sourceTree = "<group>"; };
 		D7933877E61CBF98CE3DC833 /* SensitiveString.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensitiveString.swift; sourceTree = "<group>"; };
+		D86FE0772E951CC27F441BB2 /* RemoteNamespaceOperationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteNamespaceOperationService.swift; sourceTree = "<group>"; };
 		D87A175782074A3A407BCDA0 /* ReleaseCodeSignatureVerifierTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleaseCodeSignatureVerifierTests.swift; sourceTree = "<group>"; };
 		DEBA35FDB98F6C8F6A5EF227 /* KnownHostsErrorMessageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KnownHostsErrorMessageTests.swift; sourceTree = "<group>"; };
 		E161934AB4A2807AC6FBAC8F /* LocalFileItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalFileItem.swift; sourceTree = "<group>"; };
@@ -293,6 +295,7 @@
 				EF57C041023CC35AB886B10E /* ProfileTrustStore.swift */,
 				A93BBBC44AB84EBC2EB919B1 /* ReleaseCodeSignatureVerifier.swift */,
 				604B6ABFCD8184F3CFA18F7E /* RemoteBridging.swift */,
+				D86FE0772E951CC27F441BB2 /* RemoteNamespaceOperationService.swift */,
 				F9553D45066D00074CB562D9 /* RemoteSession.swift */,
 				F4568244E6CB692585F2557F /* RustBridgeActor.swift */,
 				44E032FFD48E10B4AAA9AA4D /* RustBridgeService.swift */,
@@ -844,6 +847,7 @@
 				981FF0E9AE91E4FDD492FB35 /* ReleaseCodeSignatureVerifier.swift in Sources */,
 				3B760719460A1B78D1DC57F7 /* RemoteBridging.swift in Sources */,
 				FFEF7BF901B6CBBE6982AD33 /* RemoteEditSessionStore.swift in Sources */,
+				C673E12FBB116A4ABE8DD60E /* RemoteNamespaceOperationService.swift in Sources */,
 				F895BC47AD111DEC0EFEADE3 /* RemotePaneSheets.swift in Sources */,
 				F928696ECA04334C09CC53BE /* RemotePaneView.swift in Sources */,
 				748DA275DA31A9BA1F6053F4 /* RemotePath.swift in Sources */,
