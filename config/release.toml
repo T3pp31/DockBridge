@@ -18,6 +18,8 @@ require_notarized_updates = true
 sbom_name_template = "{app_name}-{version}.cdx.json"
 sbom_manifest_path = "crates/uniffi/Cargo.toml"
 cargo_cyclonedx_version = "0.5.9"
+cargo_deny_version = "0.22.3"
+cargo_deny_linux_sha256 = "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c"
 cyclonedx_spec_version = "1.5"
 # Xcode project generation tool. CI verifies the release archive before use.
 xcode_version = "16.4"
