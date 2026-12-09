@@ -1,0 +1,631 @@
+use std::time::Duration;
+
+use dockbridge_core::{TransferDirection, TransferStatus, TransferTask};
+
+use super::session::finish_disconnected_monitor;
+use super::*;
+use dockbridge_core::sftp::test_server::TestSftpServer;
+
+#[test]
+fn secret_credential_into_inner_preserves_value() {
+    let inner = SecretCredential::new_for_test("ffi-secret".to_string()).into_inner();
+    assert_eq!(inner.as_str(), "ffi-secret");
+}
+
+#[derive(Default)]
+struct RecordingDisconnectHandler {
+    events: std::sync::Mutex<Vec<(u64, String)>>,
+}
+
+impl ConnectionEventHandler for RecordingDisconnectHandler {
+    fn on_session_disconnected(&self, session_id: u64, reason: String) {
+        self.events.lock().unwrap().push((session_id, reason));
+    }
+}
+
+struct NoopHostKeyHandler;
+
+impl HostKeyHandler for NoopHostKeyHandler {
+    fn prompt_unknown_host(&self, _: HostKeyChallenge) -> bool {
+        false
+    }
+}
+
+struct NoopAuthPromptHandler;
+
+impl KeyboardInteractivePromptHandler for NoopAuthPromptHandler {
+    fn prompt(
+        &self,
+        _: String,
+        _: String,
+        _: Vec<KbdInteractivePromptRecord>,
+    ) -> Vec<Option<String>> {
+        Vec::new()
+    }
+}
+
+fn client_with_session(
+    session: SshSession,
+    handler: Arc<dyn ConnectionEventHandler>,
+) -> Arc<DockBridgeClient> {
+    Arc::new(DockBridgeClient {
+        config: AppConfig {
+            session_health_check_interval_secs: 1,
+            ..AppConfig::default()
+        },
+        known_hosts: Arc::new(AsyncMutex::new(KnownHostsManager::load_or_empty(
+            std::path::PathBuf::from("/tmp/nonexistent"),
+        ))),
+        host_key_handler: Arc::new(NoopHostKeyHandler),
+        auth_prompt_handler: Arc::new(NoopAuthPromptHandler),
+        connection_event_handler: handler,
+        sessions: Arc::new(AsyncMutex::new(HashMap::from([(1u64, Arc::new(session))]))),
+        monitors: Arc::new(AsyncMutex::new(HashMap::new())),
+        next_session_id: AtomicU64::new(2),
+        transfer_manager: Arc::new(TransferManager::new(&AppConfig {
+            session_health_check_interval_secs: 1,
+            ..AppConfig::default()
+        })),
+    })
+}
+
+#[tokio::test]
+async fn list_directory_async_returns_remote_files() {
+    let server = TestSftpServer::start().await;
+    server.write_remote_file("/list/item.txt", b"payload").await;
+    let handler = Arc::new(RecordingDisconnectHandler::default());
+    let client = client_with_session(server.connect_session().await, handler);
+
+    let files = client
+        .list_directory(1, "/list".to_string())
+        .await
+        .expect("async list_directory should return remote entries");
+
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].name, "item.txt");
+    assert_eq!(files[0].path, "/list/item.txt");
+    assert!(!files[0].is_directory);
+}
+
+#[tokio::test]
+async fn list_directory_connection_lost_removes_session_and_notifies_once() {
+    let server = TestSftpServer::start().await;
+    server
+        .failures
+        .fail_opendir_connection_lost
+        .store(true, Ordering::SeqCst);
+    let handler = Arc::new(RecordingDisconnectHandler::default());
+    let client = client_with_session(server.connect_session().await, handler.clone());
+
+    let err = match client.list_directory(1, "/list".to_string()).await {
+        Ok(_) => panic!("connection-lost OPENDIR must fail the listing"),
+        Err(err) => err,
+    };
+
+    assert!(
+        err.to_string().contains("connection lost") || err.to_string().contains("Connection lost"),
+        "unexpected error: {err}"
+    );
+    assert!(!client.sessions.lock().await.contains_key(&1));
+    let events = handler.events.lock().unwrap().clone();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].0, 1);
+    assert!(events[0].1.to_lowercase().contains("connection lost"));
+}
+
+#[tokio::test]
+async fn list_directory_unknown_session_errors_without_cleanup() {
+    let server = TestSftpServer::start().await;
+    let handler = Arc::new(RecordingDisconnectHandler::default());
+    let client = client_with_session(server.connect_session().await, handler.clone());
+
+    let err = match client.list_directory(999, "/".to_string()).await {
+        Ok(_) => panic!("an unknown session id must fail the listing"),
+        Err(err) => err,
+    };
+
+    assert!(err.to_string().contains("session 999 not found"));
+    assert!(client.sessions.lock().await.contains_key(&1));
+    assert!(handler.events.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn async_connection_lost_result_removes_session_without_blocking_runtime() {
+    let server = TestSftpServer::start().await;
+    let handler = Arc::new(RecordingDisconnectHandler::default());
+    let client = client_with_session(server.connect_session().await, handler.clone());
+
+    let result = client
+        .handle_session_result_async::<()>(
+            1,
+            Err(DockBridgeError::ConnectionLost {
+                message: "connection lost during operation".to_string(),
+            }),
+        )
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(DockBridgeError::ConnectionLost { .. })
+    ));
+    assert!(!client.sessions.lock().await.contains_key(&1));
+    assert_eq!(
+        *handler.events.lock().unwrap(),
+        vec![(1, "connection lost during operation".to_string())]
+    );
+}
+
+#[tokio::test]
+async fn async_other_connection_lost_message_removes_session() {
+    let server = TestSftpServer::start().await;
+    let handler = Arc::new(RecordingDisconnectHandler::default());
+    let client = client_with_session(server.connect_session().await, handler.clone());
+
+    let result = client
+        .handle_session_result_async::<()>(
+            1,
+            Err(DockBridgeError::Other {
+                message: "SFTP error: connection lost".to_string(),
+            }),
+        )
+        .await;
+
+    assert!(matches!(result, Err(DockBridgeError::Other { .. })));
+    assert!(!client.sessions.lock().await.contains_key(&1));
+    assert_eq!(
+        *handler.events.lock().unwrap(),
+        vec![(1, "SFTP error: connection lost".to_string())]
+    );
+}
+
+#[tokio::test]
+async fn async_non_connection_error_keeps_session_without_notification() {
+    let server = TestSftpServer::start().await;
+    let handler = Arc::new(RecordingDisconnectHandler::default());
+    let client = client_with_session(server.connect_session().await, handler.clone());
+
+    let result = client
+        .handle_session_result_async::<()>(
+            1,
+            Err(DockBridgeError::Other {
+                message: "permission denied".to_string(),
+            }),
+        )
+        .await;
+
+    assert!(matches!(result, Err(DockBridgeError::Other { .. })));
+    assert!(client.sessions.lock().await.contains_key(&1));
+    assert!(handler.events.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn health_monitor_removes_session_and_emits_one_disconnect_event() {
+    // Given: a monitor watching a session and a server that reports the
+    // connection as lost on its next health check.
+    let server = TestSftpServer::start().await;
+    let handler = Arc::new(RecordingDisconnectHandler::default());
+    let client = client_with_session(server.connect_session().await, handler.clone());
+    server
+        .failures
+        .fail_realpath_connection_lost
+        .store(true, Ordering::SeqCst);
+    client.spawn_health_monitor_inner(1).await.unwrap();
+
+    // When: the monitor observes the connection loss and runs cleanup.
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while client.sessions.lock().await.contains_key(&1) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // Then: the session is removed, the callback fired exactly once, and
+    // the monitor completed rather than being aborted before cleanup.
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while handler.events.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let events = handler.events.lock().unwrap().clone();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].0, 1);
+    assert!(events[0].1.to_lowercase().contains("connection lost"));
+
+    // An in-flight operation may report the same loss after the monitor
+    // has won removal. Neither it nor a repeated failure may notify again.
+    tokio::task::spawn_blocking({
+        let client = Arc::clone(&client);
+        move || {
+            for _ in 0..2 {
+                let result = client.handle_session_result::<()>(
+                    1,
+                    Err(DockBridgeError::ConnectionLost {
+                        message: "connection lost during operation".to_string(),
+                    }),
+                );
+                assert!(matches!(
+                    result,
+                    Err(DockBridgeError::ConnectionLost { .. })
+                ));
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(*handler.events.lock().unwrap(), events);
+    assert!(!client.sessions.lock().await.contains_key(&1));
+    assert!(!client.monitors.lock().await.contains_key(&1));
+}
+
+#[tokio::test]
+async fn session_removal_suppresses_late_monitor_notifications() {
+    // Exercise both error-driven removal and deliberate (silent) disconnect.
+    for notify in [true, false] {
+        let server = TestSftpServer::start().await;
+        let handler = Arc::new(RecordingDisconnectHandler::default());
+        let client = client_with_session(server.connect_session().await, handler.clone());
+        let monitor = tokio::spawn(std::future::pending::<()>());
+        client.monitors.lock().await.insert(1, monitor);
+
+        tokio::task::spawn_blocking({
+            let client = Arc::clone(&client);
+            move || {
+                if notify {
+                    let result = client.handle_session_result::<()>(
+                        1,
+                        Err(DockBridgeError::ConnectionLost {
+                            message: "connection lost during operation".to_string(),
+                        }),
+                    );
+                    assert!(matches!(
+                        result,
+                        Err(DockBridgeError::ConnectionLost { .. })
+                    ));
+                } else {
+                    client.disconnect(1).unwrap();
+                }
+            }
+        })
+        .await
+        .unwrap();
+
+        // Deterministically run the tail of a health check that already
+        // observed failure, as if abort arrived after its last yield.
+        finish_disconnected_monitor(
+            1,
+            "connection lost during health check".to_string(),
+            &client.sessions,
+            &client.monitors,
+            &client.transfer_manager,
+            client.connection_event_handler.as_ref(),
+        )
+        .await;
+
+        let expected = if notify {
+            vec![(1, "connection lost during operation".to_string())]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(*handler.events.lock().unwrap(), expected);
+        assert!(!client.sessions.lock().await.contains_key(&1));
+        assert!(!client.monitors.lock().await.contains_key(&1));
+    }
+}
+
+#[tokio::test]
+async fn successful_and_non_connection_results_keep_session_without_notification() {
+    let server = TestSftpServer::start().await;
+    let handler = Arc::new(RecordingDisconnectHandler::default());
+    let client = client_with_session(server.connect_session().await, handler.clone());
+    tokio::task::spawn_blocking({
+        let client = Arc::clone(&client);
+        move || {
+            assert_eq!(client.handle_session_result(1, Ok(42)).unwrap(), 42);
+            let result = client.handle_session_result::<()>(
+                1,
+                Err(DockBridgeError::Other {
+                    message: "permission denied".to_string(),
+                }),
+            );
+            assert!(matches!(result, Err(DockBridgeError::Other { .. })));
+        }
+    })
+    .await
+    .unwrap();
+    assert!(client.sessions.lock().await.contains_key(&1));
+    assert!(handler.events.lock().unwrap().is_empty());
+}
+
+fn task(status: TransferStatus) -> TransferTask {
+    TransferTask {
+        id: 1,
+        session_id: 1,
+        direction: TransferDirection::Upload,
+        local_path: PathBuf::from("/tmp/local.txt"),
+        remote_path: "/remote.txt".to_string(),
+        status,
+        bytes_transferred: 0,
+        total_bytes: 100,
+    }
+}
+
+#[test]
+fn transfer_task_record_maps_all_statuses() {
+    // Given: every TransferStatus variant
+    // When: converted to TransferTaskRecord
+    // Then: each maps to the corresponding TransferStatusRecord variant
+    let cases = [
+        (TransferStatus::Pending, TransferStatusRecord::Pending),
+        (TransferStatus::InProgress, TransferStatusRecord::InProgress),
+        (TransferStatus::Completed, TransferStatusRecord::Completed),
+        (TransferStatus::Cancelled, TransferStatusRecord::Cancelled),
+    ];
+    for (status, expected) in cases {
+        let record = to_transfer_task_record(task(status));
+        assert!(
+            std::mem::discriminant(&record.status) == std::mem::discriminant(&expected),
+            "status mapping mismatch"
+        );
+    }
+
+    let failed = to_transfer_task_record(task(TransferStatus::Failed {
+        message: "boom".to_string(),
+    }));
+    match failed.status {
+        TransferStatusRecord::Failed { message } => assert_eq!(message, "boom"),
+        _ => panic!("expected Failed status in record"),
+    }
+}
+
+#[test]
+fn transfer_task_record_maps_direction() {
+    // Given: an upload and a download task
+    // When: converted to TransferTaskRecord
+    // Then: directions round-trip to the correct record variants
+    let upload = to_transfer_task_record(task(TransferStatus::Pending));
+    assert_eq!(upload.session_id, 1);
+    assert!(
+        std::mem::discriminant(&upload.direction)
+            == std::mem::discriminant(&TransferDirectionRecord::Upload)
+    );
+
+    let mut t = task(TransferStatus::Pending);
+    t.direction = TransferDirection::Download;
+    let download = to_transfer_task_record(t);
+    assert!(
+        std::mem::discriminant(&download.direction)
+            == std::mem::discriminant(&TransferDirectionRecord::Download)
+    );
+}
+
+#[test]
+fn batch_result_record_maps_counts() {
+    // Given: a BatchResult with per-file outcomes
+    // When: converted to the UniFFI record
+    // Then: failed/skipped counts are preserved so Swift can surface them
+    let batch = dockbridge_core::BatchResult {
+        succeeded: 3,
+        failed: 2,
+        skipped: 1,
+    };
+    let record = BatchResultRecord::from(batch);
+    assert_eq!(record.succeeded, 3);
+    assert_eq!(record.failed, 2);
+    assert_eq!(record.skipped, 1);
+}
+
+fn app_config_record_with_chunk_size(
+    chunk_size_bytes: u64,
+    known_hosts_path: &std::path::Path,
+) -> AppConfigRecord {
+    let defaults = AppConfig::default();
+    AppConfigRecord {
+        connection_timeout_secs: defaults.connection_timeout_secs,
+        session_health_check_interval_secs: defaults.session_health_check_interval_secs,
+        transfer_retry_count: defaults.transfer_retry_count,
+        transfer_chunk_size_bytes: chunk_size_bytes,
+        transfer_download_pipeline_depth: defaults.transfer_download_pipeline_depth as u64,
+        transfer_upload_pipeline_depth: defaults.transfer_upload_pipeline_depth as u64,
+        ssh_inactivity_timeout_secs: defaults.ssh_inactivity_timeout_secs,
+        ssh_keepalive_interval_secs: defaults.ssh_keepalive_interval_secs,
+        known_hosts_path: known_hosts_path.to_string_lossy().into_owned(),
+        openssh_known_hosts_path: defaults
+            .openssh_known_hosts_path
+            .to_string_lossy()
+            .into_owned(),
+        merge_openssh_known_hosts_on_connect: false,
+        known_hosts_strict_mode: defaults.known_hosts_strict_mode,
+        fail_connect_on_openssh_merge_error: defaults.fail_connect_on_openssh_merge_error,
+        directory_walk_max_files: defaults.directory_walk_max_files,
+        directory_walk_max_depth: defaults.directory_walk_max_depth,
+        directory_walk_max_total_bytes: defaults.directory_walk_max_total_bytes,
+    }
+}
+
+#[test]
+fn dockbridge_client_new_clamps_chunk_size_below_minimum() {
+    // Given: an AppConfigRecord whose chunk size is below the 4 KiB minimum
+    let kh_path = std::env::temp_dir().join(format!(
+        "dockbridge-uniffi-clamp-{}.json",
+        std::process::id()
+    ));
+    let record = app_config_record_with_chunk_size(1, &kh_path);
+
+    // When: constructing DockBridgeClient through the UniFFI boundary
+    let client = DockBridgeClient::new(
+        record,
+        Box::new(NoopHostKeyHandler),
+        Box::new(NoopAuthPromptHandler),
+        Box::new(RecordingDisconnectHandler::default()),
+    )
+    .expect("below-minimum chunk size should be clamped");
+
+    // Then: the resulting client stores the clamped minimum chunk size
+    assert_eq!(
+        client.config.transfer_chunk_size_bytes,
+        MIN_TRANSFER_CHUNK_SIZE_BYTES
+    );
+}
+
+#[test]
+fn dockbridge_client_new_accepts_minimum_and_maximum_chunk_sizes() {
+    // Given: AppConfigRecords at the exact minimum and maximum chunk boundaries
+    let kh_path = std::env::temp_dir().join(format!(
+        "dockbridge-uniffi-bounds-{}.json",
+        std::process::id()
+    ));
+    for boundary in [
+        MIN_TRANSFER_CHUNK_SIZE_BYTES as u64,
+        MAX_TRANSFER_CHUNK_SIZE_BYTES as u64,
+    ] {
+        let client = DockBridgeClient::new(
+            app_config_record_with_chunk_size(boundary, &kh_path),
+            Box::new(NoopHostKeyHandler),
+            Box::new(NoopAuthPromptHandler),
+            Box::new(RecordingDisconnectHandler::default()),
+        )
+        .expect("boundary chunk size should be accepted");
+        assert_eq!(client.config.transfer_chunk_size_bytes as u64, boundary);
+    }
+}
+
+#[test]
+fn dockbridge_client_new_rejects_chunk_size_above_maximum() {
+    // Given: an AppConfigRecord whose chunk size exceeds the 8 MiB maximum
+    let kh_path = std::env::temp_dir().join(format!(
+        "dockbridge-uniffi-overmax-{}.json",
+        std::process::id()
+    ));
+    let record =
+        app_config_record_with_chunk_size((MAX_TRANSFER_CHUNK_SIZE_BYTES + 1) as u64, &kh_path);
+
+    // When: constructing DockBridgeClient through the UniFFI boundary
+    let err = match DockBridgeClient::new(
+        record,
+        Box::new(NoopHostKeyHandler),
+        Box::new(NoopAuthPromptHandler),
+        Box::new(RecordingDisconnectHandler::default()),
+    ) {
+        Ok(_) => panic!("above-maximum chunk size must be rejected"),
+        Err(err) => err,
+    };
+
+    // Then: the UniFFI boundary rejects the oversized chunk size with a clear error
+    assert!(
+        matches!(
+            err,
+            DockBridgeError::Other { ref message }
+                if message.contains("transfer_chunk_size_bytes")
+                    && message.contains(&(MAX_TRANSFER_CHUNK_SIZE_BYTES + 1).to_string())
+        ),
+        "expected transfer_chunk_size_bytes rejection error, got: {err:?}"
+    );
+}
+
+#[test]
+fn map_error_wraps_display_message() {
+    // Given: a displayable error
+    // When: mapped via map_error
+    // Then: a Generic DockBridgeError is produced with its message
+    struct TestError;
+    impl std::fmt::Display for TestError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "test display error")
+        }
+    }
+
+    let err = map_error(TestError);
+    match err {
+        DockBridgeError::Other { message } => assert_eq!(message, "test display error"),
+        _ => panic!("unexpected dockbridge error variant"),
+    }
+}
+
+#[test]
+fn map_app_error_classifies_known_categories() {
+    let auth = map_app_error(dockbridge_core::AppError::Auth(
+        dockbridge_core::AuthError::Failed {
+            username: "alice".to_string(),
+        },
+    ));
+    match auth {
+        DockBridgeError::AuthFailed { username } => assert_eq!(username, "alice"),
+        other => panic!("expected AuthFailed, got {other:?}"),
+    }
+
+    let cancelled = map_app_error(dockbridge_core::AppError::Sftp(
+        dockbridge_core::SftpError::Cancelled,
+    ));
+    assert!(matches!(cancelled, DockBridgeError::Cancelled));
+
+    let mismatch = map_app_error(dockbridge_core::AppError::Security(
+        dockbridge_core::SecurityError::HostKeyMismatch {
+            host: "h".to_string(),
+            port: 22,
+            expected: "a".to_string(),
+            actual: "b".to_string(),
+        },
+    ));
+    match mismatch {
+        DockBridgeError::HostKeyMismatch { host, port } => {
+            assert_eq!(host, "h");
+            assert_eq!(port, 22);
+        }
+        other => panic!("expected HostKeyMismatch, got {other:?}"),
+    }
+
+    let rejected = map_app_error(dockbridge_core::AppError::Connection(
+        dockbridge_core::ConnectionError::HostKeyRejected {
+            host: "example.com".to_string(),
+            port: 2222,
+        },
+    ));
+    match rejected {
+        DockBridgeError::HostKeyRejected { host, port } => {
+            assert_eq!(host, "example.com");
+            assert_eq!(port, 2222);
+        }
+        other => panic!("expected HostKeyRejected, got {other:?}"),
+    }
+
+    let connect_lost = map_app_error(dockbridge_core::AppError::Connection(
+        dockbridge_core::ConnectionError::ConnectFailed {
+            host: "example.com".to_string(),
+            port: 2222,
+            message: "connection refused by peer".to_string(),
+        },
+    ));
+    match connect_lost {
+        DockBridgeError::ConnectionLost { message } => {
+            assert_eq!(message, "connection refused by peer");
+        }
+        other => panic!("expected ConnectionLost, got {other:?}"),
+    }
+
+    let connect_other = map_app_error(dockbridge_core::AppError::Connection(
+        dockbridge_core::ConnectionError::ConnectFailed {
+            host: "example.com".to_string(),
+            port: 2222,
+            message: "authentication method mismatch".to_string(),
+        },
+    ));
+    match connect_other {
+        DockBridgeError::Other { message } => {
+            assert_eq!(message, "authentication method mismatch");
+        }
+        other => panic!("expected Other, got {other:?}"),
+    }
+
+    let timeout = map_app_error(dockbridge_core::AppError::Connection(
+        dockbridge_core::ConnectionError::Timeout { timeout_secs: 30 },
+    ));
+    match timeout {
+        DockBridgeError::ConnectionLost { message } => {
+            assert!(message.contains("timed out"));
+        }
+        other => panic!("expected ConnectionLost, got {other:?}"),
+    }
+}
