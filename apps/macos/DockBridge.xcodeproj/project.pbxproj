@@ -118,6 +118,7 @@
 		D6D3C40199DFC7D2162BBFD9 /* SSHConfigParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DB9EC9E67028E3D5F60C4D4 /* SSHConfigParserTests.swift */; };
 		D84B34AF8FDA59BA9E267AA1 /* AuthType.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAE3604B17D67E05C9E12536 /* AuthType.swift */; };
 		E64021DE84238706FA56EBA8 /* UpdateCheckViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A85ACD689F14702D0EF4553 /* UpdateCheckViewModel.swift */; };
+		E6D1677554F6F3CCD05D0EEF /* LocalFileOperationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4087E6859CA44C0D5FF8C51B /* LocalFileOperationService.swift */; };
 		E7231EA6BE221D18E6326DBF /* VersionComparator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37AFC0ECB72FC39CE65A04FF /* VersionComparator.swift */; };
 		E84DB800005C00D4BE9203C3 /* FileDropValidationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91B90A80C053344BE981AA99 /* FileDropValidationTests.swift */; };
 		E8DB80EA30D7839B86B21D1B /* ProfileEncryptionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E919019F81DFF4080137271C /* ProfileEncryptionService.swift */; };
@@ -175,6 +176,7 @@
 		37AFC0ECB72FC39CE65A04FF /* VersionComparator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VersionComparator.swift; sourceTree = "<group>"; };
 		3CE1F5466970DDEFD99E922A /* FileDragPayload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileDragPayload.swift; sourceTree = "<group>"; };
 		3E62610679D7D07868E7E42F /* OverwriteAskSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverwriteAskSheet.swift; sourceTree = "<group>"; };
+		4087E6859CA44C0D5FF8C51B /* LocalFileOperationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalFileOperationService.swift; sourceTree = "<group>"; };
 		40B6CAD8533A0FBA4F996349 /* KeychainServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainServiceTests.swift; sourceTree = "<group>"; };
 		419F1069A6CD93922010975F /* ConnectionStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionStatus.swift; sourceTree = "<group>"; };
 		429B8932C928CB6004435E93 /* ConnectionListViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionListViewModel.swift; sourceTree = "<group>"; };
@@ -284,6 +286,7 @@
 				90BB7D7A43BF9C283562C1D4 /* ConnectionStore.swift */,
 				B0C8EEE4674D4D5150FA026A /* HostKeyStore.swift */,
 				76E0F89688F9A19DB7FCCF4A /* KeychainService.swift */,
+				4087E6859CA44C0D5FF8C51B /* LocalFileOperationService.swift */,
 				FC0FCF506A791A622DCEFDED /* PathBookmarkStore.swift */,
 				E919019F81DFF4080137271C /* ProfileEncryptionService.swift */,
 				51A7F99464020DA1F4D21F58 /* ProfileTrustSigningKeyStore.swift */,
@@ -820,6 +823,7 @@
 				7CBBD851068754E3D4CF68A0 /* KeyboardInteractivePromptView.swift in Sources */,
 				980E1510005AE976AA4982A8 /* KeychainService.swift in Sources */,
 				0A7E7B61F467A806DB3B642A /* LocalFileItem.swift in Sources */,
+				E6D1677554F6F3CCD05D0EEF /* LocalFileOperationService.swift in Sources */,
 				7317425144359B0D22CC457A /* LocalPaneView.swift in Sources */,
 				A8C1E78F5185CD00951375B9 /* MainView.swift in Sources */,
 				44ECE79F7FDEA33CA288D828 /* MainViewCommands.swift in Sources */,

@@ -1169,18 +1169,7 @@ final class MainViewModel: ObservableObject {
     }
 
     func moveLocalItem(from source: URL, toDirectory directory: URL) async throws {
-        guard FileDropValidation.canMoveLocalItem(from: source, to: directory) else {
-            throw FileDropError.invalidMove
-        }
-
-        let destination = directory.appendingPathComponent(source.lastPathComponent)
-        try await BlockingWork.run(priority: .userInitiated) {
-            // Re-validate on the worker immediately before the file operation.
-            guard FileDropValidation.canMoveLocalItem(from: source, to: directory) else {
-                throw FileDropError.invalidMove
-            }
-            try FileManager.default.moveItem(at: source, to: destination)
-        }
+        try await LocalFileOperationService.moveItem(from: source, toDirectory: directory)
         reloadLocal()
     }
 
@@ -1352,9 +1341,7 @@ final class MainViewModel: ObservableObject {
 
         for item in items where !item.isParentDirectory {
             do {
-                try await BlockingWork.run(priority: .userInitiated) {
-                    try trashItem(item.url)
-                }
+                try await LocalFileOperationService.trashItem(at: item.url, using: trashItem)
                 trashedIDs.insert(item.id)
             } catch {
                 failedNames.append(item.name)
@@ -1391,23 +1378,12 @@ final class MainViewModel: ObservableObject {
             localRenameText = ""
             return
         }
-        let newURL = target.url.deletingLastPathComponent()
-            .appendingPathComponent(name)
-        // Guard against overwriting an existing item before the move. A
-        // destination collision would otherwise surface only as a generic
-        // move error.
-        if name.caseInsensitiveCompare(target.name) != .orderedSame,
-           FileManager.default.fileExists(atPath: newURL.path) {
-            errorMessage = String(
-                format: String(localized: "A file or folder named '%@' already exists."),
-                name
-            )
-            return
-        }
         do {
-            try await BlockingWork.run(priority: .userInitiated) {
-                try FileManager.default.moveItem(at: target.url, to: newURL)
-            }
+            let newURL = try await LocalFileOperationService.renameItem(
+                at: target.url,
+                to: name,
+                originalName: target.name
+            )
             if selectedLocalItemIDs.remove(target.id) != nil {
                 selectedLocalItemIDs.insert(newURL.path)
             }
@@ -1415,7 +1391,7 @@ final class MainViewModel: ObservableObject {
             localRenameText = ""
             reloadLocal()
         } catch {
-            errorMessage = Self.localFileOperationMessage(for: error, name: name)
+            errorMessage = LocalFileOperationService.userMessage(for: error, name: name)
         }
     }
 
@@ -1430,32 +1406,14 @@ final class MainViewModel: ObservableObject {
             errorMessage = RemoteEntryNameError.invalidCharacters.localizedDescription
             return
         }
-        let directoryURL = localPath.appendingPathComponent(name, isDirectory: true)
         do {
-            try await BlockingWork.run(priority: .userInitiated) {
-                try FileManager.default.createDirectory(
-                    at: directoryURL,
-                    withIntermediateDirectories: false
-                )
-            }
+            _ = try await LocalFileOperationService.makeDirectory(named: name, in: localPath)
             localMkdirName = ""
             showLocalMkdirPrompt = false
             reloadLocal()
         } catch {
-            errorMessage = Self.localFileOperationMessage(for: error, name: name)
+            errorMessage = LocalFileOperationService.userMessage(for: error, name: name)
         }
-    }
-
-    private static func localFileOperationMessage(for error: Error, name: String) -> String {
-        let cocoaError = error as NSError
-        if cocoaError.domain == NSCocoaErrorDomain,
-           cocoaError.code == NSFileWriteFileExistsError {
-            return String(
-                format: String(localized: "A file or folder named '%@' already exists."),
-                name
-            )
-        }
-        return error.localizedDescription
     }
 
     // MARK: - Error recovery actions (Issue #225)
