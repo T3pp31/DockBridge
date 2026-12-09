@@ -89,6 +89,46 @@ class VerifyCliTests(unittest.TestCase):
         self.assertNotIn("cargo-test", names)
         self.assertTrue(any(result.name == "cargo-deny" and result.status == "skip" for result in results))
 
+    def test_resolve_swiftlint_accepts_linux_static_binary(self) -> None:
+        original_resolve_tool = MODULE._resolve_tool
+        calls: list[tuple[str, tuple[str, ...]]] = []
+
+        def static_only(name: str, extra_paths: tuple[str, ...] = ()) -> str | None:
+            calls.append((name, extra_paths))
+            return "/opt/swiftlint-static" if name == "swiftlint-static" else None
+
+        try:
+            MODULE._resolve_tool = static_only
+            self.assertEqual(MODULE.resolve_swiftlint(), "/opt/swiftlint-static")
+        finally:
+            MODULE._resolve_tool = original_resolve_tool
+
+        self.assertEqual(
+            calls,
+            [
+                ("swiftlint", ("/opt/homebrew/bin/swiftlint", "/usr/local/bin/swiftlint")),
+                ("swiftlint-static", (str(Path.home() / ".cargo/bin/swiftlint-static"),)),
+            ],
+        )
+
+    def test_resolve_swiftlint_prefers_homebrew_binary(self) -> None:
+        original_resolve_tool = MODULE._resolve_tool
+        try:
+            MODULE._resolve_tool = (
+                lambda name, extra_paths=(): "/opt/swiftlint" if name == "swiftlint" else None
+            )
+            self.assertEqual(MODULE.resolve_swiftlint(), "/opt/swiftlint")
+        finally:
+            MODULE._resolve_tool = original_resolve_tool
+
+    def test_resolve_swiftlint_returns_none_when_unavailable(self) -> None:
+        original_resolve_tool = MODULE._resolve_tool
+        try:
+            MODULE._resolve_tool = lambda name, extra_paths=(): None
+            self.assertIsNone(MODULE.resolve_swiftlint())
+        finally:
+            MODULE._resolve_tool = original_resolve_tool
+
     def test_json_mode_outputs_valid_json(self) -> None:
         proc = subprocess.run(
             [sys.executable, "-B", str(SCRIPT_PATH), "--swift", "--json"],
