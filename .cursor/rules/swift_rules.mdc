@@ -8,9 +8,9 @@ alwaysApply: false
 
 ## 自動化済みの禁止事項
 
-機械的チェックを正本とし、対象範囲は `.swiftlint.yml` と `scripts/check-swift-patterns.py` を参照する。代表例はforce unwrap / force cast / force try、boundary外の直接 `Task.detached`、`print`、TODO/FIXME/HACK、empty catchであり、この列挙は網羅的ではない。
+機械的チェックを正本とし、対象範囲は `.swiftlint.yml`、`scripts/check-swift-patterns.py`、`scripts/check-architecture.py` を参照する。代表例はforce unwrap / force cast / force try、boundary外の直接 `Task.detached`、`print`、TODO/FIXME/HACK、empty catchであり、この列挙は網羅的ではない。
 
-Lint違反をコメントで無効化して回避しない。生成済み設定でカバーできない安全性問題は、まずLint・型・テストで強制できないか検討する。
+Lint違反をコメントで無効化して回避しない。architecture baselineとRust例外はratchetであり、リファクタで除去したらbaseline側も減らす。生成済み設定でカバーできない安全性問題は、まずLint・型・テストで強制できないか検討する。
 
 ## 変更の範囲
 

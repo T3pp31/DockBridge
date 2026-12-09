@@ -143,6 +143,8 @@ jobs:
         run: python3 scripts/test-verify-transfer-cancel.py
       - name: Test Swift pattern guard
         run: python3 scripts/test-swift-patterns.py
+      - name: Test architecture boundary guard
+        run: python3 scripts/test-architecture.py
       - name: Test update-popup verification diagnostics
         run: python3 scripts/test-verify-update-popup.py
       - name: Test app icon generation script
@@ -206,6 +208,9 @@ jobs:
 
       - name: Check Swift encapsulation patterns
         run: python3 scripts/check-swift-patterns.py
+
+      - name: Check architecture boundaries
+        run: python3 scripts/check-architecture.py
 
       - name: Install pinned SwiftLint
         run: |
