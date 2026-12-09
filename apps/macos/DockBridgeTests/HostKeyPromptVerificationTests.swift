@@ -107,7 +107,7 @@ final class HostKeyPromptVerificationTests: XCTestCase {
         let result = BackgroundPromptResult()
         let completed = expectation(description: "Background host key prompt completed")
         Task.detached {
-            let value = bridge.promptUnknownHost(challenge: challenge)
+            let value = await bridge.promptUnknownHost(challenge: challenge)
             await result.store(value)
             completed.fulfill()
         }

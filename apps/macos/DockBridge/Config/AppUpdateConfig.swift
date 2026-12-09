@@ -8,7 +8,12 @@ struct ReleaseBodyCacheEntry: Codable {
 
 enum AppUpdateConfig {
     static let githubRepo = AppUpdateReleaseConfig.githubRepo
-    static let releasesLatestURL = URL(string: "https://api.github.com/repos/\(githubRepo)/releases/latest")!
+    static let releasesLatestURL: URL = {
+        guard let url = URL(string: "https://api.github.com/repos/\(githubRepo)/releases/latest") else {
+            preconditionFailure("generated GitHub repository configuration must produce a valid releases URL")
+        }
+        return url
+    }()
     static let githubAPIAcceptHeader = "application/vnd.github+json"
     static let githubAPIVersion = "2022-11-28"
 

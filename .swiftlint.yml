@@ -1,0 +1,9 @@
+excluded:
+  - apps/macos/DockBridge/Generated
+  - apps/macos/DockBridgeTests
+
+only_rules:
+  - force_cast
+  - force_try
+  - force_unwrapping
+  - unused_closure_parameter
