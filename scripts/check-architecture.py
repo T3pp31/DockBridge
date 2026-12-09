@@ -1,23 +1,27 @@
 #!/usr/bin/env python3
 """Enforce architecture boundaries with explicit exceptions and a shrinking baseline."""
+import argparse
 from collections import Counter
 import pathlib
 import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SWIFT_ROOT = ROOT / "apps/macos/DockBridge"
-RUST_ROOT = ROOT / "crates/core/src"
 
 SERVICE_SINGLETON = re.compile(
-    r"\b(?:AppSettingsService|SecurityScopedBookmarkService|KeychainService)\.shared\b"
+    r"\b[A-Z][A-Za-z0-9_]*(?:Service|Manager)\s*\.\s*shared\b"
 )
-SFTP_DEPENDS_ON_TRANSFER = re.compile(r"\bcrate::transfer\b")
-RAW_STRING_PREFIX = re.compile(r"(?:br|r)?(#+)?\"")
+RUST_TRANSFER_DIRECT = re.compile(r"\bcrate\s*::\s*transfer\b")
+RUST_GROUPED_USE_START = re.compile(r"\buse\s+crate\s*::\s*\{")
+RUST_ROOT_TRANSFER_SEGMENT = re.compile(r"^\s*transfer\s*(?:::|$|as\b)")
+RUST_CHAR = re.compile(
+    r"(?:b)?'(?:\\(?:[nrt0\\'\"]|x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\})|[^\\'])'"
+)
+RUST_STRING_PREFIX = re.compile(r"(?:br|r|b)?(#*)\"")
 
-# Existing Swift violations are pinned by file and exact stripped line. Removing
-# or reformatting one makes this check fail until the baseline is reduced, so
-# the baseline can only shrink and cannot hide additional uses of the same line.
+# Existing Swift violations are pinned by file and normalized stripped line. Removing
+# one makes this check fail until the baseline is reduced, so the baseline can only
+# shrink and cannot hide additional uses of the same line.
 SWIFT_SINGLETON_BASELINE = {
     ("Views/Connection/ConnectionFormView.swift", "try SecurityScopedBookmarkService.shared.createBookmark(for: $0, readOnly: $1)"): 1,
     ("Views/Main/MainView.swift", "_settingsConfig = State(initialValue: AppSettingsService.shared.loadConfig())"): 1,
@@ -33,153 +37,342 @@ SWIFT_SINGLETON_BASELINE = {
 RUST_TRANSFER_BASELINE = {}
 
 
-def blank_segment(segment: str) -> str:
-    return "".join("\n" if char == "\n" else " " for char in segment)
+def normalized_signature(line: str) -> str:
+    return " ".join(line.strip().split())
 
 
-def strip_string_literal(source: str, start: int) -> int:
-    if source.startswith('"""', start):
-        end = source.find('"""', start + 3)
-        return len(source) if end == -1 else end + 3
-    end = start + 1
+def blank_range(output: list[str], start: int, end: int) -> None:
+    for index in range(start, min(end, len(output))):
+        if output[index] != "\n":
+            output[index] = " "
+
+
+def skip_line_comment(source: str, start: int) -> int:
+    end = source.find("\n", start)
+    return len(source) if end == -1 else end
+
+
+def skip_block_comment(source: str, start: int) -> int:
+    depth = 1
+    index = start + 2
+    while index < len(source) and depth:
+        if source.startswith("/*", index):
+            depth += 1
+            index += 2
+        elif source.startswith("*/", index):
+            depth -= 1
+            index += 2
+        else:
+            index += 1
+    return index
+
+
+def swift_string_prefix(source: str, start: int):
+    match = re.match(r"(#*)(\")", source[start:])
+    if not match:
+        return None
+    hashes = match.group(1)
+    quote_start = start + len(hashes)
+    triple = source.startswith('"""', quote_start)
+    return hashes, quote_start, triple
+
+
+def find_swift_interpolation_end(source: str, start: int) -> int | None:
+    depth = 1
+    index = start
+    while index < len(source):
+        if source.startswith("//", index):
+            index = skip_line_comment(source, index)
+            continue
+        if source.startswith("/*", index):
+            index = skip_block_comment(source, index)
+            continue
+        if swift_string_prefix(source, index):
+            end = scan_swift_string(source, index, None)
+            index = len(source) if end is None else end
+            continue
+        if source[index] == "(":
+            depth += 1
+        elif source[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return None
+
+
+def scan_swift_string(source: str, start: int, output: list[str] | None) -> int | None:
+    prefix = swift_string_prefix(source, start)
+    if prefix is None:
+        return None
+    hashes, quote_start, triple = prefix
+    delimiter = '"""' if triple else '"'
+    content_start = quote_start + len(delimiter)
+    terminator = delimiter + hashes
+    interpolation_prefix = "\\" + hashes + "("
+    interpolations = []
+
+    index = content_start
+    end = len(source)
+    while index < len(source):
+        if source.startswith(terminator, index):
+            end = index + len(terminator)
+            break
+        if source.startswith(interpolation_prefix, index):
+            expression_start = index + len(interpolation_prefix)
+            expression_end = find_swift_interpolation_end(source, expression_start)
+            if expression_end is None:
+                end = len(source)
+                break
+            interpolations.append((expression_start, expression_end))
+            index = expression_end + 1
+            continue
+        if not triple and not hashes and source[index] == "\\":
+            index += 2
+            continue
+        if not triple and not hashes and source[index] == "\n":
+            end = index
+            break
+        index += 1
+
+    if output is not None:
+        blank_range(output, start, end)
+        for expression_start, expression_end in interpolations:
+            stripped = strip_swift_comments_and_strings(source[expression_start:expression_end])
+            output[expression_start:expression_end] = stripped
+    return end
+
+
+def strip_swift_comments_and_strings(source: str) -> str:
+    output = list(source)
+    index = 0
+    while index < len(source):
+        if source.startswith("//", index):
+            end = skip_line_comment(source, index)
+            blank_range(output, index, end)
+            index = end
+            continue
+        if source.startswith("/*", index):
+            end = skip_block_comment(source, index)
+            blank_range(output, index, end)
+            index = end
+            continue
+        if source[index] in {'"', "#"} and swift_string_prefix(source, index):
+            end = scan_swift_string(source, index, output)
+            index = len(source) if end is None else end
+            continue
+        index += 1
+    return "".join(output)
+
+
+def rust_string_prefix(source: str, start: int):
+    match = RUST_STRING_PREFIX.match(source, start)
+    if not match:
+        return None
+    token = match.group(0)
+    prefix = token[: len(token) - len(match.group(1)) - 1]
+    hashes = match.group(1)
+    if hashes and "r" not in prefix:
+        return None
+    return prefix, hashes, len(token)
+
+
+def scan_rust_string(source: str, start: int) -> int | None:
+    prefix = rust_string_prefix(source, start)
+    if prefix is None:
+        return None
+    prefix_text, hashes, token_length = prefix
+    raw = "r" in prefix_text
+    index = start + token_length
+    if raw:
+        terminator = '"' + hashes
+        end = source.find(terminator, index)
+        return len(source) if end == -1 else end + len(terminator)
     escaped = False
-    while end < len(source):
-        char = source[end]
+    while index < len(source):
+        char = source[index]
         if escaped:
             escaped = False
         elif char == "\\":
             escaped = True
         elif char == '"':
-            return end + 1
-        end += 1
+            return index + 1
+        index += 1
     return len(source)
 
 
-def strip_raw_string(source: str, start: int) -> int | None:
-    match = RAW_STRING_PREFIX.match(source, start)
-    if not match or (not match.group(1) and not source.startswith(('r"', 'br"'), start)):
-        return None
-    hashes = match.group(1) or ""
-    terminator = '"' + hashes
-    end = source.find(terminator, start + len(match.group(0)))
-    return len(source) if end == -1 else end + len(terminator)
-
-
-def code_without_comments_and_strings(source: str) -> str:
-    output = []
+def strip_rust_comments_and_strings(source: str) -> str:
+    output = list(source)
     index = 0
-    length = len(source)
-    block_depth = 0
-    while index < length:
-        if block_depth:
-            if source.startswith("/*", index):
-                block_depth += 1
-                output.append("  ")
-                index += 2
-                continue
-            if source.startswith("*/", index):
-                block_depth -= 1
-                output.append("  ")
-                index += 2
-                continue
-            output.append("\n" if source[index] == "\n" else " ")
-            index += 1
-            continue
-
+    while index < len(source):
         if source.startswith("//", index):
-            end = source.find("\n", index)
-            if end == -1:
-                end = length
-            output.append(blank_segment(source[index:end]))
+            end = skip_line_comment(source, index)
+            blank_range(output, index, end)
             index = end
             continue
-
         if source.startswith("/*", index):
-            block_depth = 1
-            output.append("  ")
-            index += 2
-            continue
-
-        raw_end = None
-        if source[index] in "rb#":
-            raw_end = strip_raw_string(source, index)
-        if raw_end is not None:
-            output.append(blank_segment(source[index:raw_end]))
-            index = raw_end
-            continue
-
-        if source[index] == '"':
-            end = strip_string_literal(source, index)
-            output.append(blank_segment(source[index:end]))
+            end = skip_block_comment(source, index)
+            blank_range(output, index, end)
             index = end
             continue
-
-        output.append(source[index])
+        string_end = scan_rust_string(source, index) if source[index] in {'"', "b", "r"} else None
+        if string_end is not None:
+            blank_range(output, index, string_end)
+            index = string_end
+            continue
+        char_match = RUST_CHAR.match(source, index)
+        if char_match:
+            blank_range(output, index, char_match.end())
+            index = char_match.end()
+            continue
         index += 1
     return "".join(output)
 
 
-def scan_swift_singletons(swift_root=SWIFT_ROOT):
+def line_number_at(source: str, offset: int) -> int:
+    return source.count("\n", 0, offset) + 1
+
+
+def line_signature(source: str, line_number: int) -> str:
+    lines = source.splitlines()
+    if line_number > len(lines):
+        return ""
+    return normalized_signature(lines[line_number - 1])
+
+
+def append_stale_baseline_violations(violations, baseline, counts, root, rule_id: str, guidance: str):
+    for (relative, line), expected in baseline.items():
+        missing = expected - counts[(relative, line)]
+        if missing > 0:
+            violations.append(
+                f"{root / relative}:1: error: stale architecture baseline entry for `{line}`. "
+                f"{guidance} [{rule_id}]"
+            )
+
+
+def scan_matches(files, strip_source, find_matches, baseline, error_message: str):
     counts = Counter()
     violations = []
+    for path, relative in files:
+        stripped = strip_source(path.read_text())
+        for match in find_matches(stripped):
+            number = line_number_at(stripped, match.start())
+            key = (relative, line_signature(stripped, number))
+            counts[key] += 1
+            if counts[key] > baseline.get(key, 0):
+                violations.append(f"{path}:{number}: error: {error_message}")
+    return violations, counts
+
+
+def scan_swift_singletons(swift_root):
+    files = []
     for path in sorted(swift_root.rglob("*.swift")):
         relative = path.relative_to(swift_root).as_posix()
         if relative.startswith("Generated/") or not relative.startswith(("Views/", "Models/")):
             continue
-        source = path.read_text()
-        for number, line in enumerate(code_without_comments_and_strings(source).splitlines(), start=1):
-            code = line.strip()
-            if not SERVICE_SINGLETON.search(code):
-                continue
-            key = (relative, code)
-            counts[key] += 1
-            if counts[key] > SWIFT_SINGLETON_BASELINE.get(key, 0):
-                violations.append(
-                    f"{path}:{number}: error: Views/Models must not access service singletons directly. "
-                    "Inject a protocol-typed dependency from the composition root or move the operation "
-                    "behind a ViewModel/service boundary; reduce the baseline only by removing existing uses. "
-                    "[swift_service_singleton]"
-                )
-    for (relative, line), expected in SWIFT_SINGLETON_BASELINE.items():
-        missing = expected - counts[(relative, line)]
-        if missing > 0:
-            violations.append(
-                f"{swift_root / relative}:1: error: stale architecture baseline entry for `{line}`. "
-                "Remove or reduce that baseline entry after refactoring the dependency; do not keep unused exceptions. "
-                "[swift_singleton_baseline_drift]"
-            )
+        files.append((path, relative))
+    violations, counts = scan_matches(
+        files,
+        strip_swift_comments_and_strings,
+        SERVICE_SINGLETON.finditer,
+        SWIFT_SINGLETON_BASELINE,
+        "Views/Models must not access service singletons directly. "
+        "Inject a protocol-typed dependency from the composition root or move the operation "
+        "behind a ViewModel/service boundary; reduce the baseline only by removing existing uses. "
+        "[swift_service_singleton]",
+    )
+    append_stale_baseline_violations(
+        violations,
+        SWIFT_SINGLETON_BASELINE,
+        counts,
+        swift_root,
+        "swift_singleton_baseline_drift",
+        "Remove or reduce that baseline entry after refactoring the dependency. If the line was only "
+        "reformatted or renamed while the violation remains, replace the old key with the new normalized line; "
+        "do not keep unused exceptions.",
+    )
     return violations
 
 
-def scan_rust_dependencies(rust_root=RUST_ROOT):
-    counts = Counter()
-    violations = []
+def matching_brace_end(source: str, open_index: int) -> int | None:
+    depth = 1
+    index = open_index + 1
+    while index < len(source):
+        if source[index] == "{":
+            depth += 1
+        elif source[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return None
+
+
+def top_level_use_segments(body: str):
+    depth = 0
+    start = 0
+    for index, char in enumerate(body):
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+        elif char == "," and depth == 0:
+            yield body[start:index]
+            start = index + 1
+    yield body[start:]
+
+
+def grouped_uses_root_transfer(source: str, match) -> bool:
+    open_index = match.end() - 1
+    close_index = matching_brace_end(source, open_index)
+    if close_index is None:
+        close_index = len(source)
+    body = source[open_index + 1 : close_index]
+    return any(
+        RUST_ROOT_TRANSFER_SEGMENT.match(segment)
+        for segment in top_level_use_segments(body)
+    )
+
+
+def rust_transfer_matches(source: str):
+    seen = set()
+    matches = list(RUST_TRANSFER_DIRECT.finditer(source))
+    matches.extend(
+        match
+        for match in RUST_GROUPED_USE_START.finditer(source)
+        if grouped_uses_root_transfer(source, match)
+    )
+    for match in sorted(matches, key=lambda item: item.start()):
+        if match.start() not in seen:
+            seen.add(match.start())
+            yield match
+
+
+def scan_rust_dependencies(rust_root):
+    files = []
     for path in sorted((rust_root / "sftp").rglob("*.rs")):
         relative = path.relative_to(rust_root).as_posix()
         if relative.endswith("/tests.rs") or relative == "sftp/tests.rs":
             continue
-        source = path.read_text()
-        for number, line in enumerate(code_without_comments_and_strings(source).splitlines(), start=1):
-            code = line.strip()
-            if not SFTP_DEPENDS_ON_TRANSFER.search(code):
-                continue
-            key = (relative, code)
-            counts[key] += 1
-            if counts[key] <= RUST_TRANSFER_BASELINE.get(key, 0):
-                continue
-            violations.append(
-                f"{path}:{number}: error: the sftp layer must not depend on the transfer orchestration layer. "
-                "Move shared value types to a dependency-free module or pass narrow inputs across the boundary. "
-                "[rust_sftp_to_transfer]"
-            )
-    for (relative, line), expected in RUST_TRANSFER_BASELINE.items():
-        missing = expected - counts[(relative, line)]
-        if missing > 0:
-            violations.append(
-                f"{rust_root / relative}:1: error: stale architecture baseline entry for `{line}`. "
-                "Remove the Rust exception when removing the legacy import; do not keep unused exceptions. "
-                "[rust_transfer_baseline_drift]"
-            )
+        files.append((path, relative))
+    violations, counts = scan_matches(
+        files,
+        strip_rust_comments_and_strings,
+        rust_transfer_matches,
+        RUST_TRANSFER_BASELINE,
+        "the sftp layer must not depend on the transfer orchestration layer. "
+        "Move shared value types to a dependency-free module or pass narrow inputs across the boundary. "
+        "[rust_sftp_to_transfer]",
+    )
+    append_stale_baseline_violations(
+        violations,
+        RUST_TRANSFER_BASELINE,
+        counts,
+        rust_root,
+        "rust_transfer_baseline_drift",
+        "Remove the Rust exception when removing the legacy import. If the line was only reformatted while "
+        "the violation remains, replace the old key with the new normalized line; do not keep unused exceptions.",
+    )
     return violations
 
 
@@ -189,8 +382,11 @@ def scan(root=ROOT):
     return scan_swift_singletons(swift_root) + scan_rust_dependencies(rust_root)
 
 
-def main():
-    violations = scan()
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--root", type=pathlib.Path, default=ROOT)
+    args = parser.parse_args(argv)
+    violations = scan(args.root.resolve())
     if violations:
         print("\n".join(violations))
         return 1
