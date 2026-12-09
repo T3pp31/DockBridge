@@ -1412,8 +1412,7 @@ fn set_file_times_by_path(
     };
     let times = [to_timespec(atime), to_timespec(mtime)];
 
-    // SAFETY: both pointers reference live values for the duration of the call, and
-    // utimensat does not retain them after returning.
+    // SAFETY: both pointers reference live values for the call, and utimensat does not retain them.
     let result = unsafe { libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), 0) };
     if result == 0 {
         Ok(())
