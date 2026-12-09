@@ -876,6 +876,37 @@ final class MainViewModelTestabilityTests: XCTestCase {
 
     // MARK: - Overwrite ask
 
+    func testTransferOverwritePlannerPrecheckMatrix() {
+        XCTAssertEqual(
+            TransferOverwritePlanner.precheck(policy: .replace, destinationExists: nil),
+            .perform(.replace)
+        )
+        XCTAssertEqual(
+            TransferOverwritePlanner.precheck(policy: .failIfExists, destinationExists: true),
+            .rejectExistingDestination
+        )
+        XCTAssertEqual(
+            TransferOverwritePlanner.precheck(policy: .failIfExists, destinationExists: false),
+            .perform(.failIfExists)
+        )
+        XCTAssertEqual(
+            TransferOverwritePlanner.precheck(policy: .failIfExists, destinationExists: nil),
+            .askUser
+        )
+        XCTAssertEqual(
+            TransferOverwritePlanner.precheck(policy: .ask, destinationExists: false),
+            .perform(.failIfExists)
+        )
+        XCTAssertEqual(
+            TransferOverwritePlanner.precheck(policy: .ask, destinationExists: true),
+            .askUser
+        )
+        XCTAssertEqual(
+            TransferOverwritePlanner.precheck(policy: .ask, destinationExists: nil),
+            .askUser
+        )
+    }
+
     func testOverwriteAskShowsSheetWhenDestinationExists() async throws {
         bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
         viewModel.remotePath = "/srv/files"

@@ -1121,45 +1121,30 @@ final class MainViewModel: ObservableObject {
         perform: @escaping (ResolvedTransferOverwritePolicy) async -> Bool
     ) async -> Bool {
         let policy = settings.loadConfig().transferOverwritePolicy
+        let destinationState: Bool?
+        if policy == .replace {
+            destinationState = nil
+        } else {
+            destinationState = await destinationExists(at: destinationPath, side: destinationSide)
+        }
 
-        switch policy {
-        case .replace:
+        switch TransferOverwritePlanner.precheck(
+            policy: policy,
+            destinationExists: destinationState
+        ) {
+        case .perform(let resolvedPolicy):
             errorMessage = nil
-            return await perform(.replace)
-
-        case .failIfExists:
-            let destinationState = await destinationExists(
-                at: destinationPath,
-                side: destinationSide
-            )
-            if destinationState == true {
-                errorMessage = String(localized: "A file already exists at the destination.")
-                return false
+            return await perform(resolvedPolicy)
+        case .rejectExistingDestination:
+            errorMessage = String(localized: "A file already exists at the destination.")
+            return false
+        case .askUser:
+            overwriteAskDestination = destinationPath
+            showOverwriteAsk = true
+            let replace = await withCheckedContinuation { continuation in
+                overwriteAskContinuation = continuation
             }
-            if destinationState == nil {
-                overwriteAskDestination = destinationPath
-                showOverwriteAsk = true
-                let replace = await withCheckedContinuation { continuation in
-                    overwriteAskContinuation = continuation
-                }
-                return replace ? await perform(.replace) : false
-            }
-            errorMessage = nil
-            return await perform(.failIfExists)
-
-        case .ask:
-            if await destinationExists(at: destinationPath, side: destinationSide) != false {
-                overwriteAskDestination = destinationPath
-                showOverwriteAsk = true
-                let replace = await withCheckedContinuation { continuation in
-                    overwriteAskContinuation = continuation
-                }
-                return replace ? await perform(.replace) : false
-            }
-            errorMessage = nil
-            // If a destination appears after the UI pre-check, fail safely
-            // instead of overwriting a file the user was never asked about.
-            return await perform(.failIfExists)
+            return replace ? await perform(.replace) : false
         }
     }
 
