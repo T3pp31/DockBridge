@@ -876,6 +876,51 @@ final class MainViewModelTestabilityTests: XCTestCase {
 
     // MARK: - Overwrite ask
 
+    func testTransferOverwritePlannerPrecheckMatrix() {
+        XCTAssertEqual(
+            TransferOverwritePlanner.precheck(policy: .replace, destinationExists: true),
+            .perform(.replace)
+        )
+        XCTAssertEqual(
+            TransferOverwritePlanner.precheck(policy: .replace, destinationExists: false),
+            .perform(.replace)
+        )
+        XCTAssertEqual(
+            TransferOverwritePlanner.precheck(policy: .replace, destinationExists: nil),
+            .perform(.replace)
+        )
+        XCTAssertEqual(
+            TransferOverwritePlanner.precheck(policy: .failIfExists, destinationExists: true),
+            .rejectExistingDestination
+        )
+        XCTAssertEqual(
+            TransferOverwritePlanner.precheck(policy: .failIfExists, destinationExists: false),
+            .perform(.failIfExists)
+        )
+        XCTAssertEqual(
+            TransferOverwritePlanner.precheck(policy: .failIfExists, destinationExists: nil),
+            .askUser
+        )
+        XCTAssertEqual(
+            TransferOverwritePlanner.precheck(policy: .ask, destinationExists: false),
+            .perform(.failIfExists)
+        )
+        XCTAssertEqual(
+            TransferOverwritePlanner.precheck(policy: .ask, destinationExists: true),
+            .askUser
+        )
+        XCTAssertEqual(
+            TransferOverwritePlanner.precheck(policy: .ask, destinationExists: nil),
+            .askUser
+        )
+    }
+
+    func testTransferOverwritePlannerOwnsDestinationCheckRequirement() {
+        XCTAssertFalse(TransferOverwritePlanner.requiresDestinationCheck(.replace))
+        XCTAssertTrue(TransferOverwritePlanner.requiresDestinationCheck(.failIfExists))
+        XCTAssertTrue(TransferOverwritePlanner.requiresDestinationCheck(.ask))
+    }
+
     func testOverwriteAskShowsSheetWhenDestinationExists() async throws {
         bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
         viewModel.remotePath = "/srv/files"
