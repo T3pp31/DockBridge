@@ -31,3 +31,4 @@ uniffi = { workspace = true, default-features = false, features = ["build"] }
 
 [dev-dependencies]
 dockbridge-core = { path = "../core", features = ["test-support"] }
+tempfile = "3"

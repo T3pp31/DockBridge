@@ -36,21 +36,20 @@ pub(crate) use conversions::{
 pub use errors::DockBridgeError;
 pub(crate) use errors::{map_app_error, map_error, map_error_string};
 pub use records::*;
-use runtime::{block_on, runtime};
+use runtime::runtime;
 pub use secret::SecretCredential;
 
 /// Main DockBridge client exposed to Swift.
 ///
-/// Callers must not invoke synchronous methods on the main thread: transfer
-/// preparation and retry still park the calling thread on `block_on`, and a
-/// parked main thread prevents the async MainActor prompt callbacks from
-/// making progress (issue #286). Transfer methods return immediately after
-/// enqueuing on the shared Tokio runtime, so their progress is observed via
+/// SSH/SFTP session and transfer operations are exported as async methods.
+/// They do not park the calling thread and should be awaited directly rather
+/// than wrapped in a detached task. Transfer methods return after enqueueing
+/// on the shared Tokio runtime, so progress is observed via
 /// `get_transfer_queue` polling.
 ///
-/// Methods exported with `async_runtime = "tokio"` are the exception: they do
-/// not park the calling thread and should be awaited directly rather than
-/// wrapped in a detached task.
+/// The remaining synchronous known-hosts methods perform local file I/O and
+/// must still be called off the main thread. Queue inspection/cancellation is
+/// local bookkeeping over the shared transfer manager.
 #[derive(uniffi::Object)]
 pub struct DockBridgeClient {
     config: AppConfig,
@@ -284,7 +283,8 @@ impl DockBridgeClient {
         .await
     }
 
-    fn upload(
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn upload(
         &self,
         session_id: u64,
         local_path: String,
@@ -292,9 +292,11 @@ impl DockBridgeClient {
         overwrite_policy: TransferOverwritePolicyRecord,
     ) -> Result<(), DockBridgeError> {
         self.upload_entry(session_id, local_path, remote_path, overwrite_policy)
+            .await
     }
 
-    fn download(
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn download(
         &self,
         session_id: u64,
         remote_path: String,
@@ -302,88 +304,83 @@ impl DockBridgeClient {
         overwrite_policy: TransferOverwritePolicyRecord,
     ) -> Result<(), DockBridgeError> {
         self.download_entry(session_id, remote_path, local_path, overwrite_policy)
+            .await
     }
 
-    fn upload_entry(
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn upload_entry(
         &self,
         session_id: u64,
         local_path: String,
         remote_directory: String,
         overwrite_policy: TransferOverwritePolicyRecord,
     ) -> Result<(), DockBridgeError> {
-        let sessions = Arc::clone(&self.sessions);
-        let session = block_on(async move {
-            let sessions = sessions.lock().await;
-            sessions
-                .get(&session_id)
-                .cloned()
-                .ok_or_else(|| map_error_string(format!("session {session_id} not found")))
-        })??;
-        let transfer_manager = Arc::clone(&self.transfer_manager);
         let overwrite_policy: TransferOverwritePolicy = overwrite_policy.into();
-        let upload_manager = Arc::clone(&transfer_manager);
-        let upload_session = Arc::clone(&session);
-        let upload_local = local_path.clone();
-        let upload_remote = remote_directory.clone();
-        let upload_policy = overwrite_policy;
-        // Register the entry synchronously so path/walk errors reach Swift. The
-        // transfer itself remains on the shared runtime because it may run for
-        // a long time (issue #286); queue progress is observed by polling.
-        let prepared = block_on(upload_manager.prepare_upload_entry_for_session_with_policy(
-            upload_session.as_ref(),
-            session_id,
-            &upload_local,
-            upload_remote,
-            upload_policy,
-        ))?
-        .map_err(map_error)?;
-        let prepared_policy = overwrite_policy;
+        let upload_manager = Arc::clone(&self.transfer_manager);
+        let prepare_manager = Arc::clone(&upload_manager);
+        // Await registration so path/walk errors reach Swift. The transfer
+        // itself remains on the shared runtime because it may run for a long
+        // time (issue #286); queue progress is observed by polling.
+        let (upload_session, prepared) = self
+            .with_session(session_id, move |session| {
+                let prepare_manager = Arc::clone(&prepare_manager);
+                async move {
+                    let prepared = prepare_manager
+                        .prepare_upload_entry_for_session_with_policy(
+                            session.as_ref(),
+                            session_id,
+                            &local_path,
+                            remote_directory,
+                            overwrite_policy,
+                        )
+                        .await
+                        .map_err(map_error)?;
+                    Ok((session, prepared))
+                }
+            })
+            .await?;
         runtime()?.spawn(async move {
             let _ = upload_manager
-                .execute_upload_tasks(upload_session.as_ref(), prepared.tasks, prepared_policy)
+                .execute_upload_tasks(upload_session.as_ref(), prepared.tasks, overwrite_policy)
                 .await;
         });
         Ok(())
     }
 
-    fn download_entry(
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn download_entry(
         &self,
         session_id: u64,
         remote_path: String,
         local_directory: String,
         overwrite_policy: TransferOverwritePolicyRecord,
     ) -> Result<(), DockBridgeError> {
-        let sessions = Arc::clone(&self.sessions);
-        let session = block_on(async move {
-            let sessions = sessions.lock().await;
-            sessions
-                .get(&session_id)
-                .cloned()
-                .ok_or_else(|| map_error_string(format!("session {session_id} not found")))
-        })??;
-        let transfer_manager = Arc::clone(&self.transfer_manager);
         let overwrite_policy: TransferOverwritePolicy = overwrite_policy.into();
-        let download_manager = Arc::clone(&transfer_manager);
-        let download_session = Arc::clone(&session);
-        let download_remote = remote_path.clone();
-        let download_local = local_directory.clone();
-        let download_policy = overwrite_policy;
-        // See `upload_entry`: observe registration errors synchronously and
-        // run the potentially long transfer on the shared runtime.
-        let prepared = block_on(
-            download_manager.prepare_download_entry_for_session_with_policy(
-                download_session.as_ref(),
-                session_id,
-                download_remote,
-                &download_local,
-                download_policy,
-            ),
-        )?
-        .map_err(map_error)?;
-        let prepared_policy = overwrite_policy;
+        let download_manager = Arc::clone(&self.transfer_manager);
+        let prepare_manager = Arc::clone(&download_manager);
+        // See `upload_entry`: return registration errors before completion
+        // and run the potentially long transfer on the shared runtime.
+        let (download_session, prepared) = self
+            .with_session(session_id, move |session| {
+                let prepare_manager = Arc::clone(&prepare_manager);
+                async move {
+                    let prepared = prepare_manager
+                        .prepare_download_entry_for_session_with_policy(
+                            session.as_ref(),
+                            session_id,
+                            remote_path,
+                            &local_directory,
+                            overwrite_policy,
+                        )
+                        .await
+                        .map_err(map_error)?;
+                    Ok((session, prepared))
+                }
+            })
+            .await?;
         runtime()?.spawn(async move {
             let _ = download_manager
-                .execute_download_tasks(download_session.as_ref(), prepared.tasks, prepared_policy)
+                .execute_download_tasks(download_session.as_ref(), prepared.tasks, overwrite_policy)
                 .await;
         });
         Ok(())
@@ -497,7 +494,8 @@ impl DockBridgeClient {
             .map_err(map_error)
     }
 
-    fn retry_transfer(&self, session_id: u64, task_id: u64) -> Result<(), DockBridgeError> {
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn retry_transfer(&self, session_id: u64, task_id: u64) -> Result<(), DockBridgeError> {
         // A failed task belongs to the session that enqueued it.
         // Refuse to retry it against a different session so bytes never go
         // to the wrong host (issue #568).
@@ -510,32 +508,27 @@ impl DockBridgeClient {
                 "task {task_id} belongs to session {original_session_id}, not {session_id}"
             )));
         }
-        let sessions = Arc::clone(&self.sessions);
-        let session = block_on(async move {
-            let sessions = sessions.lock().await;
-            sessions
-                .get(&session_id)
-                .cloned()
-                .ok_or_else(|| map_error_string(format!("session {session_id} not found")))
-        })??;
-        let transfer_manager = Arc::clone(&self.transfer_manager);
+        let retry_manager = Arc::clone(&self.transfer_manager);
         // See `upload_entry`: run the retried transfer on the shared runtime
-        // and return immediately so the caller's cooperative thread is not
-        // occupied for the whole transfer (issue #286). Failures surface as
+        // and return before the transfer completes. Failures surface as
         // `TransferStatus::Failed` in the queue.
-        let retry_manager = Arc::clone(&transfer_manager);
-        let retry_session = Arc::clone(&session);
-        runtime()?.spawn(async move {
-            if let Err(err) = retry_manager
-                .retry_transfer(retry_session.as_ref(), task_id)
-                .await
-            {
-                eprintln!(
-                    "dockbridge: background retry failed for session {session_id} task {task_id}: {err}"
-                );
+        self.with_session(session_id, move |session| {
+            let retry_manager = Arc::clone(&retry_manager);
+            async move {
+                runtime()?.spawn(async move {
+                    if let Err(err) = retry_manager
+                        .retry_transfer(session.as_ref(), task_id)
+                        .await
+                    {
+                        eprintln!(
+                            "dockbridge: background retry failed for session {session_id} task {task_id}: {err}"
+                        );
+                    }
+                });
+                Ok(())
             }
-        });
-        Ok(())
+        })
+        .await
     }
 }
 

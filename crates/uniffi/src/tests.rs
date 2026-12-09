@@ -1,3 +1,4 @@
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use dockbridge_core::{TransferDirection, TransferStatus, TransferTask};
@@ -53,6 +54,7 @@ fn client_with_session(
     Arc::new(DockBridgeClient {
         config: AppConfig {
             session_health_check_interval_secs: 1,
+            transfer_retry_count: 0,
             ..AppConfig::default()
         },
         known_hosts: Arc::new(AsyncMutex::new(KnownHostsManager::load_or_empty(
@@ -66,6 +68,7 @@ fn client_with_session(
         next_session_id: AtomicU64::new(2),
         transfer_manager: Arc::new(TransferManager::new(&AppConfig {
             session_health_check_interval_secs: 1,
+            transfer_retry_count: 0,
             ..AppConfig::default()
         })),
     })
@@ -291,6 +294,258 @@ async fn async_remote_namespace_methods_round_trip() {
     assert!(
         client.stat(1, "/ops".to_string(), false).await.is_err(),
         "recursive delete_entry must remove /ops itself"
+    );
+}
+
+async fn wait_for_transfer_queue_condition(
+    client: &DockBridgeClient,
+    timeout_message: &str,
+    mut condition: impl FnMut(&[TransferTaskRecord]) -> bool,
+) {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let queue = client.get_transfer_queue();
+            if condition(&queue) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect(timeout_message);
+}
+
+async fn wait_for_completed_transfers(client: &DockBridgeClient, expected: usize) {
+    wait_for_transfer_queue_condition(client, "transfer tasks must complete", |queue| {
+        assert!(
+            !queue
+                .iter()
+                .any(|task| matches!(task.status, TransferStatusRecord::Failed { .. })),
+            "transfer task must not fail"
+        );
+        queue
+            .iter()
+            .filter(|task| matches!(task.status, TransferStatusRecord::Completed))
+            .count()
+            >= expected
+    })
+    .await;
+}
+
+async fn wait_for_failed_transfer_id(client: &DockBridgeClient) -> u64 {
+    let mut failed_id = None;
+    wait_for_transfer_queue_condition(client, "transfer task must fail", |queue| {
+        failed_id = queue
+            .iter()
+            .find(|task| matches!(task.status, TransferStatusRecord::Failed { .. }))
+            .map(|task| task.id);
+        failed_id.is_some()
+    })
+    .await;
+    failed_id.expect("failed transfer id must be observed")
+}
+
+fn assert_other_error_contains(error: DockBridgeError, expected: &str) {
+    match error {
+        DockBridgeError::Other { message } => assert!(
+            message.contains(expected),
+            "error message must contain {expected:?}: {message}"
+        ),
+        other => panic!("expected Other error containing {expected:?}, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn async_upload_and_download_entries_complete() {
+    let server = TestSftpServer::start().await;
+    let client = client_with_session(
+        server.connect_session().await,
+        Arc::new(RecordingDisconnectHandler::default()),
+    );
+    let local = tempfile::tempdir().unwrap();
+    let upload_path = local.path().join("upload-input.txt");
+    std::fs::write(&upload_path, b"transfer round trip").unwrap();
+    let download_dir = local.path().join("download");
+    std::fs::create_dir(&download_dir).unwrap();
+
+    client
+        .upload_entry(
+            1,
+            upload_path.to_string_lossy().into_owned(),
+            "/upload".to_string(),
+            TransferOverwritePolicyRecord::Replace,
+        )
+        .await
+        .expect("upload registration must succeed");
+    wait_for_completed_transfers(&client, 1).await;
+    assert_eq!(
+        std::fs::read(server.root.join("upload/upload-input.txt")).unwrap(),
+        b"transfer round trip"
+    );
+
+    client
+        .download_entry(
+            1,
+            "/upload/upload-input.txt".to_string(),
+            download_dir.to_string_lossy().into_owned(),
+            TransferOverwritePolicyRecord::Replace,
+        )
+        .await
+        .expect("download registration must succeed");
+    wait_for_completed_transfers(&client, 2).await;
+    assert_eq!(
+        std::fs::read(download_dir.join("upload-input.txt")).unwrap(),
+        b"transfer round trip"
+    );
+}
+
+#[tokio::test]
+async fn async_upload_and_download_wrappers_round_trip() {
+    let server = TestSftpServer::start().await;
+    let client = client_with_session(
+        server.connect_session().await,
+        Arc::new(RecordingDisconnectHandler::default()),
+    );
+    let local = tempfile::tempdir().unwrap();
+    let upload_path = local.path().join("wrapper-input.txt");
+    std::fs::write(&upload_path, b"wrapper round trip").unwrap();
+    let download_dir = local.path().join("download");
+    std::fs::create_dir(&download_dir).unwrap();
+
+    client
+        .upload(
+            1,
+            upload_path.to_string_lossy().into_owned(),
+            "/upload".to_string(),
+            TransferOverwritePolicyRecord::Replace,
+        )
+        .await
+        .expect("upload wrapper registration must succeed");
+    wait_for_completed_transfers(&client, 1).await;
+    assert_eq!(
+        std::fs::read(server.root.join("upload/wrapper-input.txt")).unwrap(),
+        b"wrapper round trip"
+    );
+
+    client
+        .download(
+            1,
+            "/upload/wrapper-input.txt".to_string(),
+            download_dir.to_string_lossy().into_owned(),
+            TransferOverwritePolicyRecord::Replace,
+        )
+        .await
+        .expect("download wrapper registration must succeed");
+    wait_for_completed_transfers(&client, 2).await;
+    assert_eq!(
+        std::fs::read(download_dir.join("wrapper-input.txt")).unwrap(),
+        b"wrapper round trip"
+    );
+}
+
+#[tokio::test]
+async fn async_transfer_preparation_errors_do_not_enqueue_tasks() {
+    let server = TestSftpServer::start().await;
+    let client = client_with_session(
+        server.connect_session().await,
+        Arc::new(RecordingDisconnectHandler::default()),
+    );
+    let local = tempfile::tempdir().unwrap();
+    let download_dir = local.path().join("download");
+    std::fs::create_dir(&download_dir).unwrap();
+
+    let error = client
+        .upload_entry(
+            1,
+            local
+                .path()
+                .join("missing.txt")
+                .to_string_lossy()
+                .into_owned(),
+            "/upload".to_string(),
+            TransferOverwritePolicyRecord::Replace,
+        )
+        .await
+        .unwrap_err();
+    assert_other_error_contains(error, "missing.txt");
+    assert!(
+        client.get_transfer_queue().is_empty(),
+        "failed upload preparation must not enqueue a task"
+    );
+
+    let error = client
+        .download_entry(
+            1,
+            "/upload/missing.txt".to_string(),
+            download_dir.to_string_lossy().into_owned(),
+            TransferOverwritePolicyRecord::Replace,
+        )
+        .await
+        .unwrap_err();
+    assert_other_error_contains(error, "/upload/missing.txt");
+    assert!(
+        client.get_transfer_queue().is_empty(),
+        "failed download preparation must not enqueue a task"
+    );
+
+    let error = client.retry_transfer(1, 999_999).await.unwrap_err();
+    assert_other_error_contains(error, "task 999999 not found");
+}
+
+#[tokio::test]
+async fn async_retry_transfer_rejects_foreign_session_and_retries_failed_task() {
+    let server = TestSftpServer::start().await;
+    let client = client_with_session(
+        server.connect_session().await,
+        Arc::new(RecordingDisconnectHandler::default()),
+    );
+    let local = tempfile::tempdir().unwrap();
+    let upload_path = local.path().join("retry-input.txt");
+    std::fs::write(&upload_path, b"retry round trip").unwrap();
+    server
+        .failures
+        .fail_remote_write_remaining
+        .store(10, Ordering::SeqCst);
+
+    client
+        .upload_entry(
+            1,
+            upload_path.to_string_lossy().into_owned(),
+            "/upload".to_string(),
+            TransferOverwritePolicyRecord::Replace,
+        )
+        .await
+        .expect("upload registration must succeed");
+    let failed_task_id = wait_for_failed_transfer_id(&client).await;
+    server
+        .failures
+        .fail_remote_write_remaining
+        .store(0, Ordering::SeqCst);
+
+    let error = client.retry_transfer(2, failed_task_id).await.unwrap_err();
+    assert_other_error_contains(error, "belongs to session 1");
+
+    client
+        .retry_transfer(1, failed_task_id)
+        .await
+        .expect("same-session retry registration must succeed");
+    wait_for_transfer_queue_condition(&client, "retried transfer must complete", |queue| {
+        assert!(
+            !queue.iter().any(|task| {
+                task.id != failed_task_id
+                    && matches!(task.status, TransferStatusRecord::Failed { .. })
+            }),
+            "retried transfer task must not fail"
+        );
+        queue.iter().all(|task| task.id != failed_task_id)
+            && queue
+                .iter()
+                .any(|task| matches!(task.status, TransferStatusRecord::Completed))
+    })
+    .await;
+    assert_eq!(
+        std::fs::read(server.root.join("upload/retry-input.txt")).unwrap(),
+        b"retry round trip"
     );
 }
 

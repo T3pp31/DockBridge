@@ -773,6 +773,7 @@ version = "0.1.6"
 dependencies = [
  "async-trait",
  "dockbridge-core",
+ "tempfile",
  "tokio",
  "uniffi",
  "zeroize",

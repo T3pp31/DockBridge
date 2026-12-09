@@ -205,8 +205,8 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         overwritePolicy: ResolvedTransferOverwritePolicy
     ) async throws {
         let rustOverwritePolicy = overwritePolicy.rustRecord
-        try await runOnBridge { client, sessionId in
-            try client.uploadEntry(
+        try await runOnBridgeAsync { client, sessionId in
+            try await client.uploadEntry(
                 sessionId: sessionId,
                 localPath: localPath,
                 remoteDirectory: remoteDirectory,
@@ -221,8 +221,8 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         overwritePolicy: ResolvedTransferOverwritePolicy
     ) async throws {
         let rustOverwritePolicy = overwritePolicy.rustRecord
-        try await runOnBridge { client, sessionId in
-            try client.downloadEntry(
+        try await runOnBridgeAsync { client, sessionId in
+            try await client.downloadEntry(
                 sessionId: sessionId,
                 remotePath: remotePath,
                 localDirectory: localDirectory,
@@ -288,8 +288,8 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
     }
 
     func retryTransfer(taskId: UInt64) async throws {
-        try await runOnBridge { client, sessionId in
-            try client.retryTransfer(sessionId: sessionId, taskId: taskId)
+        try await runOnBridgeAsync { client, sessionId in
+            try await client.retryTransfer(sessionId: sessionId, taskId: taskId)
         }
     }
 

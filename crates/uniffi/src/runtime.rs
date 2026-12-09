@@ -17,7 +17,3 @@ pub(super) fn runtime() -> Result<&'static tokio::runtime::Runtime, DockBridgeEr
         .as_ref()
         .map_err(Clone::clone)
 }
-
-pub(super) fn block_on<F: std::future::Future>(future: F) -> Result<F::Output, DockBridgeError> {
-    Ok(runtime()?.block_on(future))
-}

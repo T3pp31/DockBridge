@@ -549,8 +549,8 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
     func createDirectory(sessionId: UInt64, remotePath: String) async throws {}
     func delete(sessionId: UInt64, remotePath: String) async throws {}
     func deleteEntry(sessionId: UInt64, remotePath: String, recursive: Bool) async throws -> UInt64 { 0 }
-    func download(sessionId: UInt64, remotePath: String, localPath: String, overwritePolicy: TransferOverwritePolicyRecord) throws {}
-    func downloadEntry(sessionId: UInt64, remotePath: String, localDirectory: String, overwritePolicy: TransferOverwritePolicyRecord) throws {}
+    func download(sessionId: UInt64, remotePath: String, localPath: String, overwritePolicy: TransferOverwritePolicyRecord) async throws {}
+    func downloadEntry(sessionId: UInt64, remotePath: String, localDirectory: String, overwritePolicy: TransferOverwritePolicyRecord) async throws {}
     func getTransferQueue() -> [TransferTaskRecord] {
         lock.withLock { _transferQueueMainThreadFlags.append(Thread.isMainThread) }
         return []
@@ -564,7 +564,7 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
     func readLink(sessionId: UInt64, path: String) async throws -> String { "" }
     func rename(sessionId: UInt64, from: String, to: String) async throws {}
     func renameNoOverwrite(sessionId: UInt64, from: String, to: String) async throws {}
-    func retryTransfer(sessionId: UInt64, taskId: UInt64) throws {}
+    func retryTransfer(sessionId: UInt64, taskId: UInt64) async throws {}
     func setPermissions(sessionId: UInt64, path: String, mode: UInt32) async throws {}
     func stat(sessionId: UInt64, path: String, followSymlinks: Bool) async throws -> RemoteFileRecord {
         lock.withLock {
@@ -576,6 +576,6 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
         }
         throw DockBridgeError.Other(message: "not implemented")
     }
-    func upload(sessionId: UInt64, localPath: String, remotePath: String, overwritePolicy: TransferOverwritePolicyRecord) throws {}
-    func uploadEntry(sessionId: UInt64, localPath: String, remoteDirectory: String, overwritePolicy: TransferOverwritePolicyRecord) throws {}
+    func upload(sessionId: UInt64, localPath: String, remotePath: String, overwritePolicy: TransferOverwritePolicyRecord) async throws {}
+    func uploadEntry(sessionId: UInt64, localPath: String, remoteDirectory: String, overwritePolicy: TransferOverwritePolicyRecord) async throws {}
 }
