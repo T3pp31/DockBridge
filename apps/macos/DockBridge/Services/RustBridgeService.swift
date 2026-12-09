@@ -232,14 +232,14 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
     }
 
     func deleteRemote(path: String) async throws {
-        try await runOnBridge { client, sessionId in
-            try client.delete(sessionId: sessionId, remotePath: path)
+        try await runOnBridgeAsync { client, sessionId in
+            try await client.delete(sessionId: sessionId, remotePath: path)
         }
     }
 
     func renameRemote(from: String, to: String) async throws {
-        try await runOnBridge { client, sessionId in
-            try client.rename(sessionId: sessionId, from: from, to: to)
+        try await runOnBridgeAsync { client, sessionId in
+            try await client.rename(sessionId: sessionId, from: from, to: to)
         }
     }
 
@@ -248,14 +248,14 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
     /// rejects a destination created in the meantime instead of silently
     /// overwriting it (issue #1155).
     func renameRemoteNoOverwrite(from: String, to: String) async throws {
-        try await runOnBridge { client, sessionId in
-            try client.renameNoOverwrite(sessionId: sessionId, from: from, to: to)
+        try await runOnBridgeAsync { client, sessionId in
+            try await client.renameNoOverwrite(sessionId: sessionId, from: from, to: to)
         }
     }
 
     func mkdirRemote(path: String) async throws {
-        try await runOnBridge { client, sessionId in
-            try client.createDirectory(sessionId: sessionId, remotePath: path)
+        try await runOnBridgeAsync { client, sessionId in
+            try await client.createDirectory(sessionId: sessionId, remotePath: path)
         }
     }
 

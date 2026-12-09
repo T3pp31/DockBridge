@@ -546,9 +546,9 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
     }
     func clearAllTransfers() throws {}
     func clearCompletedTransfers() {}
-    func createDirectory(sessionId: UInt64, remotePath: String) throws {}
-    func delete(sessionId: UInt64, remotePath: String) throws {}
-    func deleteEntry(sessionId: UInt64, remotePath: String, recursive: Bool) throws -> UInt64 { 0 }
+    func createDirectory(sessionId: UInt64, remotePath: String) async throws {}
+    func delete(sessionId: UInt64, remotePath: String) async throws {}
+    func deleteEntry(sessionId: UInt64, remotePath: String, recursive: Bool) async throws -> UInt64 { 0 }
     func download(sessionId: UInt64, remotePath: String, localPath: String, overwritePolicy: TransferOverwritePolicyRecord) throws {}
     func downloadEntry(sessionId: UInt64, remotePath: String, localDirectory: String, overwritePolicy: TransferOverwritePolicyRecord) throws {}
     func getTransferQueue() -> [TransferTaskRecord] {
@@ -561,11 +561,11 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
     func knownHostsReset(backup: Bool) throws {}
     func knownHostsStatus() -> KnownHostsStatusRecord { .available }
     func listDirectory(sessionId: UInt64, path: String) async throws -> [RemoteFileRecord] { [] }
-    func readLink(sessionId: UInt64, path: String) throws -> String { "" }
-    func rename(sessionId: UInt64, from: String, to: String) throws {}
-    func renameNoOverwrite(sessionId: UInt64, from: String, to: String) throws {}
+    func readLink(sessionId: UInt64, path: String) async throws -> String { "" }
+    func rename(sessionId: UInt64, from: String, to: String) async throws {}
+    func renameNoOverwrite(sessionId: UInt64, from: String, to: String) async throws {}
     func retryTransfer(sessionId: UInt64, taskId: UInt64) throws {}
-    func setPermissions(sessionId: UInt64, path: String, mode: UInt32) throws {}
+    func setPermissions(sessionId: UInt64, path: String, mode: UInt32) async throws {}
     func stat(sessionId: UInt64, path: String, followSymlinks: Bool) async throws -> RemoteFileRecord {
         lock.withLock {
             _statPaths.append(path)

@@ -187,6 +187,113 @@ async fn async_stat_follow_symlinks_resolves_target_metadata() {
     assert_eq!(target_stat.size, b"symlink target payload".len() as u64);
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn async_remote_namespace_methods_round_trip() {
+    let server = TestSftpServer::start().await;
+    let client = client_with_session(
+        server.connect_session().await,
+        Arc::new(RecordingDisconnectHandler::default()),
+    );
+    server.write_remote_file("/ops/item.txt", b"payload").await;
+
+    client
+        .create_directory(1, "/ops".to_string())
+        .await
+        .expect_err("create_directory must fail when the directory already exists");
+    client
+        .create_directory(1, "/ops/nested".to_string())
+        .await
+        .expect("create_directory must succeed");
+    let nested_stat = client
+        .stat(1, "/ops/nested".to_string(), false)
+        .await
+        .expect("created directory must be visible");
+    assert!(nested_stat.is_directory);
+    client
+        .rename_no_overwrite(
+            1,
+            "/ops/item.txt".to_string(),
+            "/ops/renamed.txt".to_string(),
+        )
+        .await
+        .expect("rename_no_overwrite must succeed");
+    server
+        .write_remote_file("/ops/other.txt", b"replacement payload")
+        .await;
+    client
+        .rename_no_overwrite(
+            1,
+            "/ops/other.txt".to_string(),
+            "/ops/renamed.txt".to_string(),
+        )
+        .await
+        .expect_err("rename_no_overwrite must refuse an existing destination");
+    let protected_stat = client
+        .stat(1, "/ops/renamed.txt".to_string(), false)
+        .await
+        .expect("protected destination must remain visible");
+    assert_eq!(protected_stat.size, b"payload".len() as u64);
+    client
+        .delete(1, "/ops/other.txt".to_string())
+        .await
+        .expect("rename source must remain removable after refusal");
+    client
+        .set_permissions(1, "/ops/renamed.txt".to_string(), 0o600)
+        .await
+        .expect("set_permissions must succeed");
+    let stat = client
+        .stat(1, "/ops/renamed.txt".to_string(), false)
+        .await
+        .expect("stat must succeed");
+    assert_eq!(stat.permissions.map(|mode| mode & 0o777), Some(0o600));
+
+    tokio::fs::symlink(
+        server.root.join("ops/renamed.txt"),
+        server.root.join("ops/link"),
+    )
+    .await
+    .unwrap();
+    let target = client
+        .read_link(1, "/ops/link".to_string())
+        .await
+        .expect("read_link must succeed");
+    assert_eq!(target, "/ops/renamed.txt");
+
+    client
+        .rename(
+            1,
+            "/ops/renamed.txt".to_string(),
+            "/ops/final.txt".to_string(),
+        )
+        .await
+        .expect("rename must succeed");
+    client
+        .delete(1, "/ops/final.txt".to_string())
+        .await
+        .expect("delete must succeed");
+    assert!(
+        client
+            .stat(1, "/ops/final.txt".to_string(), false)
+            .await
+            .is_err(),
+        "deleted file must no longer exist"
+    );
+    client
+        .delete_entry(1, "/ops".to_string(), false)
+        .await
+        .expect_err("non-recursive delete_entry must reject a non-empty directory");
+    let removed = client
+        .delete_entry(1, "/ops".to_string(), true)
+        .await
+        .expect("recursive delete_entry must succeed");
+    assert_eq!(removed, 3, "expected link, nested directory, and /ops");
+    assert!(
+        client.stat(1, "/ops".to_string(), false).await.is_err(),
+        "recursive delete_entry must remove /ops itself"
+    );
+}
+
 #[tokio::test]
 async fn list_directory_connection_lost_removes_session_and_notifies_once() {
     let server = TestSftpServer::start().await;
@@ -336,25 +443,20 @@ async fn health_monitor_removes_session_and_emits_one_disconnect_event() {
 
     // An in-flight operation may report the same loss after the monitor
     // has won removal. Neither it nor a repeated failure may notify again.
-    tokio::task::spawn_blocking({
-        let client = Arc::clone(&client);
-        move || {
-            for _ in 0..2 {
-                let result = client.handle_session_result::<()>(
-                    1,
-                    Err(DockBridgeError::ConnectionLost {
-                        message: "connection lost during operation".to_string(),
-                    }),
-                );
-                assert!(matches!(
-                    result,
-                    Err(DockBridgeError::ConnectionLost { .. })
-                ));
-            }
-        }
-    })
-    .await
-    .unwrap();
+    for _ in 0..2 {
+        let result = client
+            .handle_session_result_async::<()>(
+                1,
+                Err(DockBridgeError::ConnectionLost {
+                    message: "connection lost during operation".to_string(),
+                }),
+            )
+            .await;
+        assert!(matches!(
+            result,
+            Err(DockBridgeError::ConnectionLost { .. })
+        ));
+    }
     assert_eq!(*handler.events.lock().unwrap(), events);
     assert!(!client.sessions.lock().await.contains_key(&1));
     assert!(!client.monitors.lock().await.contains_key(&1));
@@ -371,23 +473,18 @@ async fn session_removal_suppresses_late_monitor_notifications() {
         client.monitors.lock().await.insert(1, monitor);
 
         if notify {
-            tokio::task::spawn_blocking({
-                let client = Arc::clone(&client);
-                move || {
-                    let result = client.handle_session_result::<()>(
-                        1,
-                        Err(DockBridgeError::ConnectionLost {
-                            message: "connection lost during operation".to_string(),
-                        }),
-                    );
-                    assert!(matches!(
-                        result,
-                        Err(DockBridgeError::ConnectionLost { .. })
-                    ));
-                }
-            })
-            .await
-            .unwrap();
+            let result = client
+                .handle_session_result_async::<()>(
+                    1,
+                    Err(DockBridgeError::ConnectionLost {
+                        message: "connection lost during operation".to_string(),
+                    }),
+                )
+                .await;
+            assert!(matches!(
+                result,
+                Err(DockBridgeError::ConnectionLost { .. })
+            ));
         } else {
             client.disconnect(1).await.unwrap();
         }
@@ -420,21 +517,19 @@ async fn successful_and_non_connection_results_keep_session_without_notification
     let server = TestSftpServer::start().await;
     let handler = Arc::new(RecordingDisconnectHandler::default());
     let client = client_with_session(server.connect_session().await, handler.clone());
-    tokio::task::spawn_blocking({
-        let client = Arc::clone(&client);
-        move || {
-            assert_eq!(client.handle_session_result(1, Ok(42)).unwrap(), 42);
-            let result = client.handle_session_result::<()>(
-                1,
-                Err(DockBridgeError::Other {
-                    message: "permission denied".to_string(),
-                }),
-            );
-            assert!(matches!(result, Err(DockBridgeError::Other { .. })));
-        }
-    })
-    .await
-    .unwrap();
+    assert_eq!(
+        client.handle_session_result_async(1, Ok(42)).await.unwrap(),
+        42
+    );
+    let result = client
+        .handle_session_result_async::<()>(
+            1,
+            Err(DockBridgeError::Other {
+                message: "permission denied".to_string(),
+            }),
+        )
+        .await;
+    assert!(matches!(result, Err(DockBridgeError::Other { .. })));
     assert!(client.sessions.lock().await.contains_key(&1));
     assert!(handler.events.lock().unwrap().is_empty());
 }
