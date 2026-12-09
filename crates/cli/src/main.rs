@@ -332,10 +332,15 @@ impl HostKeyPrompt for CliHostKeyPrompt {
 
 /// Runs the blocking terminal prompt on Tokio's blocking thread pool so the
 /// async connection driver can continue polling other tasks.
-async fn prompt_yes_no_tty_async(prompt: &'static str) -> bool {
-    tokio::task::spawn_blocking(move || prompt_yes_no_tty(prompt))
-        .await
-        .unwrap_or(false)
+async fn prompt_yes_no_tty_async(prompt: &str) -> bool {
+    let prompt = prompt.to_string();
+    match tokio::task::spawn_blocking(move || prompt_yes_no_tty(&prompt)).await {
+        Ok(answer) => answer,
+        Err(error) => {
+            eprintln!("Host key prompt worker failed; rejecting host key: {error}");
+            false
+        }
+    }
 }
 
 /// Writes prompt text to the controlling terminal when available, falling

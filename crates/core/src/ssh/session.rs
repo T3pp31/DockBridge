@@ -310,7 +310,11 @@ struct PromptAwareDeadline {
 #[derive(Debug)]
 enum PromptDeadlineState {
     Active(TokioInstant),
-    Paused { remaining: Duration, count: usize },
+    Paused {
+        remaining: Duration,
+        count: usize,
+        wakers: Vec<std::task::Waker>,
+    },
 }
 
 impl PromptAwareDeadline {
@@ -326,38 +330,66 @@ impl PromptAwareDeadline {
         Self::from_duration(Duration::from_secs(secs))
     }
 
-    fn pause(self: &Arc<Self>) -> PromptDeadlinePause {
+    fn pause(&self) -> PromptDeadlinePause<'_> {
         let mut state = self.state.lock().expect("prompt deadline lock poisoned");
-        match *state {
+        let paused = match &mut *state {
             PromptDeadlineState::Active(deadline) => {
                 let remaining = deadline.saturating_duration_since(TokioInstant::now());
-                *state = PromptDeadlineState::Paused {
+                Some(PromptDeadlineState::Paused {
                     remaining,
                     count: 1,
-                };
+                    wakers: Vec::new(),
+                })
             }
-            PromptDeadlineState::Paused { ref mut count, .. } => {
+            PromptDeadlineState::Paused { count, .. } => {
                 *count += 1;
+                None
             }
+        };
+        if let Some(paused) = paused {
+            *state = paused;
         }
-        PromptDeadlinePause {
-            deadline: Arc::clone(self),
-        }
+        PromptDeadlinePause { deadline: self }
     }
 
     fn resume(&self) {
-        let mut state = self.state.lock().expect("prompt deadline lock poisoned");
-        match *state {
-            PromptDeadlineState::Paused { remaining, count } if count > 1 => {
-                *state = PromptDeadlineState::Paused {
+        let mut wakers = Vec::new();
+        {
+            let mut state = self.state.lock().expect("prompt deadline lock poisoned");
+            let mut activation = None;
+            match &mut *state {
+                PromptDeadlineState::Paused { count, .. } if *count > 1 => {
+                    *count -= 1;
+                }
+                PromptDeadlineState::Paused {
                     remaining,
-                    count: count - 1,
-                };
+                    wakers: paused_wakers,
+                    ..
+                } => {
+                    activation = Some((*remaining, std::mem::take(paused_wakers)));
+                }
+                PromptDeadlineState::Active(_) => {}
             }
-            PromptDeadlineState::Paused { remaining, .. } => {
+            if let Some((remaining, paused_wakers)) = activation {
                 *state = PromptDeadlineState::Active(TokioInstant::now() + remaining);
+                wakers = paused_wakers;
             }
-            PromptDeadlineState::Active(_) => {}
+        }
+        for waker in wakers {
+            waker.wake();
+        }
+    }
+
+    fn current_deadline_or_register_waker(&self, waker: &std::task::Waker) -> Option<TokioInstant> {
+        let mut state = self.state.lock().expect("prompt deadline lock poisoned");
+        match &mut *state {
+            PromptDeadlineState::Active(deadline) => Some(*deadline),
+            PromptDeadlineState::Paused { wakers, .. } => {
+                if !wakers.iter().any(|registered| registered.will_wake(waker)) {
+                    wakers.push(waker.clone());
+                }
+                None
+            }
         }
     }
 
@@ -369,11 +401,11 @@ impl PromptAwareDeadline {
     }
 }
 
-struct PromptDeadlinePause {
-    deadline: Arc<PromptAwareDeadline>,
+struct PromptDeadlinePause<'a> {
+    deadline: &'a PromptAwareDeadline,
 }
 
-impl Drop for PromptDeadlinePause {
+impl Drop for PromptDeadlinePause<'_> {
     fn drop(&mut self) {
         self.deadline.resume();
     }
@@ -408,7 +440,8 @@ impl<F: std::future::Future> std::future::Future for PromptAwareTimeout<F> {
             return std::task::Poll::Ready(Ok(output));
         }
 
-        let Some(current_deadline) = self.deadline.current_deadline() else {
+        let Some(current_deadline) = self.deadline.current_deadline_or_register_waker(cx.waker())
+        else {
             return std::task::Poll::Pending;
         };
         if self.sleep.as_ref().get_ref().deadline() != current_deadline {
@@ -481,7 +514,7 @@ impl SshSession {
                 &host,
                 port,
                 auth_prompt.as_ref(),
-                &deadline,
+                deadline.as_ref(),
             ),
             deadline.clone(),
         )
@@ -572,7 +605,7 @@ async fn authenticate(
     host: &str,
     port: u16,
     auth_prompt: Option<&Arc<dyn AuthPromptHandler>>,
-    prompt_deadline: &Arc<PromptAwareDeadline>,
+    prompt_deadline: &PromptAwareDeadline,
 ) -> Result<bool, crate::error::AppError> {
     match auth {
         AuthType::Password { password } => {
@@ -715,7 +748,7 @@ async fn keyboard_interactive_auth(
     host: &str,
     port: u16,
     auth_prompt: &Arc<dyn AuthPromptHandler>,
-    prompt_deadline: &Arc<PromptAwareDeadline>,
+    prompt_deadline: &PromptAwareDeadline,
 ) -> Result<bool, crate::error::AppError> {
     let connect_failed = |err: russh::Error| ConnectionError::ConnectFailed {
         host: host.to_string(),
@@ -772,6 +805,8 @@ async fn keyboard_interactive_auth(
 
 #[cfg(test)]
 mod tests {
+    use std::future::Future;
+
     use super::*;
 
     #[test]
@@ -866,6 +901,86 @@ mod tests {
         }
     }
 
+    struct CountingWake(AtomicUsize);
+
+    impl std::task::Wake for CountingWake {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn prompt_deadline_resume_wakes_timeout_registered_while_paused() {
+        let deadline = Arc::new(PromptAwareDeadline::from_secs(60));
+        let mut timeout = Box::pin(PromptAwareTimeout::new(
+            std::future::pending::<()>(),
+            deadline.clone(),
+        ));
+        let wake_count = Arc::new(CountingWake(AtomicUsize::new(0)));
+        let waker = std::task::Waker::from(wake_count.clone());
+        let mut context = std::task::Context::from_waker(&waker);
+        let pause = deadline.pause();
+
+        assert!(timeout.as_mut().poll(&mut context).is_pending());
+        assert_eq!(wake_count.0.load(Ordering::SeqCst), 0);
+
+        drop(pause);
+
+        assert_eq!(wake_count.0.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn prompt_deadline_resume_keeps_only_remaining_budget() {
+        let deadline = Arc::new(PromptAwareDeadline::from_secs(1));
+        let future = {
+            let deadline = deadline.clone();
+            async move {
+                {
+                    let _pause = deadline.pause();
+                    assert!(deadline.current_deadline().is_none());
+                    tokio::time::sleep(Duration::from_millis(1200)).await;
+                }
+                assert!(deadline.current_deadline().is_some());
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+            }
+        };
+
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            PromptAwareTimeout::new(future, deadline),
+        )
+        .await;
+
+        assert!(matches!(result, Ok(Err(()))));
+    }
+
+    #[tokio::test]
+    async fn prompt_deadline_resume_allows_completion_within_remaining_budget() {
+        let deadline = Arc::new(PromptAwareDeadline::from_secs(1));
+        let future = {
+            let deadline = deadline.clone();
+            async move {
+                {
+                    let _pause = deadline.pause();
+                    tokio::time::sleep(Duration::from_millis(1200)).await;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        };
+
+        let result = tokio::time::timeout(
+            Duration::from_secs(3),
+            PromptAwareTimeout::new(future, deadline),
+        )
+        .await;
+
+        assert!(matches!(result, Ok(Ok(()))));
+    }
+
     #[tokio::test]
     async fn prompt_time_extends_connect_timeout() {
         let deadline = Arc::new(PromptAwareDeadline::from_secs(1));
@@ -902,7 +1017,7 @@ mod tests {
         assert!(matches!(result, Ok(Err(()))));
     }
 
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use crate::sftp::test_server::{FailureConfig, TestSftpServer, KEYBOARD_INTERACTIVE_SECRET};
 
@@ -913,6 +1028,114 @@ mod tests {
         async fn prompt_unknown_host(&self, _: &str, _: u16, _: &str) -> bool {
             true
         }
+    }
+
+    struct DelayedTrustTestHost;
+
+    #[async_trait::async_trait]
+    impl HostKeyPrompt for DelayedTrustTestHost {
+        async fn prompt_unknown_host(&self, _: &str, _: u16, _: &str) -> bool {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            true
+        }
+    }
+
+    #[tokio::test]
+    async fn connect_excludes_host_key_prompt_time() {
+        let server = TestSftpServer::start().await;
+        let config = AppConfig {
+            connection_timeout_secs: 1,
+            known_hosts_path: server.known_hosts_path(),
+            merge_openssh_known_hosts_on_connect: false,
+            ..AppConfig::default()
+        };
+        let known_hosts = Arc::new(Mutex::new(
+            KnownHostsManager::load(&config.known_hosts_path).unwrap(),
+        ));
+        let profile =
+            ConnectionProfile::with_password("127.0.0.1", server.addr.port(), "test", "test");
+
+        let session = tokio::time::timeout(
+            Duration::from_secs(5),
+            SshSession::connect(
+                profile,
+                &config,
+                known_hosts,
+                Arc::new(DelayedTrustTestHost),
+                None,
+            ),
+        )
+        .await
+        .expect("connection must finish after the host-key prompt")
+        .expect("host-key user input time must not exhaust the connection budget");
+
+        crate::sftp::SftpClient::new(&session)
+            .canonicalize_path(".")
+            .await
+            .unwrap();
+    }
+
+    struct DelayedMismatchTrustTestHost;
+
+    #[async_trait::async_trait]
+    impl HostKeyPrompt for DelayedMismatchTrustTestHost {
+        async fn prompt_unknown_host(&self, _: &str, _: u16, _: &str) -> bool {
+            false
+        }
+
+        async fn prompt_mismatch_host(&self, _: &str, _: u16, _: &str, _: &str) -> bool {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            true
+        }
+    }
+
+    #[tokio::test]
+    async fn host_key_mismatch_prompt_time_is_excluded_from_deadline() {
+        let mut rng = rand::rng();
+        let expected_key =
+            russh::keys::PrivateKey::random(&mut rng, russh::keys::ssh_key::Algorithm::Ed25519)
+                .unwrap()
+                .public_key()
+                .clone();
+        let actual_key =
+            russh::keys::PrivateKey::random(&mut rng, russh::keys::ssh_key::Algorithm::Ed25519)
+                .unwrap()
+                .public_key()
+                .clone();
+        let directory = tempfile::tempdir().unwrap();
+        let known_hosts_path = directory.path().join("known_hosts.json");
+        let mut manager = KnownHostsManager::load(&known_hosts_path).unwrap();
+        manager
+            .accept_host_key("example.com", 22, &expected_key)
+            .unwrap();
+        let known_hosts = Arc::new(Mutex::new(manager));
+        let deadline = Arc::new(PromptAwareDeadline::from_secs(1));
+        let mut handler = SshClientHandler {
+            host: "example.com".to_string(),
+            port: 22,
+            known_hosts: known_hosts.clone(),
+            prompt: Arc::new(DelayedMismatchTrustTestHost),
+            prompt_deadline: deadline.clone(),
+            known_hosts_strict_mode: false,
+        };
+        let server_key = russh::keys::PublicKeyOrCertificate::from(actual_key.clone());
+        let check =
+            <SshClientHandler as client::Handler>::check_server_key(&mut handler, &server_key);
+
+        let result = tokio::time::timeout(
+            Duration::from_secs(4),
+            PromptAwareTimeout::new(check, deadline),
+        )
+        .await;
+
+        assert!(matches!(result, Ok(Ok(Ok(true)))));
+        assert!(matches!(
+            known_hosts
+                .lock()
+                .await
+                .check_host_key("example.com", 22, &actual_key, false),
+            HostKeyCheckResult::Trust
+        ));
     }
 
     #[tokio::test]

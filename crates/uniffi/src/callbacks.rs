@@ -1,3 +1,8 @@
+//! Async callback interfaces must keep `uniffi::export` outside
+//! `async_trait`: UniFFI first records the async foreign-callback signature,
+//! then `async_trait` makes the Rust trait object-safe for adapters. Preserve
+//! that attribute order when adding another async callback interface.
+
 use std::sync::Arc;
 
 use dockbridge_core::{AuthPromptHandler, HostKeyPrompt};
@@ -5,10 +10,6 @@ use dockbridge_core::{AuthPromptHandler, HostKeyPrompt};
 use crate::records::HostKeyChallenge;
 
 /// Callback invoked when a host key is not yet trusted.
-///
-/// Keep `uniffi::export` outside `async_trait`: UniFFI must first record the
-/// async foreign-callback signature, then `async_trait` makes the Rust trait
-/// object-safe for the adapter below.
 #[uniffi::export(callback_interface)]
 #[async_trait::async_trait]
 pub trait HostKeyHandler: Send + Sync {
@@ -34,9 +35,6 @@ pub struct KbdInteractivePromptRecord {
 
 /// Callback invoked when the server requests keyboard-interactive input
 /// (PAM/2FA challenges). Returns one answer per prompt; `None` cancels.
-///
-/// The attribute order follows `HostKeyHandler` so UniFFI exports an async
-/// foreign callback while the Rust trait remains object-safe.
 #[uniffi::export(callback_interface)]
 #[async_trait::async_trait]
 pub trait KeyboardInteractivePromptHandler: Send + Sync {
