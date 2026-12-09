@@ -224,36 +224,6 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertTrue(bridge.deleted.isEmpty)
     }
 
-    func testGoToPathResolverExpandsHomeAndRequiresDirectory() {
-        let home = "/Users/test"
-        let existingDirectory = "/Users/test/Documents"
-
-        XCTAssertEqual(
-            GoToPathResolver.resolveLocal(
-                "~/Documents",
-                homeDirectory: home,
-                directoryExists: { $0 == existingDirectory }
-            ),
-            .navigate(URL(fileURLWithPath: existingDirectory, isDirectory: true))
-        )
-        XCTAssertEqual(
-            GoToPathResolver.resolveLocal(
-                "~/Missing",
-                homeDirectory: home,
-                directoryExists: { $0 == existingDirectory }
-            ),
-            .missing("/Users/test/Missing")
-        )
-        XCTAssertEqual(GoToPathResolver.resolveLocal("", homeDirectory: home), .ignore)
-    }
-
-    func testGoToPathResolverNormalizesRemoteInput() {
-        XCTAssertEqual(GoToPathResolver.resolveRemote("home/user"), .navigate("/home/user/"))
-        XCTAssertEqual(GoToPathResolver.resolveRemote("/home/user"), .navigate("/home/user/"))
-        XCTAssertEqual(GoToPathResolver.resolveRemote("../bad"), .invalid("/../bad"))
-        XCTAssertEqual(GoToPathResolver.resolveRemote(""), .ignore)
-    }
-
     private final class RecordingFileDropScopeService: FileDropSecurityScopeService {
         let deniedURLs: Set<URL>
         let stopExpectation: XCTestExpectation?
