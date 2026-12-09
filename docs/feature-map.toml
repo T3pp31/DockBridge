@@ -155,11 +155,14 @@ user_goal = "意図しない上書きを避けながらドラッグ&ドロップ
 entry_points = ["apps/macos/DockBridge/Views/Main/FileDropModifiers.swift"]
 implementation = [
   "apps/macos/DockBridge/Models/FileDropValidation.swift",
+  "apps/macos/DockBridge/Models/TransferOverwritePolicy.swift",
   "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
 ]
 verification = ["macos"]
 test_ids = [
   "testOverwriteAskConfirmationPassesReplacePolicy",
+  "testTransferOverwritePlannerOwnsDestinationCheckRequirement",
+  "testTransferOverwritePlannerPrecheckMatrix",
   "testUploadToWritableRemoteDirectoryAcceptsDrop",
 ]
 
