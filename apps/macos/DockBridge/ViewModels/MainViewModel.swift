@@ -124,9 +124,9 @@ final class MainViewModel: ObservableObject {
         localInfoLoadGeneration += 1
         let generation = localInfoLoadGeneration
         let url = item.url
-        let permissions = await Task.detached(priority: .userInitiated) {
+        let permissions = await BlockingWork.run(priority: .userInitiated) {
             LocalFileItem.posixPermissionsString(for: url)
-        }.value
+        }
         guard generation == localInfoLoadGeneration else { return }
         remoteInfoItem = nil
         localInfoPermissions = permissions
@@ -441,9 +441,9 @@ final class MainViewModel: ObservableObject {
         Task {
             let items: [LocalFileItem]
             do {
-                items = try await Task.detached(priority: .userInitiated) {
+                items = try await BlockingWork.run(priority: .userInitiated) {
                     try LocalFileItem.list(directory: directory, showHiddenFiles: includesHiddenFiles)
-                }.value
+                }
             } catch {
                 guard generation == localLoadGeneration else { return }
                 errorMessage = error.dockBridgeUserMessage
@@ -644,14 +644,18 @@ final class MainViewModel: ObservableObject {
         pathBookmarkAccessURL = nil
     }
 
-    private func restorePathBookmarkAccess() {
+    func restorePathBookmarkAccess() {
         guard pathBookmarkAccessURL == nil, let bookmark = localPathBookmarks.first(where: {
-            $0.securityScopedBookmark != nil
-                && $0.path == localPath.path
+            $0.path == localPath.path
         }) else { return }
 
+        guard let bookmarkData = bookmark.securityScopedBookmark else {
+            errorMessage = String(localized: "The saved folder access bookmark is unavailable. Add the bookmark again.")
+            return
+        }
+
         do {
-            let url = try bookmarkService.resolveBookmark(bookmark.securityScopedBookmark!)
+            let url = try bookmarkService.resolveBookmark(bookmarkData)
             pathBookmarkAccessURL = url
         } catch {
             errorMessage = error.dockBridgeUserMessage
@@ -1185,13 +1189,13 @@ final class MainViewModel: ObservableObject {
         }
 
         let destination = directory.appendingPathComponent(source.lastPathComponent)
-        try await Task.detached(priority: .userInitiated) {
+        try await BlockingWork.run(priority: .userInitiated) {
             // Re-validate on the worker immediately before the file operation.
             guard FileDropValidation.canMoveLocalItem(from: source, to: directory) else {
                 throw FileDropError.invalidMove
             }
             try FileManager.default.moveItem(at: source, to: destination)
-        }.value
+        }
         reloadLocal()
     }
 
@@ -1363,9 +1367,9 @@ final class MainViewModel: ObservableObject {
 
         for item in items where !item.isParentDirectory {
             do {
-                try await Task.detached(priority: .userInitiated) {
+                try await BlockingWork.run(priority: .userInitiated) {
                     try trashItem(item.url)
-                }.value
+                }
                 trashedIDs.insert(item.id)
             } catch {
                 failedNames.append(item.name)
@@ -1416,9 +1420,9 @@ final class MainViewModel: ObservableObject {
             return
         }
         do {
-            try await Task.detached(priority: .userInitiated) {
+            try await BlockingWork.run(priority: .userInitiated) {
                 try FileManager.default.moveItem(at: target.url, to: newURL)
-            }.value
+            }
             if selectedLocalItemIDs.remove(target.id) != nil {
                 selectedLocalItemIDs.insert(newURL.path)
             }
@@ -1443,12 +1447,12 @@ final class MainViewModel: ObservableObject {
         }
         let directoryURL = localPath.appendingPathComponent(name, isDirectory: true)
         do {
-            try await Task.detached(priority: .userInitiated) {
+            try await BlockingWork.run(priority: .userInitiated) {
                 try FileManager.default.createDirectory(
                     at: directoryURL,
                     withIntermediateDirectories: false
                 )
-            }.value
+            }
             localMkdirName = ""
             showLocalMkdirPrompt = false
             reloadLocal()

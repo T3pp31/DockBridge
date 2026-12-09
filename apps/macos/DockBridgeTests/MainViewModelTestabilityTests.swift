@@ -52,7 +52,7 @@ final class MainViewModelTestabilityTests: XCTestCase {
         )
         transferQueue = TransferQueueViewModel(bridge: bridge)
         bookmarkService = SecurityScopedBookmarkService.shared
-        pathBookmarkStore = PathBookmarkStore.shared
+        pathBookmarkStore = PathBookmarkStore(defaults: userDefaults)
         remoteEditTempRoot = baseDirectory.appendingPathComponent("remote-edits", isDirectory: true)
         viewModel = MainViewModel(
             settings: settings,
@@ -641,6 +641,26 @@ final class MainViewModelTestabilityTests: XCTestCase {
             transferQueue: transferQueue
         )
         XCTAssertTrue(reloadedViewModel.showHiddenFiles)
+    }
+
+    func testRestorePathBookmarkAccessReportsUnavailableSecurityScopedBookmark() {
+        viewModel.localPath = baseDirectory
+        pathBookmarkStore.save([
+            PathBookmark(
+                name: "Broken",
+                path: baseDirectory.path,
+                pane: .local,
+                securityScopedBookmark: nil
+            )
+        ])
+        viewModel.refreshPathBookmarks()
+
+        viewModel.restorePathBookmarkAccess()
+
+        XCTAssertEqual(
+            viewModel.errorMessage,
+            String(localized: "The saved folder access bookmark is unavailable. Add the bookmark again.")
+        )
     }
 
     // MARK: - Local pane operations
