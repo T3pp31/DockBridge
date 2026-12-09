@@ -614,16 +614,15 @@ fileprivate struct FfiConverterString: FfiConverter {
 /**
  * Main DockBridge client exposed to Swift.
  *
- * Callers must not invoke its methods on the main thread: several methods
- * park the calling thread on `block_on` (connect, host-key prompts) and a
- * parked main thread deadlocks the synchronous prompt callbacks
- * (issue #286). Transfer methods return immediately after enqueuing on the
- * shared Tokio runtime, so their progress is observed via
+ * SSH/SFTP session and transfer operations are exported as async methods.
+ * They do not park the calling thread and should be awaited directly rather
+ * than wrapped in a detached task. Transfer methods return after enqueueing
+ * on the shared Tokio runtime, so progress is observed via
  * `get_transfer_queue` polling.
  *
- * Methods exported with `async_runtime = "tokio"` (currently
- * `list_directory`) are the exception: they do not park the calling thread
- * and should be awaited directly rather than wrapped in a detached task.
+ * The remaining synchronous known-hosts methods perform local file I/O and
+ * must still be called off the main thread. Queue inspection/cancellation is
+ * local bookkeeping over the shared transfer manager.
  */
 public protocol DockBridgeClientProtocol: AnyObject, Sendable {
     
@@ -633,11 +632,11 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
     
     func clearCompletedTransfers() 
     
-    func connect(profile: ConnectionProfileRecord) throws  -> UInt64
+    func connect(profile: ConnectionProfileRecord) async throws  -> UInt64
     
-    func createDirectory(sessionId: UInt64, remotePath: String) throws 
+    func createDirectory(sessionId: UInt64, remotePath: String) async throws 
     
-    func delete(sessionId: UInt64, remotePath: String) throws 
+    func delete(sessionId: UInt64, remotePath: String) async throws 
     
     /**
      * Deletes a remote entry, optionally recursing into directories.
@@ -646,15 +645,15 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
      * symlinks (removed as links) and directories (recursively removed when
      * `recursive` is true, otherwise rejected when not empty).
      */
-    func deleteEntry(sessionId: UInt64, remotePath: String, recursive: Bool) throws  -> UInt64
+    func deleteEntry(sessionId: UInt64, remotePath: String, recursive: Bool) async throws  -> UInt64
     
-    func disconnect(sessionId: UInt64) throws 
+    func disconnect(sessionId: UInt64) async throws 
     
-    func download(sessionId: UInt64, remotePath: String, localPath: String, overwritePolicy: TransferOverwritePolicyRecord) throws 
+    func download(sessionId: UInt64, remotePath: String, localPath: String, overwritePolicy: TransferOverwritePolicyRecord) async throws 
     
-    func downloadEntry(sessionId: UInt64, remotePath: String, localDirectory: String, overwritePolicy: TransferOverwritePolicyRecord) throws 
+    func downloadEntry(sessionId: UInt64, remotePath: String, localDirectory: String, overwritePolicy: TransferOverwritePolicyRecord) async throws 
     
-    func getInitialDirectory(sessionId: UInt64) throws  -> String
+    func getInitialDirectory(sessionId: UInt64) async throws  -> String
     
     func getTransferQueue()  -> [TransferTaskRecord]
     
@@ -673,23 +672,23 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
     /**
      * Resolves the target of a remote symlink (SFTP READLINK).
      */
-    func readLink(sessionId: UInt64, path: String) throws  -> String
+    func readLink(sessionId: UInt64, path: String) async throws  -> String
     
-    func rename(sessionId: UInt64, from: String, to: String) throws 
+    func rename(sessionId: UInt64, from: String, to: String) async throws 
     
     /**
      * Renames without replacing an existing destination, so a concurrent
      * writer cannot be silently overwritten between a pre-check and the
      * rename (issue #1155).
      */
-    func renameNoOverwrite(sessionId: UInt64, from: String, to: String) throws 
+    func renameNoOverwrite(sessionId: UInt64, from: String, to: String) async throws 
     
-    func retryTransfer(sessionId: UInt64, taskId: UInt64) throws 
+    func retryTransfer(sessionId: UInt64, taskId: UInt64) async throws 
     
     /**
      * Sets POSIX permission mode bits on a remote entry.
      */
-    func setPermissions(sessionId: UInt64, path: String, mode: UInt32) throws 
+    func setPermissions(sessionId: UInt64, path: String, mode: UInt32) async throws 
     
     /**
      * Returns metadata for a single remote path.
@@ -698,26 +697,25 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
      * with their target resolved via READLINK. When `true`, the target's
      * metadata is returned instead.
      */
-    func stat(sessionId: UInt64, path: String, followSymlinks: Bool) throws  -> RemoteFileRecord
+    func stat(sessionId: UInt64, path: String, followSymlinks: Bool) async throws  -> RemoteFileRecord
     
-    func upload(sessionId: UInt64, localPath: String, remotePath: String, overwritePolicy: TransferOverwritePolicyRecord) throws 
+    func upload(sessionId: UInt64, localPath: String, remotePath: String, overwritePolicy: TransferOverwritePolicyRecord) async throws 
     
-    func uploadEntry(sessionId: UInt64, localPath: String, remoteDirectory: String, overwritePolicy: TransferOverwritePolicyRecord) throws 
+    func uploadEntry(sessionId: UInt64, localPath: String, remoteDirectory: String, overwritePolicy: TransferOverwritePolicyRecord) async throws 
     
 }
 /**
  * Main DockBridge client exposed to Swift.
  *
- * Callers must not invoke its methods on the main thread: several methods
- * park the calling thread on `block_on` (connect, host-key prompts) and a
- * parked main thread deadlocks the synchronous prompt callbacks
- * (issue #286). Transfer methods return immediately after enqueuing on the
- * shared Tokio runtime, so their progress is observed via
+ * SSH/SFTP session and transfer operations are exported as async methods.
+ * They do not park the calling thread and should be awaited directly rather
+ * than wrapped in a detached task. Transfer methods return after enqueueing
+ * on the shared Tokio runtime, so progress is observed via
  * `get_transfer_queue` polling.
  *
- * Methods exported with `async_runtime = "tokio"` (currently
- * `list_directory`) are the exception: they do not park the calling thread
- * and should be awaited directly rather than wrapped in a detached task.
+ * The remaining synchronous known-hosts methods perform local file I/O and
+ * must still be called off the main thread. Queue inspection/cancellation is
+ * local bookkeeping over the shared transfer manager.
  */
 open class DockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -809,34 +807,52 @@ open func clearCompletedTransfers()  {try! rustCall() {
 }
 }
     
-open func connect(profile: ConnectionProfileRecord)throws  -> UInt64  {
-    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_connect(
-            self.uniffiCloneHandle(),
-        FfiConverterTypeConnectionProfileRecord_lower(profile),uniffiCallStatus
-    )
-})
+open func connect(profile: ConnectionProfileRecord)async throws  -> UInt64  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_connect(
+                        self.uniffiCloneHandle(),FfiConverterTypeConnectionProfileRecord_lower(profile)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_u64,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_u64,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_u64,
+            liftFunc: FfiConverterUInt64.lift,
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
-open func createDirectory(sessionId: UInt64, remotePath: String)throws   {try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_create_directory(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),
-        FfiConverterString.lower(remotePath),uniffiCallStatus
-    )
-}
+open func createDirectory(sessionId: UInt64, remotePath: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_create_directory(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId),FfiConverterString.lower(remotePath)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_void,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_void,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
-open func delete(sessionId: UInt64, remotePath: String)throws   {try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_delete(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),
-        FfiConverterString.lower(remotePath),uniffiCallStatus
-    )
-}
+open func delete(sessionId: UInt64, remotePath: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_delete(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId),FfiConverterString.lower(remotePath)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_void,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_void,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
     /**
@@ -846,59 +862,84 @@ open func delete(sessionId: UInt64, remotePath: String)throws   {try rustCallWit
      * symlinks (removed as links) and directories (recursively removed when
      * `recursive` is true, otherwise rejected when not empty).
      */
-open func deleteEntry(sessionId: UInt64, remotePath: String, recursive: Bool)throws  -> UInt64  {
-    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_delete_entry(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),
-        FfiConverterString.lower(remotePath),
-        FfiConverterBool.lower(recursive),uniffiCallStatus
-    )
-})
+open func deleteEntry(sessionId: UInt64, remotePath: String, recursive: Bool)async throws  -> UInt64  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_delete_entry(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId),FfiConverterString.lower(remotePath),FfiConverterBool.lower(recursive)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_u64,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_u64,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_u64,
+            liftFunc: FfiConverterUInt64.lift,
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
-open func disconnect(sessionId: UInt64)throws   {try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_disconnect(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),uniffiCallStatus
-    )
-}
-}
-    
-open func download(sessionId: UInt64, remotePath: String, localPath: String, overwritePolicy: TransferOverwritePolicyRecord)throws   {try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_download(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),
-        FfiConverterString.lower(remotePath),
-        FfiConverterString.lower(localPath),
-        FfiConverterTypeTransferOverwritePolicyRecord_lower(overwritePolicy),uniffiCallStatus
-    )
-}
+open func disconnect(sessionId: UInt64)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_disconnect(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_void,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_void,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
-open func downloadEntry(sessionId: UInt64, remotePath: String, localDirectory: String, overwritePolicy: TransferOverwritePolicyRecord)throws   {try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_download_entry(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),
-        FfiConverterString.lower(remotePath),
-        FfiConverterString.lower(localDirectory),
-        FfiConverterTypeTransferOverwritePolicyRecord_lower(overwritePolicy),uniffiCallStatus
-    )
-}
+open func download(sessionId: UInt64, remotePath: String, localPath: String, overwritePolicy: TransferOverwritePolicyRecord)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_download(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId),FfiConverterString.lower(remotePath),FfiConverterString.lower(localPath),FfiConverterTypeTransferOverwritePolicyRecord_lower(overwritePolicy)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_void,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_void,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
-open func getInitialDirectory(sessionId: UInt64)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_get_initial_directory(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),uniffiCallStatus
-    )
-})
+open func downloadEntry(sessionId: UInt64, remotePath: String, localDirectory: String, overwritePolicy: TransferOverwritePolicyRecord)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_download_entry(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId),FfiConverterString.lower(remotePath),FfiConverterString.lower(localDirectory),FfiConverterTypeTransferOverwritePolicyRecord_lower(overwritePolicy)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_void,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_void,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
+}
+    
+open func getInitialDirectory(sessionId: UInt64)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_get_initial_directory(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
 open func getTransferQueue() -> [TransferTaskRecord]  {
@@ -975,26 +1016,36 @@ open func listDirectory(sessionId: UInt64, path: String)async throws  -> [Remote
     /**
      * Resolves the target of a remote symlink (SFTP READLINK).
      */
-open func readLink(sessionId: UInt64, path: String)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_read_link(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),
-        FfiConverterString.lower(path),uniffiCallStatus
-    )
-})
+open func readLink(sessionId: UInt64, path: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_read_link(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId),FfiConverterString.lower(path)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
-open func rename(sessionId: UInt64, from: String, to: String)throws   {try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_rename(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),
-        FfiConverterString.lower(from),
-        FfiConverterString.lower(to),uniffiCallStatus
-    )
-}
+open func rename(sessionId: UInt64, from: String, to: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_rename(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId),FfiConverterString.lower(from),FfiConverterString.lower(to)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_void,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_void,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
     /**
@@ -1002,39 +1053,55 @@ open func rename(sessionId: UInt64, from: String, to: String)throws   {try rustC
      * writer cannot be silently overwritten between a pre-check and the
      * rename (issue #1155).
      */
-open func renameNoOverwrite(sessionId: UInt64, from: String, to: String)throws   {try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_rename_no_overwrite(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),
-        FfiConverterString.lower(from),
-        FfiConverterString.lower(to),uniffiCallStatus
-    )
-}
+open func renameNoOverwrite(sessionId: UInt64, from: String, to: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_rename_no_overwrite(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId),FfiConverterString.lower(from),FfiConverterString.lower(to)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_void,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_void,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
-open func retryTransfer(sessionId: UInt64, taskId: UInt64)throws   {try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_retry_transfer(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),
-        FfiConverterUInt64.lower(taskId),uniffiCallStatus
-    )
-}
+open func retryTransfer(sessionId: UInt64, taskId: UInt64)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_retry_transfer(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId),FfiConverterUInt64.lower(taskId)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_void,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_void,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
     /**
      * Sets POSIX permission mode bits on a remote entry.
      */
-open func setPermissions(sessionId: UInt64, path: String, mode: UInt32)throws   {try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_set_permissions(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),
-        FfiConverterString.lower(path),
-        FfiConverterUInt32.lower(mode),uniffiCallStatus
-    )
-}
+open func setPermissions(sessionId: UInt64, path: String, mode: UInt32)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_set_permissions(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId),FfiConverterString.lower(path),FfiConverterUInt32.lower(mode)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_void,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_void,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
     /**
@@ -1044,40 +1111,52 @@ open func setPermissions(sessionId: UInt64, path: String, mode: UInt32)throws   
      * with their target resolved via READLINK. When `true`, the target's
      * metadata is returned instead.
      */
-open func stat(sessionId: UInt64, path: String, followSymlinks: Bool)throws  -> RemoteFileRecord  {
-    return try  FfiConverterTypeRemoteFileRecord_lift(try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_stat(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),
-        FfiConverterString.lower(path),
-        FfiConverterBool.lower(followSymlinks),uniffiCallStatus
-    )
-})
+open func stat(sessionId: UInt64, path: String, followSymlinks: Bool)async throws  -> RemoteFileRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_stat(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId),FfiConverterString.lower(path),FfiConverterBool.lower(followSymlinks)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeRemoteFileRecord_lift,
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
-open func upload(sessionId: UInt64, localPath: String, remotePath: String, overwritePolicy: TransferOverwritePolicyRecord)throws   {try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_upload(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),
-        FfiConverterString.lower(localPath),
-        FfiConverterString.lower(remotePath),
-        FfiConverterTypeTransferOverwritePolicyRecord_lower(overwritePolicy),uniffiCallStatus
-    )
-}
+open func upload(sessionId: UInt64, localPath: String, remotePath: String, overwritePolicy: TransferOverwritePolicyRecord)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_upload(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId),FfiConverterString.lower(localPath),FfiConverterString.lower(remotePath),FfiConverterTypeTransferOverwritePolicyRecord_lower(overwritePolicy)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_void,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_void,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
-open func uploadEntry(sessionId: UInt64, localPath: String, remoteDirectory: String, overwritePolicy: TransferOverwritePolicyRecord)throws   {try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_upload_entry(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(sessionId),
-        FfiConverterString.lower(localPath),
-        FfiConverterString.lower(remoteDirectory),
-        FfiConverterTypeTransferOverwritePolicyRecord_lower(overwritePolicy),uniffiCallStatus
-    )
-}
+open func uploadEntry(sessionId: UInt64, localPath: String, remoteDirectory: String, overwritePolicy: TransferOverwritePolicyRecord)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_upload_entry(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId),FfiConverterString.lower(localPath),FfiConverterString.lower(remoteDirectory),FfiConverterTypeTransferOverwritePolicyRecord_lower(overwritePolicy)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_void,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_void,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
 
@@ -2619,7 +2698,7 @@ public func FfiConverterCallbackInterfaceConnectionEventHandler_lift(_ handle: U
  */
 public protocol HostKeyHandler: AnyObject, Sendable {
     
-    func promptUnknownHost(challenge: HostKeyChallenge)  -> Bool
+    func promptUnknownHost(challenge: HostKeyChallenge) async  -> Bool
     
 }
 
@@ -2649,27 +2728,45 @@ fileprivate struct UniffiCallbackInterfaceHostKeyHandler {
         promptUnknownHost: { (
             uniffiHandle: UInt64,
             challenge: RustBuffer,
-            uniffiOutReturn: UnsafeMutablePointer<Int8>,
-            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteI8,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
         ) in
             nonisolated(unsafe) let challenge = challenge
 
-            let makeCall: @Sendable () throws -> Bool = {
-                () throws -> Bool in
+            let makeCall: @Sendable () async throws -> Bool = {
+                () async throws -> Bool in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceHostKeyHandler.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
-                return uniffiObj.promptUnknownHost(
+                return await uniffiObj.promptUnknownHost(
                      challenge: try FfiConverterTypeHostKeyChallenge_lift(challenge)
                 )
             }
 
-            
-            let writeReturn = { uniffiOutReturn.pointee = FfiConverterBool.lower($0) }
-            uniffiTraitInterfaceCall(
-                callStatus: uniffiCallStatus,
+            let uniffiHandleSuccess: @Sendable (Bool) -> () = { (returnValue) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultI8(
+                        returnValue: FfiConverterBool.lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError: @Sendable (Int8, RustBuffer) -> () = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultI8(
+                        returnValue: 0,
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsync(
                 makeCall: makeCall,
-                writeReturn: writeReturn
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                droppedCallback: uniffiOutDroppedCallback
             )
         }
     )
@@ -2760,7 +2857,7 @@ public func FfiConverterCallbackInterfaceHostKeyHandler_lift(_ handle: UInt64) t
  */
 public protocol KeyboardInteractivePromptHandler: AnyObject, Sendable {
     
-    func prompt(name: String, instructions: String, prompts: [KbdInteractivePromptRecord])  -> [String?]
+    func prompt(name: String, instructions: String, prompts: [KbdInteractivePromptRecord]) async  -> [String?]
     
 }
 
@@ -2792,31 +2889,49 @@ fileprivate struct UniffiCallbackInterfaceKeyboardInteractivePromptHandler {
             name: RustBuffer,
             instructions: RustBuffer,
             prompts: RustBuffer,
-            uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
-            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
         ) in
             nonisolated(unsafe) let name = name
             nonisolated(unsafe) let instructions = instructions
             nonisolated(unsafe) let prompts = prompts
 
-            let makeCall: @Sendable () throws -> [String?] = {
-                () throws -> [String?] in
+            let makeCall: @Sendable () async throws -> [String?] = {
+                () async throws -> [String?] in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceKeyboardInteractivePromptHandler.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
-                return uniffiObj.prompt(
+                return await uniffiObj.prompt(
                      name: try FfiConverterString.lift(name),
                      instructions: try FfiConverterString.lift(instructions),
                      prompts: try FfiConverterSequenceTypeKbdInteractivePromptRecord.lift(prompts)
                 )
             }
 
-            
-            let writeReturn = { uniffiOutReturn.pointee = FfiConverterSequenceOptionString.lower($0) }
-            uniffiTraitInterfaceCall(
-                callStatus: uniffiCallStatus,
+            let uniffiHandleSuccess: @Sendable ([String?]) -> () = { (returnValue) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: FfiConverterSequenceOptionString.lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError: @Sendable (Int8, RustBuffer) -> () = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: RustBuffer.empty(),
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsync(
                 makeCall: makeCall,
-                writeReturn: writeReturn
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                droppedCallback: uniffiOutDroppedCallback
             )
         }
     )
@@ -3255,6 +3370,96 @@ fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: In
         print("uniffiFutureContinuationCallback invalid handle")
     }
 }
+private func uniffiTraitInterfaceCallAsync<T>(
+    makeCall: @escaping @Sendable () async throws -> T,
+    handleSuccess: @escaping @Sendable (T) -> (),
+    handleError: @escaping @Sendable (Int8, RustBuffer) -> (),
+    droppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+) {
+    let task = Task {
+        // Note: it's important we call either `handleSuccess` or `handleError` exactly once.  Each
+        // call consumes an Arc reference, which means there should be no possibility of a double
+        // call.  The following code is structured so that will will never call both `handleSuccess`
+        // and `handleError`, even in the face of weird errors.
+        //
+        // On platforms that need extra machinery to make C-ABI calls, like JNA or ctypes, it's
+        // possible that we fail to make either call.  However, it doesn't seem like this is
+        // possible on Swift since swift can just make the C call directly.
+        var callResult: T
+        do {
+            callResult = try await makeCall()
+        } catch {
+            handleError(CALL_UNEXPECTED_ERROR, FfiConverterString.lower(String(describing: error)))
+            return
+        }
+        handleSuccess(callResult)
+    }
+    let handle = UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.insert(obj: task)
+    droppedCallback.pointee = UniffiForeignFutureDroppedCallbackStruct(
+        handle: handle,
+        free: uniffiForeignFutureDroppedCallback
+    )
+}
+
+private func uniffiTraitInterfaceCallAsyncWithError<T, E>(
+    makeCall: @escaping @Sendable () async throws -> T,
+    handleSuccess: @escaping @Sendable (T) -> (),
+    handleError: @escaping @Sendable (Int8, RustBuffer) -> (),
+    lowerError: @escaping @Sendable (E) -> RustBuffer,
+    droppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+) {
+    let task = Task {
+        // See the note in uniffiTraitInterfaceCallAsync for details on `handleSuccess` and
+        // `handleError`.
+        var callResult: T
+        do {
+            callResult = try await makeCall()
+        } catch let error as E {
+            handleError(CALL_ERROR, lowerError(error))
+            return
+        } catch {
+            handleError(CALL_UNEXPECTED_ERROR, FfiConverterString.lower(String(describing: error)))
+            return
+        }
+        handleSuccess(callResult)
+    }
+    let handle = UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.insert(obj: task)
+    droppedCallback.pointee = UniffiForeignFutureDroppedCallbackStruct(
+        handle: handle,
+        free: uniffiForeignFutureDroppedCallback
+    )
+}
+
+// Borrow the callback handle map implementation to store foreign future handles
+// TODO: consolidate the handle-map code (https://github.com/mozilla/uniffi-rs/pull/1823)
+fileprivate let UNIFFI_FOREIGN_FUTURE_HANDLE_MAP = UniffiHandleMap<UniffiForeignFutureTask>()
+
+// Protocol for tasks that handle foreign futures.
+//
+// Defining a protocol allows all tasks to be stored in the same handle map.  This can't be done
+// with the task object itself, since has generic parameters.
+fileprivate protocol UniffiForeignFutureTask {
+    func cancel()
+}
+
+extension Task: UniffiForeignFutureTask {}
+
+private func uniffiForeignFutureDroppedCallback(handle: UInt64) {
+    do {
+        let task = try UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.remove(handle: handle)
+        // Set the cancellation flag on the task.  If it's still running, the code can check the
+        // cancellation flag or call `Task.checkCancellation()`.  If the task has completed, this is
+        // a no-op.
+        task.cancel()
+    } catch {
+        print("uniffiForeignFutureDroppedCallback: handle missing from handlemap")
+    }
+}
+
+// For testing
+public func uniffiForeignFutureHandleCountDockbridgeUniffi() -> Int {
+    UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.count
+}
 public func inspectPrivateKeyAlgorithm(keyPath: String, passphrase: SecretCredential?)throws  -> PrivateKeyAlgorithmRecord  {
     return try  FfiConverterTypePrivateKeyAlgorithmRecord_lift(try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
         uniffiCallStatus in
@@ -3280,97 +3485,97 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_func_inspect_private_key_algorithm() != 54661) {
+    if (uniffi_dockbridge_uniffi_checksum_func_inspect_private_key_algorithm() != 41833) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_cancel_transfer() != 25554) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_cancel_transfer() != 14420) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_clear_all_transfers() != 17357) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_clear_all_transfers() != 7056) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_clear_completed_transfers() != 32369) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_connect() != 9451) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_connect() != 26345) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_create_directory() != 50888) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_create_directory() != 35645) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_delete() != 46952) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_delete() != 15475) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_delete_entry() != 59380) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_delete_entry() != 16645) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_disconnect() != 47022) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_disconnect() != 58684) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_download() != 37250) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_download() != 25880) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_download_entry() != 2332) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_download_entry() != 48617) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_get_initial_directory() != 39339) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_get_initial_directory() != 56907) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_get_transfer_queue() != 24435) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_get_transfer_queue() != 45041) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_entries() != 42585) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_entries() != 1250) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_remove() != 48681) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_remove() != 3509) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_repair_permissions() != 33746) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_repair_permissions() != 64371) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_reset() != 18366) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_reset() != 65147) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_status() != 36214) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_status() != 5326) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_list_directory() != 47076) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_list_directory() != 43405) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_read_link() != 44658) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_read_link() != 4083) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_rename() != 2839) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_rename() != 47032) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_rename_no_overwrite() != 36870) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_rename_no_overwrite() != 12132) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_retry_transfer() != 57427) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_retry_transfer() != 28789) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_set_permissions() != 6387) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_set_permissions() != 62090) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_stat() != 14147) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_stat() != 60991) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_upload() != 19980) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_upload() != 60915) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_upload_entry() != 18131) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_upload_entry() != 20754) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_constructor_dockbridgeclient_new() != 47596) {
+    if (uniffi_dockbridge_uniffi_checksum_constructor_dockbridgeclient_new() != 35162) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_connectioneventhandler_on_session_disconnected() != 20303) {
+    if (uniffi_dockbridge_uniffi_checksum_method_connectioneventhandler_on_session_disconnected() != 42337) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_hostkeyhandler_prompt_unknown_host() != 25786) {
+    if (uniffi_dockbridge_uniffi_checksum_method_hostkeyhandler_prompt_unknown_host() != 37857) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_keyboardinteractiveprompthandler_prompt() != 18011) {
+    if (uniffi_dockbridge_uniffi_checksum_method_keyboardinteractiveprompthandler_prompt() != 46122) {
         return InitializationResult.apiChecksumMismatch
     }
 
