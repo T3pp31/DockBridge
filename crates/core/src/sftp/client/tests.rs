@@ -16,13 +16,14 @@ use super::pipeline::{
     download_pipelined_to_writer, pipeline_depth_for_chunk_budget, DownloadFlowError,
     PipelinableTransferWriter,
 };
+use super::transfers::upload_from_reader_for_test;
 use super::{
     append_cleanup_context, apply_downloaded_metadata, classify_sftp_client_error,
     create_exclusive_local_partial, find_resumable_download_offset, is_remote_file_exists_error,
     is_remote_no_such_file_error, open_exclusive_local_file, partial_file_name,
     partial_local_path_for_suffix, prepare_local_finalize_destination, random_partial_suffix,
-    remote_status_code, rename_local_noreplace, resume_partial_suffix, upload_from_reader,
-    PartialLocalTransfer, PartialRemoteTransfer, SftpClient,
+    remote_status_code, rename_local_noreplace, resume_partial_suffix, PartialLocalTransfer,
+    PartialRemoteTransfer, SftpClient,
 };
 use crate::config::DEFAULT_TRANSFER_CHUNK_SIZE_BYTES;
 use crate::error::{AuthError, RemoteStatusCode, SftpError};
@@ -816,7 +817,7 @@ async fn upload_local_read_failure_cleans_up_remote_partial() {
     assert!(!server.remote_partial_paths().is_empty());
 
     let mut reader = FailOnRead::new(0);
-    let err = upload_from_reader(
+    let err = upload_from_reader_for_test(
         &mut reader,
         &mut partial,
         16,
