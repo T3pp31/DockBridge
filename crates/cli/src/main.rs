@@ -273,8 +273,9 @@ impl CliHostKeyPrompt {
     }
 }
 
+#[async_trait::async_trait]
 impl HostKeyPrompt for CliHostKeyPrompt {
-    fn prompt_unknown_host(&self, host: &str, port: u16, fingerprint_sha256: &str) -> bool {
+    async fn prompt_unknown_host(&self, host: &str, port: u16, fingerprint_sha256: &str) -> bool {
         self.print_message(&format!(
             "The authenticity of host '{host}:{port}' can't be established."
         ));
@@ -286,12 +287,13 @@ impl HostKeyPrompt for CliHostKeyPrompt {
                 false
             }
             HostKeyPolicy::Ask => {
-                prompt_yes_no_tty("Are you sure you want to continue connecting (yes/no)? ")
+                prompt_yes_no_tty_async("Are you sure you want to continue connecting (yes/no)? ")
+                    .await
             }
         }
     }
 
-    fn prompt_mismatch_host(
+    async fn prompt_mismatch_host(
         &self,
         host: &str,
         port: u16,
@@ -310,7 +312,8 @@ impl HostKeyPrompt for CliHostKeyPrompt {
         ));
         match self.policy {
             HostKeyPolicy::Ask => {
-                prompt_yes_no_tty("Are you sure you want to continue connecting (yes/no)? ")
+                prompt_yes_no_tty_async("Are you sure you want to continue connecting (yes/no)? ")
+                    .await
             }
             HostKeyPolicy::AcceptNew | HostKeyPolicy::Strict => {
                 self.print_message(&format!(
@@ -323,6 +326,19 @@ impl HostKeyPrompt for CliHostKeyPrompt {
                 ));
                 false
             }
+        }
+    }
+}
+
+/// Runs the blocking terminal prompt on Tokio's blocking thread pool so the
+/// async connection driver can continue polling other tasks.
+async fn prompt_yes_no_tty_async(prompt: &str) -> bool {
+    let prompt = prompt.to_string();
+    match tokio::task::spawn_blocking(move || prompt_yes_no_tty(&prompt)).await {
+        Ok(answer) => answer,
+        Err(error) => {
+            eprintln!("Host key prompt worker failed; rejecting host key: {error}");
+            false
         }
     }
 }
