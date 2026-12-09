@@ -295,6 +295,111 @@ async fn async_remote_namespace_methods_round_trip() {
 }
 
 #[tokio::test]
+async fn async_upload_and_download_entries_complete() {
+    let server = TestSftpServer::start().await;
+    let client = client_with_session(
+        server.connect_session().await,
+        Arc::new(RecordingDisconnectHandler::default()),
+    );
+    let local = tempfile::tempdir().unwrap();
+    let upload_path = local.path().join("upload-input.txt");
+    std::fs::write(&upload_path, b"transfer round trip").unwrap();
+    let download_dir = local.path().join("download");
+    std::fs::create_dir(&download_dir).unwrap();
+
+    client
+        .upload_entry(
+            1,
+            upload_path.to_string_lossy().into_owned(),
+            "/upload".to_string(),
+            TransferOverwritePolicyRecord::Replace,
+        )
+        .await
+        .expect("upload registration must succeed");
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let queue = client.get_transfer_queue();
+            if queue
+                .iter()
+                .any(|task| matches!(task.status, TransferStatusRecord::Completed))
+            {
+                break;
+            }
+            assert!(
+                !queue
+                    .iter()
+                    .any(|task| matches!(task.status, TransferStatusRecord::Failed { .. })),
+                "upload task must not fail"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("upload task must complete");
+    assert_eq!(
+        std::fs::read(server.root.join("upload/upload-input.txt")).unwrap(),
+        b"transfer round trip"
+    );
+
+    client
+        .download_entry(
+            1,
+            "/upload/upload-input.txt".to_string(),
+            download_dir.to_string_lossy().into_owned(),
+            TransferOverwritePolicyRecord::Replace,
+        )
+        .await
+        .expect("download registration must succeed");
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let queue = client.get_transfer_queue();
+            if queue
+                .iter()
+                .filter(|task| matches!(task.status, TransferStatusRecord::Completed))
+                .count()
+                >= 2
+            {
+                break;
+            }
+            assert!(
+                !queue
+                    .iter()
+                    .any(|task| matches!(task.status, TransferStatusRecord::Failed { .. })),
+                "download task must not fail"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("download task must complete");
+    assert_eq!(
+        std::fs::read(download_dir.join("upload-input.txt")).unwrap(),
+        b"transfer round trip"
+    );
+
+    assert!(
+        client
+            .upload_entry(
+                1,
+                local
+                    .path()
+                    .join("missing.txt")
+                    .to_string_lossy()
+                    .into_owned(),
+                "/upload".to_string(),
+                TransferOverwritePolicyRecord::Replace,
+            )
+            .await
+            .is_err(),
+        "missing local upload input must surface as a registration error"
+    );
+    assert!(
+        client.retry_transfer(1, 999_999).await.is_err(),
+        "unknown retry task must surface as an async API error"
+    );
+}
+
+#[tokio::test]
 async fn list_directory_connection_lost_removes_session_and_notifies_once() {
     let server = TestSftpServer::start().await;
     server
