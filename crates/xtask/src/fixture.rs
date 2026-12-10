@@ -1,4 +1,4 @@
-use crate::verify::run_with_echo;
+use crate::process::run_with_echo;
 
 pub(crate) fn sftp() -> Result<(), String> {
     run_with_echo(

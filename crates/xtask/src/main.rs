@@ -1,6 +1,7 @@
 mod cli;
 mod feature_map;
 mod fixture;
+mod process;
 mod verify;
 
 use clap::Parser;

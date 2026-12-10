@@ -1,6 +1,7 @@
-use std::process::{Command, ExitStatus};
+use std::process::Command;
 
 use crate::feature_map;
+use crate::process::{run_with_echo, status_text};
 
 #[derive(Debug, PartialEq, Eq)]
 enum QuickStep {
@@ -87,26 +88,6 @@ fn run(program: &str, args: impl IntoIterator<Item = &'static str>) -> Result<()
     run_with_echo(program, args, true)
 }
 
-pub(crate) fn run_with_echo(
-    program: &str,
-    args: impl IntoIterator<Item = &'static str>,
-    echo: bool,
-) -> Result<(), String> {
-    let args = args.into_iter().collect::<Vec<_>>();
-    if echo {
-        println!("$ {program} {}", args.join(" "));
-    }
-    let status = Command::new(program)
-        .args(&args)
-        .status()
-        .map_err(|error| format!("failed to start {program}: {error}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("{program} exited with {}", status_text(status)))
-    }
-}
-
 pub(crate) fn fixture_feature_hygiene() -> Result<(), String> {
     for package in ["dockbridge-cli", "dockbridge-uniffi"] {
         let output = Command::new("cargo")
@@ -127,13 +108,6 @@ pub(crate) fn fixture_feature_hygiene() -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-fn status_text(status: ExitStatus) -> String {
-    match status.code() {
-        Some(code) => format!("exit code {code}"),
-        None => "a terminating signal".to_string(),
-    }
 }
 
 #[cfg(test)]
