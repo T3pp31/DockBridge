@@ -67,6 +67,8 @@ pub struct SftpClient<'a> {
     upload_request_timeout: Duration,
     #[cfg(test)]
     fail_next_local_download_write: bool,
+    #[cfg(test)]
+    fail_next_local_download_flush: bool,
 }
 
 impl<'a> SftpClient<'a> {
@@ -80,6 +82,8 @@ impl<'a> SftpClient<'a> {
             upload_request_timeout: UPLOAD_REQUEST_TIMEOUT,
             #[cfg(test)]
             fail_next_local_download_write: false,
+            #[cfg(test)]
+            fail_next_local_download_flush: false,
         }
     }
 
@@ -118,6 +122,15 @@ impl<'a> SftpClient<'a> {
     #[cfg(test)]
     pub(crate) fn with_fail_next_local_download_write(mut self) -> Self {
         self.fail_next_local_download_write = true;
+        self
+    }
+
+    /// Injects a local flush error after the first chunk written during
+    /// `download_cancellable`, exercising production error-to-abort cleanup
+    /// wiring for deferred write failures.
+    #[cfg(test)]
+    pub(crate) fn with_fail_next_local_download_flush(mut self) -> Self {
+        self.fail_next_local_download_flush = true;
         self
     }
 

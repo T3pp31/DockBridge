@@ -161,6 +161,9 @@ test_ids = [
   "pipelined_upload_depth1_completes_without_deadlock",
   "pipelined_download_depth1_completes_without_deadlock",
   "pipelinable_writer_resumes_at_initial_offset",
+  "pipelinable_writer_reports_progress_after_bytes_are_visible",
+  "download_cancellable_resumes_existing_partial_to_final_file",
+  "download_local_flush_failure_cleans_up_local_partial",
 ]
 
 [[feature]]
