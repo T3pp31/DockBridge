@@ -162,6 +162,7 @@ entry_points = ["apps/macos/DockBridge/Views/Transfer/TransferQueueView.swift"]
 implementation = [
   "apps/macos/DockBridge/ViewModels/TransferQueueViewModel.swift",
   "crates/core/src/transfer/manager.rs",
+  "crates/core/src/transfer/manager/retry.rs",
 ]
 verification = ["rust", "macos"]
 test_ids = [
@@ -207,11 +208,14 @@ entry_points = ["apps/macos/DockBridge/Views/Shared/PathBookmarkMenu.swift"]
 implementation = [
   "apps/macos/DockBridge/Services/PathBookmarkStore.swift",
   "apps/macos/DockBridge/Models/PathNavigationHistory.swift",
+  "apps/macos/DockBridge/Models/GoToPathResolver.swift",
 ]
 verification = ["macos"]
 test_ids = [
   "testAddAndFilterBookmarksByPaneAndProfile",
   "testNavigateRecordsBackStack",
+  "testGoToPathResolverExpandsHomeAndRequiresDirectory",
+  "testGoToPathResolverNormalizesRemoteInput",
 ]
 
 [[feature]]
