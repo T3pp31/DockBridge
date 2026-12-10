@@ -250,8 +250,8 @@
 		C094152383C89E8A0A64D14D /* AppSettingsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettingsService.swift; sourceTree = "<group>"; };
 		C0D177341D5C8309D376C81A /* UpdateAvailableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateAvailableView.swift; sourceTree = "<group>"; };
 		C568DE81568DD2A634E8999C /* ErrorRecoveryClassifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ErrorRecoveryClassifier.swift; sourceTree = "<group>"; };
-		C95B90FF08CEE72542F34F25 /* AppUpdateService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdateService.swift; sourceTree = "<group>"; };
 		C958E5A167EF1E0D70E4880B /* PathBookmarkService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PathBookmarkService.swift; sourceTree = "<group>"; };
+		C95B90FF08CEE72542F34F25 /* AppUpdateService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdateService.swift; sourceTree = "<group>"; };
 		CA5FF3DB1270E0704AF71C0F /* AppSettingsServiceRobustnessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettingsServiceRobustnessTests.swift; sourceTree = "<group>"; };
 		CADFEE9BB79021C72702910F /* TransferOverwritePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferOverwritePolicy.swift; sourceTree = "<group>"; };
 		CDB20C85309DC950C1082DAE /* RemotePath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemotePath.swift; sourceTree = "<group>"; };
