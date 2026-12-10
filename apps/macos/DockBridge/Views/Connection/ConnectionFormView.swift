@@ -109,7 +109,6 @@ struct ConnectionFormView: View {
         }
         .padding()
         .frame(minWidth: DialogCardMetrics.minWidth, minHeight: 380)
-        .accessibilityIdentifier(AccessibilityID.connectionForm)
         .alert(String(localized: "File Selection"), isPresented: Binding(
             get: { pickerErrorMessage != nil },
             set: { if !$0 { pickerErrorMessage = nil } }

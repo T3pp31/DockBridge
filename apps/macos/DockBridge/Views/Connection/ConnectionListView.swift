@@ -210,7 +210,6 @@ struct ConnectionListView: View {
             .buttonBorderShape(.capsule)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityIdentifier(AccessibilityID.connectionEmptyState)
     }
 
     private var profileRows: some View {

@@ -15,6 +15,7 @@ struct LocalPaneView: View {
                     .foregroundStyle(.secondary)
                 TextField(String(localized: "Filter files"), text: $viewModel.localFilter)
                     .textFieldStyle(.plain)
+                    .accessibilityIdentifier(AccessibilityID.localPaneFilterField)
                 if !viewModel.localFilter.isEmpty {
                     Button {
                         viewModel.localFilter = ""
@@ -106,7 +107,6 @@ struct LocalPaneView: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .padding(WindowLayout.panePadding)
-        .accessibilityIdentifier(AccessibilityID.localPane)
         .simultaneousGesture(TapGesture().onEnded {
             viewModel.noteFocusedGoToPathPane(.local)
         })

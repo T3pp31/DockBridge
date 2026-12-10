@@ -70,7 +70,6 @@ struct TransferQueueView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(WindowLayout.panePadding)
-        .accessibilityIdentifier(AccessibilityID.transferQueue)
         .errorAlert(message: $viewModel.errorMessage)
     }
 

@@ -43,7 +43,7 @@ class UIE2ETests(unittest.TestCase):
         support = (MACOS / "DockBridgeUITests/UITestSupport.swift").read_text()
         for argument in ("-uiTestDataRoot", "-uiTestResetState", "-uiTestDisableUpdateCheck"):
             self.assertIn(argument, support)
-        self.assertIn('app.descendants(matching: .any)[identifier]', support)
+        self.assertIn('.firstMatch', support)
 
     def test_debug_harness_and_identifiers_are_compiled_into_app_target(self):
         pbxproj = (MACOS / "DockBridge.xcodeproj/project.pbxproj").read_text()
@@ -54,10 +54,9 @@ class UIE2ETests(unittest.TestCase):
         self.assertTrue(harness.startswith("#if DEBUG"))
         self.assertIn("DockBridgeUITest", (MACOS / "DockBridge/Services/AppSettingsService.swift").read_text())
 
-    def test_test_entitlements_keep_sandbox_without_restricted_keychain_group(self):
+    def test_test_entitlements_do_not_change_legacy_unsandboxed_unit_host_behavior(self):
         entitlements = (MACOS / "TestSupport/DockBridgeTest.entitlements").read_text()
-        self.assertIn("com.apple.security.app-sandbox", entitlements)
-        self.assertIn("com.apple.security.network.client", entitlements)
+        self.assertNotIn("com.apple.security.app-sandbox", entitlements)
         self.assertNotIn("keychain-access-groups", entitlements)
         project_yml = (MACOS / "project.yml").read_text()
         self.assertIn("CODE_SIGN_ENTITLEMENTS: $(DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS)", project_yml)

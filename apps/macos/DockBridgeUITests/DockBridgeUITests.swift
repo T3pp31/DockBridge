@@ -17,44 +17,52 @@ final class DockBridgeUITests: XCTestCase {
         return app
     }
 
-    private func element(in app: XCUIApplication, identifier: String) -> XCUIElement {
-        UITestSupport.element(in: app, identifier: identifier)
+    private func staticText(in app: XCUIApplication, identifier: String) -> XCUIElement {
+        UITestSupport.staticText(in: app, identifier: identifier)
+    }
+
+    private func button(in app: XCUIApplication, identifier: String) -> XCUIElement {
+        UITestSupport.button(in: app, identifier: identifier)
+    }
+
+    private func textField(in app: XCUIApplication, identifier: String) -> XCUIElement {
+        UITestSupport.textField(in: app, identifier: identifier)
     }
 
     func testMainWindowLaunchesWithDisconnectedPanes() {
         let app = launchApp()
 
-        XCTAssertTrue(element(in: app, identifier: UITestID.connectionEmptyState).waitForExistence(timeout: 15))
-        XCTAssertTrue(element(in: app, identifier: UITestID.localPane).exists)
-        XCTAssertTrue(element(in: app, identifier: UITestID.remotePane).exists)
-        XCTAssertTrue(element(in: app, identifier: UITestID.remoteDisconnectedState).exists)
-        XCTAssertTrue(element(in: app, identifier: UITestID.transferQueue).exists)
+        XCTAssertTrue(button(in: app, identifier: UITestID.connectionAddButton).waitForExistence(timeout: 15))
+        XCTAssertTrue(textField(in: app, identifier: UITestID.localPaneFilterField).exists)
+        XCTAssertTrue(textField(in: app, identifier: UITestID.remotePaneFilterField).exists)
+        XCTAssertTrue(staticText(in: app, identifier: UITestID.remoteDisconnectedState).exists)
+        XCTAssertTrue(button(in: app, identifier: UITestID.transferQueueToggleButton).exists)
     }
 
     func testNewConnectionSheetOpensAndCancelsWithoutSaving() {
         let app = launchApp()
-        let addButton = element(in: app, identifier: UITestID.connectionAddButton)
+        let addButton = button(in: app, identifier: UITestID.connectionAddButton)
         XCTAssertTrue(addButton.waitForExistence(timeout: 15))
 
         addButton.tap()
-        let form = element(in: app, identifier: UITestID.connectionForm)
-        XCTAssertTrue(form.waitForExistence(timeout: 10))
-        XCTAssertFalse(element(in: app, identifier: UITestID.connectionFormSaveButton).isEnabled)
+        let hostField = textField(in: app, identifier: UITestID.connectionFormHostField)
+        XCTAssertTrue(hostField.waitForExistence(timeout: 10))
+        XCTAssertFalse(button(in: app, identifier: UITestID.connectionFormSaveButton).isEnabled)
 
-        element(in: app, identifier: UITestID.connectionFormCancelButton).tap()
-        XCTAssertTrue(form.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(element(in: app, identifier: UITestID.connectionEmptyState).exists)
+        button(in: app, identifier: UITestID.connectionFormCancelButton).tap()
+        XCTAssertTrue(hostField.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(button(in: app, identifier: UITestID.connectionAddButton).exists)
     }
 
     func testConnectionSaveBecomesEnabledAfterRequiredFields() {
         let app = launchApp()
-        let addButton = element(in: app, identifier: UITestID.connectionAddButton)
+        let addButton = button(in: app, identifier: UITestID.connectionAddButton)
         XCTAssertTrue(addButton.waitForExistence(timeout: 15))
         addButton.tap()
 
-        let hostField = element(in: app, identifier: UITestID.connectionFormHostField)
-        let usernameField = element(in: app, identifier: UITestID.connectionFormUsernameField)
-        let saveButton = element(in: app, identifier: UITestID.connectionFormSaveButton)
+        let hostField = textField(in: app, identifier: UITestID.connectionFormHostField)
+        let usernameField = textField(in: app, identifier: UITestID.connectionFormUsernameField)
+        let saveButton = button(in: app, identifier: UITestID.connectionFormSaveButton)
         XCTAssertTrue(hostField.waitForExistence(timeout: 10))
         XCTAssertFalse(saveButton.isEnabled)
 
@@ -64,16 +72,16 @@ final class DockBridgeUITests: XCTestCase {
         usernameField.typeText("demo")
 
         XCTAssertTrue(UITestSupport.waitForEnabled(saveButton))
-        element(in: app, identifier: UITestID.connectionFormCancelButton).tap()
+        button(in: app, identifier: UITestID.connectionFormCancelButton).tap()
     }
 
     func testSettingsSheetOpensAndCancels() {
         let app = launchApp()
-        let settingsButton = element(in: app, identifier: UITestID.settingsButton)
+        let settingsButton = button(in: app, identifier: UITestID.settingsButton)
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 15))
 
         settingsButton.tap()
-        let cancelButton = element(in: app, identifier: UITestID.settingsCancelButton)
+        let cancelButton = button(in: app, identifier: UITestID.settingsCancelButton)
         XCTAssertTrue(cancelButton.waitForExistence(timeout: 10))
 
         cancelButton.tap()

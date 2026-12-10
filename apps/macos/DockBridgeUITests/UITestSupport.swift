@@ -1,17 +1,15 @@
 import XCTest
 
 enum UITestID {
-    static let connectionEmptyState = "connections.emptyState"
     static let connectionAddButton = "connections.addButton"
-    static let connectionForm = "connectionForm.container"
     static let connectionFormHostField = "connectionForm.hostField"
     static let connectionFormUsernameField = "connectionForm.usernameField"
     static let connectionFormCancelButton = "connectionForm.cancelButton"
     static let connectionFormSaveButton = "connectionForm.saveButton"
-    static let localPane = "pane.local"
-    static let remotePane = "pane.remote"
+    static let localPaneFilterField = "pane.local.filterField"
+    static let remotePaneFilterField = "pane.remote.filterField"
     static let remoteDisconnectedState = "pane.remote.disconnectedState"
-    static let transferQueue = "transferQueue.container"
+    static let transferQueueToggleButton = "transferQueue.toggleButton"
     static let settingsButton = "toolbar.settingsButton"
     static let settingsCancelButton = "settings.cancelButton"
 }
@@ -29,8 +27,16 @@ enum UITestSupport {
         return app
     }
 
-    static func element(in app: XCUIApplication, identifier: String) -> XCUIElement {
-        app.descendants(matching: .any)[identifier]
+    static func staticText(in app: XCUIApplication, identifier: String) -> XCUIElement {
+        app.staticTexts[identifier].firstMatch
+    }
+
+    static func button(in app: XCUIApplication, identifier: String) -> XCUIElement {
+        app.buttons[identifier].firstMatch
+    }
+
+    static func textField(in app: XCUIApplication, identifier: String) -> XCUIElement {
+        app.textFields[identifier].firstMatch
     }
 
     static func terminateAndWait(_ app: XCUIApplication) {
