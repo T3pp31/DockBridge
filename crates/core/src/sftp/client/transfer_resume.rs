@@ -3,7 +3,7 @@ use std::path::Path;
 use russh_sftp::client::fs::File as RemoteFileHandle;
 
 use crate::error::SftpError;
-use crate::sftp::tree::join_remote_path;
+use crate::sftp::path::join_remote_path;
 
 use super::transfer_common::{
     partial_file_name, partial_local_path_for_suffix, resume_partial_suffix,

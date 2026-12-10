@@ -5,10 +5,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::{clamp_transfer_chunk_size, DEFAULT_TRANSFER_DOWNLOAD_PIPELINE_DEPTH};
 use crate::error::SftpError;
+use crate::sftp::path::{ensure_local_path_within_root, join_remote_path, normalize_remote_path};
 use crate::sftp::tree::{
-    ensure_local_path_within_root, is_local_directory, join_remote_path, local_directories,
-    local_entry_name, normalize_remote_path, remote_directories, walk_local_directory_with_options,
-    walk_remote_directory_with_limits, RemoteFileEntry, WalkLocalDirectoryOptions,
+    is_local_directory, local_directories, local_entry_name, remote_directories,
+    walk_local_directory_with_options, walk_remote_directory_with_limits, RemoteFileEntry,
+    WalkLocalDirectoryOptions,
 };
 use crate::transfer_overwrite::TransferOverwritePolicy;
 

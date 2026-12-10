@@ -2,7 +2,7 @@ use russh_sftp::client::error::Error as SftpClientError;
 use russh_sftp::protocol::FileAttributes;
 
 use crate::error::SftpError;
-use crate::sftp::tree::{normalize_remote_path, validated_remote_entry};
+use crate::sftp::path::{normalize_remote_path, validated_remote_entry};
 
 use super::errors::is_remote_no_such_file_error;
 use super::{RemoteFile, SftpClient};

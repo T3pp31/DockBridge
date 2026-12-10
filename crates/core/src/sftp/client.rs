@@ -23,7 +23,7 @@ mod upload_io;
 use transfer_common::UPLOAD_REQUEST_TIMEOUT;
 
 #[cfg(test)]
-use super::tree::normalize_remote_path;
+use super::path::normalize_remote_path;
 
 /// Maximum entries collected for one interactive remote directory listing.
 ///
