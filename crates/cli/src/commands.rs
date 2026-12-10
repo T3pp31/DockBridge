@@ -8,7 +8,7 @@ use tokio::sync::Mutex;
 use crate::args::{Cli, Commands, ConnectionArgs, OutputFormat};
 use crate::config::load_config;
 use crate::host_key::CliHostKeyPrompt;
-use crate::output::{format_pwd_output, print_json_listing, terminal_safe_text};
+use crate::output::{format_pwd_output, print_json_listing, print_text_listing};
 
 pub(crate) async fn execute(cli: Cli) -> anyhow::Result<()> {
     let config = load_config(cli.config.as_deref())?;
@@ -27,16 +27,7 @@ pub(crate) async fn execute(cli: Cli) -> anyhow::Result<()> {
             let client = SftpClient::new(&session);
             let entries = client.list_directory(&path).await?;
             match output {
-                OutputFormat::Text => {
-                    for entry in entries {
-                        let kind = if entry.is_directory { "dir" } else { "file" };
-                        println!(
-                            "{kind}\t{}\t{}",
-                            entry.size,
-                            terminal_safe_text(&entry.path)
-                        );
-                    }
-                }
+                OutputFormat::Text => print_text_listing(&entries)?,
                 OutputFormat::Json => print_json_listing(entries)?,
             }
         }

@@ -58,6 +58,28 @@ pub(crate) fn terminal_safe_text(value: &str) -> String {
     sanitized
 }
 
+pub(crate) fn print_text_listing(entries: &[dockbridge_core::RemoteFile]) -> anyhow::Result<()> {
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    write_text_listing(&mut out, entries)
+}
+
+fn write_text_listing(
+    out: &mut impl Write,
+    entries: &[dockbridge_core::RemoteFile],
+) -> anyhow::Result<()> {
+    for entry in entries {
+        let kind = if entry.is_directory { "dir" } else { "file" };
+        propagate_listing_write(writeln!(
+            out,
+            "{kind}\t{}\t{}",
+            entry.size,
+            terminal_safe_text(&entry.path)
+        ))?;
+    }
+    propagate_listing_write(out.flush())
+}
+
 pub(crate) fn print_json_listing(entries: Vec<dockbridge_core::RemoteFile>) -> anyhow::Result<()> {
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
@@ -69,9 +91,13 @@ fn write_json_listing(
     entries: &[dockbridge_core::RemoteFile],
 ) -> anyhow::Result<()> {
     let json = json_listing(entries)?;
-    // BrokenPipe (e.g. `list | head -1`) must exit quietly instead of
-    // panicking (issue #791). All other write/flush errors must reach the caller.
-    match writeln!(out, "{json}").and_then(|_| out.flush()) {
+    propagate_listing_write(writeln!(out, "{json}").and_then(|_| out.flush()))
+}
+
+/// Propagates listing output errors while treating BrokenPipe as a quiet
+/// early-consumer exit (issue #791).
+fn propagate_listing_write(result: std::io::Result<()>) -> anyhow::Result<()> {
+    match result {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         Err(err) => Err(err.into()),
@@ -185,6 +211,37 @@ mod tests {
         assert!(rendered.starts_with("Error: "), "got {rendered}");
         assert!(rendered.contains("\\u{001b}"), "got {rendered}");
         assert!(!rendered.contains('\u{1b}'), "got {rendered}");
+    }
+
+    fn remote_file(path: &str, is_directory: bool, size: u64) -> dockbridge_core::RemoteFile {
+        dockbridge_core::RemoteFile {
+            name: path.rsplit('/').next().unwrap_or(path).to_string(),
+            path: path.to_string(),
+            is_directory,
+            is_symlink: false,
+            size,
+            modified_at_secs: None,
+            permissions: None,
+            uid: None,
+            gid: None,
+            symlink_target: None,
+            symlink_target_is_dir: None,
+        }
+    }
+
+    #[test]
+    fn text_listing_formats_entries_and_escapes_paths() {
+        let entries = vec![
+            remote_file("/upload/a.txt", false, 12),
+            remote_file("/upload/invoice\u{202e}txt.exe", true, 0),
+        ];
+        let mut out = ListingWriter::default();
+        write_text_listing(&mut out, &entries).expect("write text listing");
+        assert_eq!(
+            out.bytes.as_slice(),
+            b"file\t12\t/upload/a.txt\ndir\t0\t/upload/invoice\\u{202e}txt.exe\n"
+        );
+        assert!(out.flush_called);
     }
 
     #[derive(Default)]
