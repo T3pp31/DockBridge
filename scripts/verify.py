@@ -215,8 +215,8 @@ def xcodebuild_test_command(xcodebuild: str) -> list[str]:
         "platform=macOS",
         "test",
         "CODE_SIGN_IDENTITY=-",
-        "CODE_SIGNING_REQUIRED=NO",
-        "CODE_SIGNING_ALLOWED=NO",
+        "CODE_SIGNING_REQUIRED=YES",
+        "CODE_SIGNING_ALLOWED=YES",
         "DEVELOPMENT_TEAM=",
     ]
 

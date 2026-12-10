@@ -29,7 +29,7 @@ DEFAULT_MIN_PASSED_TESTS = 100
 XCRESULTTOOL_TIMEOUT_SECS = 60
 
 # Canonical `<TestClass>/<testMethod>` identifiers (without trailing `()`) that
-# are expected to call `XCTSkip` on unsigned GitHub Actions `macos-15` runners.
+# are expected to call `XCTSkip` on ad-hoc signed GitHub Actions `macos-15` runners.
 # Keep this list tight: any other `XCTSkip` fails CI so test regressions cannot
 # be hidden behind skips.
 ALLOWED_SKIPPED_TESTS: frozenset[str] = frozenset(

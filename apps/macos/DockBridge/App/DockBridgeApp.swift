@@ -11,6 +11,9 @@ struct DockBridgeApp: App {
     @State private var showSettings = false
 
     init() {
+        #if DEBUG
+            UITestHarness.resetStateIfNeeded()
+        #endif
         let bridge = RustBridgeService()
         let connectionList = ConnectionListViewModel(bridge: bridge)
         let transferQueue = TransferQueueViewModel(bridge: bridge)

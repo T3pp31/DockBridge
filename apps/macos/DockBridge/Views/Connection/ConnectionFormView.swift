@@ -38,9 +38,12 @@ struct ConnectionFormView: View {
             Form {
                 Section(String(localized: "General")) {
                     TextField(String(localized: "Name"), text: $profile.name)
+                        .accessibilityIdentifier(AccessibilityID.connectionFormNameField)
                     TextField(String(localized: "Host"), text: $profile.host)
+                        .accessibilityIdentifier(AccessibilityID.connectionFormHostField)
                     TextField(String(localized: "Port"), value: $profile.port, format: .number.grouping(.never))
                     TextField(String(localized: "Username"), text: $profile.username)
+                        .accessibilityIdentifier(AccessibilityID.connectionFormUsernameField)
                 }
 
                 Section(String(localized: "Start Paths")) {
@@ -92,10 +95,12 @@ struct ConnectionFormView: View {
                 Button(String(localized: "Cancel"), role: .cancel) {
                     closeForm()
                 }
+                .accessibilityIdentifier(AccessibilityID.connectionFormCancelButton)
                 .keyboardShortcut(.cancelAction)
                 Button(String(localized: "Save")) {
                     save()
                 }
+                .accessibilityIdentifier(AccessibilityID.connectionFormSaveButton)
                 .disabled(!canSave)
                 .keyboardShortcut(.defaultAction)
             }
@@ -104,6 +109,7 @@ struct ConnectionFormView: View {
         }
         .padding()
         .frame(minWidth: DialogCardMetrics.minWidth, minHeight: 380)
+        .accessibilityIdentifier(AccessibilityID.connectionForm)
         .alert(String(localized: "File Selection"), isPresented: Binding(
             get: { pickerErrorMessage != nil },
             set: { if !$0 { pickerErrorMessage = nil } }

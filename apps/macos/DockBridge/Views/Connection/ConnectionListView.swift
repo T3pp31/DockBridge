@@ -193,6 +193,7 @@ struct ConnectionListView: View {
             viewModel.requestConnect(profile: profile)
         }
         .searchable(text: $viewModel.searchText, prompt: String(localized: "Search connections"))
+        .accessibilityIdentifier(AccessibilityID.connectionList)
     }
 
     private var emptyState: some View {
@@ -204,10 +205,12 @@ struct ConnectionListView: View {
             Button(String(localized: "Add Connection")) {
                 showNewConnection = true
             }
+            .accessibilityIdentifier(AccessibilityID.connectionAddButton)
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier(AccessibilityID.connectionEmptyState)
     }
 
     private var profileRows: some View {

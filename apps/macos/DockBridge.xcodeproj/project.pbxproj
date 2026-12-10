@@ -12,6 +12,7 @@
 		01F2514B464633505C3C302C /* PathBookmark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E3CF72A48E2654A4AE767C1 /* PathBookmark.swift */; };
 		07594B1F18FF731F296E16DB /* RemotePathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0425FC0D2CF057DFD6A34495 /* RemotePathTests.swift */; };
 		0A7E7B61F467A806DB3B642A /* LocalFileItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = E161934AB4A2807AC6FBAC8F /* LocalFileItem.swift */; };
+		0BCD8C594EB49075985943D5 /* DockBridgeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4839AA82B1418BA41AAF4D87 /* DockBridgeUITests.swift */; };
 		0BE6D922773F458E3BEA3813 /* ErrorRecoveryClassifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = C568DE81568DD2A634E8999C /* ErrorRecoveryClassifier.swift */; };
 		0FE80811B702FBDAF2CF36F6 /* ConnectionStatusBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E40A150A55326E39CF4FD0 /* ConnectionStatusBar.swift */; };
 		105770DB717D22E0B22AD381 /* SecureLocalFileReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FF66747EFAE3D01C48F7392 /* SecureLocalFileReader.swift */; };
@@ -30,6 +31,7 @@
 		1CA9409C8154A82603FC6EB0 /* FileDropModifiers.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEBA48C74CF2F9352ACB3588 /* FileDropModifiers.swift */; };
 		1E4AB966167587EA3DA353FA /* AppLogging.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F0A8FC180036720A1E1B562 /* AppLogging.swift */; };
 		22F0346967C64A0DCCCCC2C8 /* PanePathBars.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67A23285DD9B005BFEEC9BCF /* PanePathBars.swift */; };
+		24F48CF420C2FE345B5F1634 /* AccessibilityID.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7114BB1BB26D28FFD52CF451 /* AccessibilityID.swift */; };
 		26A740AF409D0ABA5AEBCA64 /* AppUpdateServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1520CCAC400776080BF1092D /* AppUpdateServiceTests.swift */; };
 		28A82A68AA487B301B182B1A /* ConnectionListViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 429B8932C928CB6004435E93 /* ConnectionListViewModel.swift */; };
 		30A3D79B01B11EBDE1445A53 /* PathSummaryRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9C17CF9159341F5CC463BD7 /* PathSummaryRow.swift */; };
@@ -54,6 +56,7 @@
 		5BEDF0729DAAB3E87975E55D /* SensitiveString.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7933877E61CBF98CE3DC833 /* SensitiveString.swift */; };
 		5C0693A19E0D92F5E200BA78 /* TransferQueueViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04F953F7F5F4706BD65DD16C /* TransferQueueViewModel.swift */; };
 		5C890812CAD8E64AED459F94 /* MainViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75F3539C18EE0A25D115F2B1 /* MainViewModel.swift */; };
+		5CFB5290E14FD65552CB45C1 /* UITestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7324C7864817F5748A00347 /* UITestSupport.swift */; };
 		5D7B4C674123D7AA1EF6DEB0 /* HostKeyPromptVerificationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BD1BC872D5A5397E7C6E6A8 /* HostKeyPromptVerificationTests.swift */; };
 		5EB0FAA56F9D750F14A9FF6C /* UniFFIExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACBE4A1492B75396ED932C73 /* UniFFIExtensions.swift */; };
 		60736618EB0EFF4F0E3DC5B3 /* WindowMinSizeModifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08F4993F2337892473D3A2FA /* WindowMinSizeModifier.swift */; };
@@ -90,6 +93,7 @@
 		981FF0E9AE91E4FDD492FB35 /* ReleaseCodeSignatureVerifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93BBBC44AB84EBC2EB919B1 /* ReleaseCodeSignatureVerifier.swift */; };
 		993A1D5531A42BD4E47BE344 /* AppUpdateDownloadServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F9AA96EE2C5518250D58347 /* AppUpdateDownloadServiceTests.swift */; };
 		9A407A4BFFA6A943426DAD70 /* FakeBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6329B59DD8A90920CA4D33C1 /* FakeBridge.swift */; };
+		9CFAB4E732F5D221B75D5FAF /* UITestHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52CCA9B211A8F8FF0C1BDA48 /* UITestHarness.swift */; };
 		9DC5DEE3E3DE311E16157016 /* AppUpdateService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C95B90FF08CEE72542F34F25 /* AppUpdateService.swift */; };
 		A138618C7EDC554FC08843DC /* CredentialPromptSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E4B5DDE9194633D0AF22BA8 /* CredentialPromptSheet.swift */; };
 		A56EB833285FE71D5704ED0D /* OverwriteAskSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E62610679D7D07868E7E42F /* OverwriteAskSheet.swift */; };
@@ -138,6 +142,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		797BA1A1FF724B8F89DD8F80 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 853573614C3F4A0D1E9EBE92 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 3B8714B2F2E2F2E6931C50F6;
+			remoteInfo = DockBridge;
+		};
 		AB13E380265589B9DFD1051D /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 853573614C3F4A0D1E9EBE92 /* Project object */;
@@ -187,11 +198,14 @@
 		42E5DC6DD3162F26542577BC /* SensitiveStringTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensitiveStringTests.swift; sourceTree = "<group>"; };
 		444932E0C01D4169E996E6F9 /* DockBridge.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = DockBridge.entitlements; sourceTree = "<group>"; };
 		44E032FFD48E10B4AAA9AA4D /* RustBridgeService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RustBridgeService.swift; sourceTree = "<group>"; };
+		4839AA82B1418BA41AAF4D87 /* DockBridgeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockBridgeUITests.swift; sourceTree = "<group>"; };
 		4B2E7F77B9FE9B35057CF364 /* DockBridgeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DockBridgeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4C0ED66FCAC3414DBE296BAB /* ConnectionListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionListView.swift; sourceTree = "<group>"; };
 		4E4B5DDE9194633D0AF22BA8 /* CredentialPromptSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialPromptSheet.swift; sourceTree = "<group>"; };
 		4FE2C762D8C4C2D2DEA91C68 /* TransferQueueNotificationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferQueueNotificationTests.swift; sourceTree = "<group>"; };
+		507DD9207BB02EB1FB8064CD /* DockBridgeUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DockBridgeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		51A7F99464020DA1F4D21F58 /* ProfileTrustSigningKeyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileTrustSigningKeyStore.swift; sourceTree = "<group>"; };
+		52CCA9B211A8F8FF0C1BDA48 /* UITestHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestHarness.swift; sourceTree = "<group>"; };
 		55AC5A302F3FFFFC7D225332 /* TransferNotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferNotificationService.swift; sourceTree = "<group>"; };
 		5735931B021F61A1D203DAE0 /* RemotePaneSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemotePaneSheets.swift; sourceTree = "<group>"; };
 		5B8CD3A88B1B0CDADD2235C2 /* RustBridgeActorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RustBridgeActorTests.swift; sourceTree = "<group>"; };
@@ -208,6 +222,7 @@
 		6A571FA2D66AAE028EAC5899 /* GoToPathResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoToPathResolver.swift; sourceTree = "<group>"; };
 		6D985760A54C252085C13AAA /* PathNavigationHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PathNavigationHistory.swift; sourceTree = "<group>"; };
 		6FF66747EFAE3D01C48F7392 /* SecureLocalFileReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureLocalFileReader.swift; sourceTree = "<group>"; };
+		7114BB1BB26D28FFD52CF451 /* AccessibilityID.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessibilityID.swift; sourceTree = "<group>"; };
 		731417E727E4DA8265BB8885 /* StoredConnectionProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoredConnectionProfile.swift; sourceTree = "<group>"; };
 		73F8333C7680AAC97115A06C /* ProfileEndpointChange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileEndpointChange.swift; sourceTree = "<group>"; };
 		74367E09A9260C6DAA67A818 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -250,6 +265,7 @@
 		C094152383C89E8A0A64D14D /* AppSettingsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettingsService.swift; sourceTree = "<group>"; };
 		C0D177341D5C8309D376C81A /* UpdateAvailableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateAvailableView.swift; sourceTree = "<group>"; };
 		C568DE81568DD2A634E8999C /* ErrorRecoveryClassifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ErrorRecoveryClassifier.swift; sourceTree = "<group>"; };
+		C7324C7864817F5748A00347 /* UITestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestSupport.swift; sourceTree = "<group>"; };
 		C958E5A167EF1E0D70E4880B /* PathBookmarkService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PathBookmarkService.swift; sourceTree = "<group>"; };
 		C95B90FF08CEE72542F34F25 /* AppUpdateService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdateService.swift; sourceTree = "<group>"; };
 		CA5FF3DB1270E0704AF71C0F /* AppSettingsServiceRobustnessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettingsServiceRobustnessTests.swift; sourceTree = "<group>"; };
@@ -310,6 +326,7 @@
 				1A93A9868FF01DF03A5544EE /* SecurityScopedBookmarkService.swift */,
 				7B3878AF7DD2BD665ACA7366 /* SystemWorkspaceService.swift */,
 				55AC5A302F3FFFFC7D225332 /* TransferNotificationService.swift */,
+				52CCA9B211A8F8FF0C1BDA48 /* UITestHarness.swift */,
 				37AFC0ECB72FC39CE65A04FF /* VersionComparator.swift */,
 			);
 			path = Services;
@@ -318,6 +335,7 @@
 		0B33E43D70899BDFA3B57EF3 /* UI */ = {
 			isa = PBXGroup;
 			children = (
+				7114BB1BB26D28FFD52CF451 /* AccessibilityID.swift */,
 				0F0A8FC180036720A1E1B562 /* AppLogging.swift */,
 				8EB55A6D6119BAE06270A395 /* ClipboardHelper.swift */,
 				A1BE52FBA7437F80869ACE36 /* DesignTokens.swift */,
@@ -487,11 +505,21 @@
 			path = Security;
 			sourceTree = "<group>";
 		};
+		B4A0B3FC5B9C61F608F2B6A8 /* DockBridgeUITests */ = {
+			isa = PBXGroup;
+			children = (
+				4839AA82B1418BA41AAF4D87 /* DockBridgeUITests.swift */,
+				C7324C7864817F5748A00347 /* UITestSupport.swift */,
+			);
+			path = DockBridgeUITests;
+			sourceTree = "<group>";
+		};
 		C16EE91B0B0E3DCD28067FC6 = {
 			isa = PBXGroup;
 			children = (
 				9E3E925E0D34B8F7EB0443B9 /* DockBridge */,
 				EB3FFD5B1DB2BD16785923FC /* DockBridgeTests */,
+				B4A0B3FC5B9C61F608F2B6A8 /* DockBridgeUITests */,
 				E7339006498CC3F0A1D25B13 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -515,6 +543,7 @@
 			children = (
 				E21CE1F5DBBFF24353A6AB0D /* DockBridge.app */,
 				4B2E7F77B9FE9B35057CF364 /* DockBridgeTests.xctest */,
+				507DD9207BB02EB1FB8064CD /* DockBridgeUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -597,6 +626,24 @@
 			productReference = E21CE1F5DBBFF24353A6AB0D /* DockBridge.app */;
 			productType = "com.apple.product-type.application";
 		};
+		73D5651C19E1B7A7EB9E94D8 /* DockBridgeUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5D3A002F1E3F46CD955859DB /* Build configuration list for PBXNativeTarget "DockBridgeUITests" */;
+			buildPhases = (
+				FC7C562FB3D51BB45ABFFACC /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0154C3D4A351BF14D947D2E7 /* PBXTargetDependency */,
+			);
+			name = DockBridgeUITests;
+			packageProductDependencies = (
+			);
+			productName = DockBridgeUITests;
+			productReference = 507DD9207BB02EB1FB8064CD /* DockBridgeUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		7A1069D0B43FC046B3B39666 /* DockBridgeTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 9FB0515DF8258B9025936D05 /* Build configuration list for PBXNativeTarget "DockBridgeTests" */;
@@ -624,6 +671,9 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
+					73D5651C19E1B7A7EB9E94D8 = {
+						TestTargetID = 3B8714B2F2E2F2E6931C50F6;
+					};
 				};
 			};
 			buildConfigurationList = 18E903BB5987411E8705C0C0 /* Build configuration list for PBXProject "DockBridge" */;
@@ -643,6 +693,7 @@
 			targets = (
 				3B8714B2F2E2F2E6931C50F6 /* DockBridge */,
 				7A1069D0B43FC046B3B39666 /* DockBridgeTests */,
+				73D5651C19E1B7A7EB9E94D8 /* DockBridgeUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -794,6 +845,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				24F48CF420C2FE345B5F1634 /* AccessibilityID.swift in Sources */,
 				8A3825F4C1AAB0656BC02514 /* AppClock.swift in Sources */,
 				47D787242734332CE5796D55 /* AppConfig.swift in Sources */,
 				1E4AB966167587EA3DA353FA /* AppLogging.swift in Sources */,
@@ -879,6 +931,7 @@
 				C7280B049213595638A6A69D /* TransferProgressFormatter.swift in Sources */,
 				BE20F542BF8E932C0DD60B33 /* TransferQueueView.swift in Sources */,
 				5C0693A19E0D92F5E200BA78 /* TransferQueueViewModel.swift in Sources */,
+				9CFAB4E732F5D221B75D5FAF /* UITestHarness.swift in Sources */,
 				5EB0FAA56F9D750F14A9FF6C /* UniFFIExtensions.swift in Sources */,
 				15724D1548616821B1C6F29D /* UpdateAvailableView.swift in Sources */,
 				E64021DE84238706FA56EBA8 /* UpdateCheckViewModel.swift in Sources */,
@@ -888,9 +941,23 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		FC7C562FB3D51BB45ABFFACC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0BCD8C594EB49075985943D5 /* DockBridgeUITests.swift in Sources */,
+				5CFB5290E14FD65552CB45C1 /* UITestSupport.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		0154C3D4A351BF14D947D2E7 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 3B8714B2F2E2F2E6931C50F6 /* DockBridge */;
+			targetProxy = 797BA1A1FF724B8F89DD8F80 /* PBXContainerItemProxy */;
+		};
 		4A3AA54E6A55FFAC79DCDB6F /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 3B8714B2F2E2F2E6931C50F6 /* DockBridge */;
@@ -938,6 +1005,24 @@
 				SDKROOT = macosx;
 				SWIFT_STRICT_CONCURRENCY = complete;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DockBridge.app/Contents/MacOS/DockBridge";
+			};
+			name = Release;
+		};
+		79E39F1ACC7EFF12D24FEB3F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.dockbridge.appUITests;
+				SDKROOT = macosx;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TEST_TARGET_NAME = DockBridge;
 			};
 			name = Release;
 		};
@@ -1127,6 +1212,24 @@
 			};
 			name = Debug;
 		};
+		F1C079223F34C2743DCAA70B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.dockbridge.appUITests;
+				SDKROOT = macosx;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TEST_TARGET_NAME = DockBridge;
+			};
+			name = Debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1135,6 +1238,15 @@
 			buildConfigurations = (
 				A4D956DD6EF587E8BA851A48 /* Debug */,
 				9C1106B53733B8FEE2DA988D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		5D3A002F1E3F46CD955859DB /* Build configuration list for PBXNativeTarget "DockBridgeUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F1C079223F34C2743DCAA70B /* Debug */,
+				79E39F1ACC7EFF12D24FEB3F /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

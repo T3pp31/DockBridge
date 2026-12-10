@@ -336,7 +336,7 @@ jobs:
       - name: Check workspace at MSRV
         run: cargo check --workspace --all-targets
 
-  # macOS job: compile/test only (unsigned). Release signing and notarization run in
+  # macOS job: compile/test only (ad-hoc signed for XCUITest). Release signing and notarization run in
   # .github/workflows/release.yml — see docs/security.md#release-signing-pipeline.
   macos:
     name: macOS

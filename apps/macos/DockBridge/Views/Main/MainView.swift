@@ -136,6 +136,7 @@ struct MainView: View {
                 } label: {
                     Label(String(localized: "Settings"), systemImage: "gearshape")
                 }
+                .accessibilityIdentifier(AccessibilityID.settingsButton)
             }
         }
         .sheet(isPresented: $showNewConnection) {
@@ -231,6 +232,11 @@ struct MainView: View {
             Text(alert.message)
         }
         .task {
+            #if DEBUG
+                if UITestHarness.isUpdateCheckDisabled {
+                    return
+                }
+            #endif
             await updateCheck.checkOnLaunch(
                 isHostKeyBlocking: bridge.pendingHostKeyChallenge != nil
             )

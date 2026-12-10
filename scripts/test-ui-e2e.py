@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Static contract tests for the macOS UI-level E2E harness."""
+import pathlib
+import re
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+MACOS = ROOT / "apps" / "macos"
+
+
+def identifiers(path):
+    return dict(re.findall(r'static let (\w+) = "([^"]+)"', path.read_text()))
+
+
+class UIE2ETests(unittest.TestCase):
+    def test_ui_target_is_wired_into_project_scheme_and_xcodeproj(self):
+        project_yml = (MACOS / "project.yml").read_text()
+        scheme = (MACOS / "DockBridge.xcodeproj/xcshareddata/xcschemes/DockBridge.xcscheme").read_text()
+        pbxproj = (MACOS / "DockBridge.xcodeproj/project.pbxproj").read_text()
+
+        self.assertRegex(project_yml, r"(?m)^  DockBridgeUITests:\n    type: bundle\.ui-testing$")
+        self.assertIn("TEST_TARGET_NAME: DockBridge", project_yml)
+        self.assertIn('BlueprintName = "DockBridgeUITests"', scheme)
+        self.assertIn('parallelizable = "NO"', scheme)
+        self.assertIn('"com.apple.product-type.bundle.ui-testing"', pbxproj)
+        self.assertIn("DockBridgeUITests.xctest", pbxproj)
+        self.assertIn("TEST_TARGET_NAME = DockBridge;", pbxproj)
+
+    def test_ci_signing_defaults_support_ui_testing(self):
+        action = (ROOT / ".github/actions/run-macos-tests/action.yml").read_text()
+        self.assertRegex(action, r'code_sign_identity:.*\n(?:.*\n)*?    default: "-"')
+        self.assertRegex(action, r'code_sign_required:.*\n(?:.*\n)*?    default: "YES"')
+        self.assertRegex(action, r'code_sign_allowed:.*\n(?:.*\n)*?    default: "YES"')
+
+    def test_ui_test_identifiers_stay_in_sync_with_app(self):
+        app_ids = identifiers(MACOS / "DockBridge/UI/AccessibilityID.swift")
+        test_ids = identifiers(MACOS / "DockBridgeUITests/UITestSupport.swift")
+        self.assertTrue(test_ids)
+        self.assertLessEqual(set(test_ids.items()), set(app_ids.items()))
+
+    def test_launch_arguments_isolate_state_and_disable_external_side_effects(self):
+        support = (MACOS / "DockBridgeUITests/UITestSupport.swift").read_text()
+        for argument in ("-uiTestDataRoot", "-uiTestResetState", "-uiTestDisableUpdateCheck"):
+            self.assertIn(argument, support)
+        self.assertIn('app.descendants(matching: .any)[identifier]', support)
+
+    def test_debug_harness_and_identifiers_are_compiled_into_app_target(self):
+        pbxproj = (MACOS / "DockBridge.xcodeproj/project.pbxproj").read_text()
+        for filename in ("AccessibilityID.swift", "UITestHarness.swift"):
+            self.assertIn(f"/* {filename} */", pbxproj)
+            self.assertIn(f"/* {filename} in Sources */", pbxproj)
+        harness = (MACOS / "DockBridge/Services/UITestHarness.swift").read_text()
+        self.assertTrue(harness.startswith("#if DEBUG"))
+        self.assertIn("DockBridgeUITest", (MACOS / "DockBridge/Services/AppSettingsService.swift").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

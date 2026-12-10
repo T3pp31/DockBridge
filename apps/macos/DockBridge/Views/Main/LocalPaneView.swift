@@ -106,6 +106,7 @@ struct LocalPaneView: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .padding(WindowLayout.panePadding)
+        .accessibilityIdentifier(AccessibilityID.localPane)
         .simultaneousGesture(TapGesture().onEnded {
             viewModel.noteFocusedGoToPathPane(.local)
         })

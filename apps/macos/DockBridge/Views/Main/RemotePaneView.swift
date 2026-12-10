@@ -111,10 +111,12 @@ struct RemotePaneView: View {
                     description: Text(String(localized: "Select a connection profile and press Connect."))
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier(AccessibilityID.remoteDisconnectedState)
             }
         }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .padding(WindowLayout.panePadding)
+        .accessibilityIdentifier(AccessibilityID.remotePane)
         .modifier(RemotePaneDropModifier(viewModel: viewModel, isTargeted: $isDropTargeted))
         .simultaneousGesture(TapGesture().onEnded {
             viewModel.noteFocusedGoToPathPane(.remote)
