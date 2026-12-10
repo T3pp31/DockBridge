@@ -269,13 +269,12 @@ final class MainViewModel: ObservableObject {
     private let remoteEditStore: RemoteEditSessionStore
     private var lastRemoteEditErrorMessage: String?
     private var cancellables = Set<AnyCancellable>()
-    private let pathBookmarkStore: PathBookmarkStore
+    private let pathBookmarkService: PathBookmarkService
     private let trashLocalItemOperation: @Sendable (URL) throws -> Void
     private var localInfoLoadGeneration = 0
     private var defaultLocalAccessURL: URL?
     private var lastAppliedDefaultLocalPath: String
     private var lastAppliedDefaultLocalBookmark: Data?
-    private var pathBookmarkAccessURL: URL?
     private var localLoadGeneration = 0
     private var connectionGeneration = 0
     @Published private(set) var isLoadingRemote = false
@@ -310,7 +309,10 @@ final class MainViewModel: ObservableObject {
     ) {
         self.settings = settings
         self.bookmarkService = bookmarkService
-        self.pathBookmarkStore = pathBookmarkStore
+        self.pathBookmarkService = PathBookmarkService(
+            store: pathBookmarkStore,
+            bookmarkService: bookmarkService
+        )
         self.bridge = bridge
         self.connectionList = connectionList
         self.transferQueue = transferQueue
@@ -569,32 +571,16 @@ final class MainViewModel: ObservableObject {
     }
 
     func refreshPathBookmarks() {
-        pathBookmarks = pathBookmarkStore.bookmarks(for: .local, profileID: activeProfileID)
-            + pathBookmarkStore.bookmarks(for: .remote, profileID: activeProfileID)
+        pathBookmarks = pathBookmarkService.bookmarks(profileID: activeProfileID)
     }
 
     func bookmarkCurrentLocalPath() {
-        let name = localPath.lastPathComponent.isEmpty ? localPath.path : localPath.lastPathComponent
-        let scopedData = try? bookmarkService.createBookmark(for: localPath)
-        pathBookmarkStore.add(PathBookmark(
-            name: name,
-            path: localPath.path,
-            pane: .local,
-            profileID: activeProfileID,
-            securityScopedBookmark: scopedData
-        ))
+        pathBookmarkService.bookmarkLocalPath(localPath, profileID: activeProfileID)
         refreshPathBookmarks()
     }
 
     func bookmarkCurrentRemotePath() {
-        let name = (remotePath as NSString).lastPathComponent
-        let displayName = name.isEmpty ? remotePath : name
-        pathBookmarkStore.add(PathBookmark(
-            name: displayName,
-            path: remotePath,
-            pane: .remote,
-            profileID: activeProfileID
-        ))
+        pathBookmarkService.bookmarkRemotePath(remotePath, profileID: activeProfileID)
         refreshPathBookmarks()
     }
 
@@ -609,19 +595,21 @@ final class MainViewModel: ObservableObject {
     }
 
     func removeBookmark(_ bookmark: PathBookmark) {
-        pathBookmarkStore.remove(id: bookmark.id)
+        pathBookmarkService.removeBookmark(id: bookmark.id)
         refreshPathBookmarks()
     }
 
     private func jumpToLocalBookmark(_ bookmark: PathBookmark) {
-        if let scopedData = bookmark.securityScopedBookmark {
+        if bookmark.securityScopedBookmark != nil {
             do {
-                releasePathBookmarkAccess()
-                let url = try bookmarkService.resolveBookmark(scopedData)
-                pathBookmarkAccessURL = url
-                applyLocalPath(url)
-                reloadLocal()
-                return
+                if let url = try pathBookmarkService.resolveLocalAccess(
+                    for: bookmark,
+                    preserving: defaultLocalAccessURL
+                ) {
+                    applyLocalPath(url)
+                    reloadLocal()
+                    return
+                }
             } catch {
                 errorMessage = error.dockBridgeUserMessage
             }
@@ -632,26 +620,13 @@ final class MainViewModel: ObservableObject {
     }
 
     private func releasePathBookmarkAccess() {
-        guard let url = pathBookmarkAccessURL else { return }
-        if url != defaultLocalAccessURL {
-            bookmarkService.stopAccessing(url)
-        }
-        pathBookmarkAccessURL = nil
+        pathBookmarkService.releaseAccess(preserving: defaultLocalAccessURL)
     }
 
     func restorePathBookmarkAccess() {
-        guard pathBookmarkAccessURL == nil, let bookmark = localPathBookmarks.first(where: {
-            $0.path == localPath.path
-        }) else { return }
-
-        guard let bookmarkData = bookmark.securityScopedBookmark else {
-            errorMessage = String(localized: "The saved folder access bookmark is unavailable. Add the bookmark again.")
-            return
-        }
-
+        let bookmark = localPathBookmarks.first { $0.path == localPath.path }
         do {
-            let url = try bookmarkService.resolveBookmark(bookmarkData)
-            pathBookmarkAccessURL = url
+            _ = try pathBookmarkService.restoreAccess(for: bookmark)
         } catch {
             errorMessage = error.dockBridgeUserMessage
         }
