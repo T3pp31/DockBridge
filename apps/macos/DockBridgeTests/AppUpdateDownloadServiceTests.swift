@@ -682,13 +682,17 @@ final class AppUpdateDownloadServiceTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try stdout.write(to: directory.appendingPathComponent("stdout"))
         try stderr.write(to: directory.appendingPathComponent("stderr"))
-        let executableURL = directory.appendingPathComponent("hdiutil")
-        // printf is a shell builtin, so the watchdog can kill the writer itself
-        // if pipe draining regresses. It has no inherited output pipe handles.
+        // SECURITY: Sandboxed apps cannot execute ad-hoc scripts from a
+        // temporary directory, but they can execute system tools. Run the
+        // fixture through /bin/sh and use the working directory to resolve
+        // the attach/detach operands passed by HdiutilDMGImageMounter.
         let script = """
-        #!/bin/sh
         set -eu
         directory=${0%/*}
+        if [ "$directory" = "$0" ]; then
+            directory=.
+        fi
+        mode=${0##*/}
         parent_pid=$$
         (
             /bin/sleep 10
@@ -697,8 +701,8 @@ final class AppUpdateDownloadServiceTests: XCTestCase {
         ) </dev/null >/dev/null 2>&1 &
         watchdog_pid=$!
         trap 'kill "$watchdog_pid" 2>/dev/null || true' EXIT
-        printf '%s\\n' "$*" >> "$directory/calls"
-        case "$1" in
+        printf '%s %s\\n' "$mode" "$*" >> "$directory/calls"
+        case "$mode" in
             attach) status=\(attachStatus) ;;
             detach) status=\(detachStatus) ;;
             *) exit 99 ;;
@@ -709,9 +713,14 @@ final class AppUpdateDownloadServiceTests: XCTestCase {
         printf '%s' "$stdout"
         exit "$status"
         """
-        try Data(script.utf8).write(to: executableURL)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executableURL.path)
-        return (HdiutilDMGImageMounter(executableURL: executableURL), directory)
+        for name in ["attach", "detach"] {
+            try Data(script.utf8).write(to: directory.appendingPathComponent(name))
+        }
+        let mounter = HdiutilDMGImageMounter(
+            executableURL: URL(fileURLWithPath: "/bin/sh"),
+            currentDirectoryURL: directory
+        )
+        return (mounter, directory)
     }
 
     private func assertHdiutilDidNotTimeOut(in directory: URL, file: StaticString = #filePath, line: UInt = #line) {

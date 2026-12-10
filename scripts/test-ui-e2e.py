@@ -45,6 +45,18 @@ class UIE2ETests(unittest.TestCase):
             self.assertIn(argument, support)
         self.assertIn('.firstMatch', support)
 
+    def test_launch_argument_keys_match_harness_keys(self):
+        support = (MACOS / "DockBridgeUITests/UITestSupport.swift").read_text()
+        harness = (MACOS / "DockBridge/Services/UITestHarness.swift").read_text()
+        launch_keys = set(re.findall(r'"-(uiTest\w+)"', support))
+        harness_keys = set(re.findall(r'forKey: "(uiTest\w+)"', harness))
+        self.assertEqual({"uiTestDataRoot", "uiTestResetState", "uiTestDisableUpdateCheck"}, launch_keys)
+        self.assertEqual(launch_keys, harness_keys)
+
+    def test_readme_command_uses_test_entitlements(self):
+        readme = (MACOS / "README.md").read_text()
+        self.assertIn("DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS=TestSupport/DockBridgeTest.entitlements", readme)
+
     def test_debug_harness_and_identifiers_are_compiled_into_app_target(self):
         pbxproj = (MACOS / "DockBridge.xcodeproj/project.pbxproj").read_text()
         for filename in ("AccessibilityID.swift", "UITestHarness.swift"):
@@ -52,11 +64,18 @@ class UIE2ETests(unittest.TestCase):
             self.assertIn(f"/* {filename} in Sources */", pbxproj)
         harness = (MACOS / "DockBridge/Services/UITestHarness.swift").read_text()
         self.assertTrue(harness.startswith("#if DEBUG"))
-        self.assertIn("DockBridgeUITest", (MACOS / "DockBridge/Services/AppSettingsService.swift").read_text())
+        self.assertIn("DockBridgeUITest", harness)
+        self.assertIn("UITestHarness.isolatedAppSupportDirectory", (MACOS / "DockBridge/Services/AppSettingsService.swift").read_text())
+        self.assertIn("ProfileCredentialStoring", harness)
+        self.assertIn("ProfileEncryptionKeyStoring", harness)
+        app = (MACOS / "DockBridge/App/DockBridgeApp.swift").read_text()
+        self.assertIn("ProfileEncryptionService(keychain: keychain)", app)
+        self.assertIn("ConnectionListViewModel(store: store, keychain: keychain", app)
 
-    def test_test_entitlements_do_not_change_legacy_unsandboxed_unit_host_behavior(self):
+    def test_test_entitlements_keep_sandbox_without_restricted_keychain_group(self):
         entitlements = (MACOS / "TestSupport/DockBridgeTest.entitlements").read_text()
-        self.assertNotIn("com.apple.security.app-sandbox", entitlements)
+        self.assertIn("com.apple.security.app-sandbox", entitlements)
+        self.assertIn("com.apple.security.network.client", entitlements)
         self.assertNotIn("keychain-access-groups", entitlements)
         project_yml = (MACOS / "project.yml").read_text()
         self.assertIn("CODE_SIGN_ENTITLEMENTS: $(DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS)", project_yml)

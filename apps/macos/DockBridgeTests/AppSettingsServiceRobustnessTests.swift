@@ -316,4 +316,41 @@ final class AppSettingsServiceRobustnessTests: XCTestCase {
         XCTAssertFalse(reloaded.notifyWhenTransfersFinish)
         XCTAssertFalse(reloaded.playTransferNotificationSound)
     }
+    #if DEBUG
+        func testUITestUserDefaultsRegisteredDefaultsSurviveRemoveObject() {
+            let defaults = UITestHarness.makeUserDefaults()
+            let key = "UITestHarnessTests.registered.\(UUID().uuidString)"
+            defaults.register(defaults: [key: 1])
+            defaults.set(2, forKey: key)
+
+            XCTAssertEqual(defaults.object(forKey: key) as? Int, 2)
+            defaults.removeObject(forKey: key)
+            XCTAssertEqual(defaults.object(forKey: key) as? Int, 1)
+        }
+
+        func testUITestUserDefaultsWritesDoNotLeakToStandardDefaults() {
+            let defaults = UITestHarness.makeUserDefaults()
+            let key = "UITestHarnessTests.isolated.\(UUID().uuidString)"
+
+            defaults.set("isolated", forKey: key)
+
+            XCTAssertEqual(defaults.object(forKey: key) as? String, "isolated")
+            XCTAssertNil(UserDefaults.standard.object(forKey: key))
+        }
+
+        func testUITestKeychainRoundTripsAndDeletesSecretsInMemory() {
+            let keychain = UITestHarness.makeKeychain()
+            let account = "UITestHarnessTests.\(UUID().uuidString)"
+
+            keychain.savePassword("secret", account: account)
+            XCTAssertEqual(keychain.loadPassword(account: account), "secret")
+            keychain.deletePassword(account: account)
+            XCTAssertNil(keychain.loadPassword(account: account))
+
+            let keyData = Data([1, 2, 3])
+            keychain.saveKeyData(keyData, account: account)
+            XCTAssertEqual(keychain.loadKeyData(account: account), keyData)
+        }
+    #endif
+
 }

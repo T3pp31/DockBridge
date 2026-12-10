@@ -39,10 +39,18 @@ enum UITestSupport {
         app.textFields[identifier].firstMatch
     }
 
-    static func terminateAndWait(_ app: XCUIApplication) {
+    static func terminateAndWait(
+        _ app: XCUIApplication,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
         app.terminate()
-        _ = app.wait(for: .notRunning, timeout: 10)
-        usleep(2_000_000)
+        XCTAssertTrue(
+            app.wait(for: .notRunning, timeout: 10),
+            "DockBridge did not terminate during UI test teardown",
+            file: file,
+            line: line
+        )
     }
 
     static func waitForEnabled(_ element: XCUIElement, timeout: TimeInterval = 10) -> Bool {

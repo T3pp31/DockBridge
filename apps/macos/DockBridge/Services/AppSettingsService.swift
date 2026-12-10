@@ -6,11 +6,12 @@ enum DockBridgePaths {
             ?? FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support", isDirectory: true)
         #if DEBUG
-            let directoryName = UITestHarness.usesIsolatedDataRoot ? "DockBridgeUITest" : "DockBridge"
+            let directory = UITestHarness.usesIsolatedDataRoot
+                ? UITestHarness.isolatedAppSupportDirectory
+                : base.appendingPathComponent("DockBridge", isDirectory: true)
         #else
-            let directoryName = "DockBridge"
+            let directory = base.appendingPathComponent("DockBridge", isDirectory: true)
         #endif
-        let directory = base.appendingPathComponent(directoryName, isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }
@@ -72,7 +73,7 @@ final class AppSettingsService: @unchecked Sendable {
 
     private static func defaultUserDefaults() -> UserDefaults {
         #if DEBUG
-            if UITestHarness.isEnabled {
+            if UITestHarness.usesIsolatedDataRoot {
                 return UITestHarness.makeUserDefaults()
             }
         #endif

@@ -70,7 +70,7 @@ UI テストの起動引数は次の副作用を遮断します。
 - `-uiTestResetState YES`: 起動ごとにその分離済みデータだけを削除
 - `-uiTestDisableUpdateCheck YES`: 更新確認のネットワークアクセスを停止
 
-設定値は DEBUG 専用ハーネス内の in-memory `UserDefaults` に切り替わるため、開発者の通常設定・接続プロファイル・known_hosts を読み書きしません。GitHub Actions では `CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=-` の ad-hoc signing で実行します。ad-hoc signature では restricted entitlement の `keychain-access-groups` を起動時に検証できないため、テスト時だけ空の `TestSupport/DockBridgeTest.entitlements` へ差し替えます。これは従来の unsigned/unsandboxed な unit-test host の前提を維持するためでもあり、製品版の entitlements は変更しません。
+設定値は DEBUG 専用ハーネス内の in-memory `UserDefaults` に切り替わるため、開発者の通常設定・接続プロファイル・known_hosts・Keychain を読み書きしません。GitHub Actions では `CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=-` の ad-hoc signing で実行します。ad-hoc signature では restricted entitlement の `keychain-access-groups` を起動時に検証できないため、テスト時だけ `TestSupport/DockBridgeTest.entitlements`（Sandbox / network / bookmark は維持、Keychain group のみ除外）へ差し替えます。製品版の entitlements は変更しません。
 
 ## リトライ判定
 

@@ -15,7 +15,21 @@ struct DockBridgeApp: App {
             UITestHarness.resetStateIfNeeded()
         #endif
         let bridge = RustBridgeService()
-        let connectionList = ConnectionListViewModel(bridge: bridge)
+        #if DEBUG
+            let connectionList: ConnectionListViewModel
+            if UITestHarness.usesIsolatedDataRoot {
+                let keychain = UITestHarness.makeKeychain()
+                let store = ConnectionStore(
+                    settings: .shared,
+                    encryptionService: ProfileEncryptionService(keychain: keychain)
+                )
+                connectionList = ConnectionListViewModel(store: store, keychain: keychain, bridge: bridge)
+            } else {
+                connectionList = ConnectionListViewModel(bridge: bridge)
+            }
+        #else
+            let connectionList = ConnectionListViewModel(bridge: bridge)
+        #endif
         let transferQueue = TransferQueueViewModel(bridge: bridge)
         let main = MainViewModel(bridge: bridge, connectionList: connectionList, transferQueue: transferQueue)
         let updateCheck = UpdateCheckViewModel()

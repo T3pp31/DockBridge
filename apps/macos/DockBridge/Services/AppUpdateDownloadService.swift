@@ -19,15 +19,21 @@ protocol DMGImageMounting: Sendable {
 
 struct HdiutilDMGImageMounter: DMGImageMounting {
     private let executableURL: URL
+    private let currentDirectoryURL: URL?
 
-    init(executableURL: URL = URL(fileURLWithPath: "/usr/bin/hdiutil")) {
+    init(
+        executableURL: URL = URL(fileURLWithPath: "/usr/bin/hdiutil"),
+        currentDirectoryURL: URL? = nil
+    ) {
         self.executableURL = executableURL
+        self.currentDirectoryURL = currentDirectoryURL
     }
 
     func mount(dmgURL: URL) throws -> URL {
         let process = Process()
         process.executableURL = executableURL
         process.arguments = ["attach", "-nobrowse", "-plist", dmgURL.path]
+        process.currentDirectoryURL = currentDirectoryURL
 
         let outputPipe = Pipe()
         process.standardOutput = outputPipe
@@ -68,6 +74,7 @@ struct HdiutilDMGImageMounter: DMGImageMounting {
         let process = Process()
         process.executableURL = executableURL
         process.arguments = ["detach", mountPoint.path, "-quiet"]
+        process.currentDirectoryURL = currentDirectoryURL
         // Neither stream is used for detach, including failure-path cleanup.
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
