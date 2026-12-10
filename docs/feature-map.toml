@@ -48,6 +48,7 @@ implementation = [
   "apps/macos/DockBridge/Services/HostKeyStore.swift",
   "crates/core/src/security/known_hosts.rs",
   "crates/core/src/ssh/session.rs",
+  "crates/core/src/ssh/session/prompt_deadline.rs",
 ]
 verification = ["rust", "macos"]
 test_ids = [
@@ -63,6 +64,7 @@ entry_points = ["apps/macos/DockBridge/Views/Connection/ConnectionListView.swift
 implementation = [
   "apps/macos/DockBridge/Services/RustBridgeService.swift",
   "crates/core/src/ssh/session.rs",
+  "crates/core/src/ssh/session/prompt_deadline.rs",
   "crates/uniffi/src/lib.rs",
 ]
 verification = ["rust", "macos"]
