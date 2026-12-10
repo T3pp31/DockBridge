@@ -85,7 +85,6 @@
     "Bound abort cleanup so cancelling or timing out on a hung WRITE does",
     "Bound the close too: a hung CLOSE ack would otherwise block the",
     "Bound the close too: a hung WRITE ack would otherwise block the",
-    "BrokenPipe (e.g. `list | head -1`) must exit quietly instead of",
     "Cache failures must never break the update check.",
     "Callers with a strongly typed error should use `map_app_error` so",
     "Cancelled: abandon the round instead of sending partial answers.",
