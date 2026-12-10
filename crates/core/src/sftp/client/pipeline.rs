@@ -92,14 +92,24 @@ pub(super) struct PipelinableTransferWriter<'a> {
 }
 
 impl<'a> PipelinableTransferWriter<'a> {
+    #[cfg(test)]
     pub(super) fn new(
         file: tokio::fs::File,
         cancellation: CancellationToken,
         on_progress: &'a mut (dyn FnMut(u64) + Send),
     ) -> Self {
+        Self::new_at_offset(file, cancellation, on_progress, 0)
+    }
+
+    pub(super) fn new_at_offset(
+        file: tokio::fs::File,
+        cancellation: CancellationToken,
+        on_progress: &'a mut (dyn FnMut(u64) + Send),
+        write_pos: u64,
+    ) -> Self {
         Self {
             file: Some(file),
-            write_pos: 0,
+            write_pos,
             cancellation,
             on_progress,
             transferred: 0,
@@ -173,6 +183,8 @@ impl<'a> PipelinableTransferWriter<'a> {
                     file.write_all(&remaining[..n]).await?;
                     remaining = &remaining[n..];
                 }
+                // INVARIANT: flush because tokio::fs::File may acknowledge writes before its blocking task finishes.
+                file.flush().await?;
                 Ok(())
             }
             .await;

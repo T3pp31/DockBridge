@@ -258,6 +258,7 @@ impl<'a> SftpClient<'a> {
                 None
             }
         };
+        let download_start_offset: u64;
         let mut partial = {
             // Reuse a leftover deterministic local partial from a previous
             // attempt so an interrupted download continues instead of
@@ -308,6 +309,7 @@ impl<'a> SftpClient<'a> {
                     local: local.clone(),
                     message: format!("failed to seek remote file to the download offset: {err}"),
                 })?;
+            download_start_offset = start_offset;
             match resumed_partial {
                 Some(partial) => partial,
                 None => {
@@ -334,8 +336,12 @@ impl<'a> SftpClient<'a> {
                     message: err.to_string(),
                 })?;
 
-        let mut writer =
-            PipelinableTransferWriter::new(writer_file, cancellation.clone(), &mut on_progress);
+        let mut writer = PipelinableTransferWriter::new_at_offset(
+            writer_file,
+            cancellation.clone(),
+            &mut on_progress,
+            download_start_offset,
+        );
         #[cfg(test)]
         if self.fail_next_local_download_write {
             writer = writer.with_fail_next_write();

@@ -145,6 +145,32 @@ async fn pipelinable_writer_missing_file_returns_error() {
 }
 
 #[tokio::test]
+async fn pipelinable_writer_resumes_at_initial_offset() {
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("writer-resume");
+    tokio::fs::write(&local_path, b"AAAA").await.unwrap();
+    let writer_file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .open(&local_path)
+        .await
+        .unwrap();
+    let transferred = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let transferred_in_callback = Arc::clone(&transferred);
+    let mut on_progress = move |bytes| transferred_in_callback.store(bytes, Ordering::Relaxed);
+    let mut writer = PipelinableTransferWriter::new_at_offset(
+        writer_file,
+        CancellationToken::new(),
+        &mut on_progress,
+        4,
+    );
+
+    writer.write_all(b"BBBB").await.unwrap();
+
+    assert_eq!(transferred.load(Ordering::Relaxed), 4);
+    assert_eq!(tokio::fs::read(&local_path).await.unwrap(), b"AAAABBBB");
+}
+
+#[tokio::test]
 async fn pipelinable_writer_rejects_new_write_after_cancellation() {
     let local_dir = tempfile::tempdir().unwrap();
     let local_path = local_dir.path().join("writer-cancelled");

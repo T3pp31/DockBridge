@@ -150,6 +150,8 @@ entry_points = ["apps/macos/DockBridge/Views/Main/MainViewCommands.swift"]
 implementation = [
   "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
   "crates/core/src/sftp/client.rs",
+  "crates/core/src/sftp/client/pipeline.rs",
+  "crates/core/src/sftp/client/transfers.rs",
   "crates/core/src/sftp/path.rs",
   "crates/core/src/sftp/tree.rs",
   "crates/core/src/transfer/manager.rs",
@@ -158,6 +160,7 @@ verification = ["rust"]
 test_ids = [
   "pipelined_upload_depth1_completes_without_deadlock",
   "pipelined_download_depth1_completes_without_deadlock",
+  "pipelinable_writer_resumes_at_initial_offset",
 ]
 
 [[feature]]
