@@ -136,7 +136,7 @@ sys.exit(int(os.environ["XCODEBUILD_EXIT"]))
             f"{key}={values['XCODEBUILD_' + key]}" for key in (
                 "CODE_SIGN_IDENTITY", "CODE_SIGNING_REQUIRED",
                 "CODE_SIGNING_ALLOWED", "DEVELOPMENT_TEAM")
-        ]
+        ] + ["DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS=TestSupport/DockBridgeTest.entitlements"]
 
     def test_shared_defaults_preserve_existing_build_and_test_arguments(self):
         self.assertEqual({key: value for key, value in self.job_env.items()

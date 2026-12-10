@@ -31,6 +31,7 @@ class UIE2ETests(unittest.TestCase):
         self.assertRegex(action, r'code_sign_identity:.*\n(?:.*\n)*?    default: "-"')
         self.assertRegex(action, r'code_sign_required:.*\n(?:.*\n)*?    default: "YES"')
         self.assertRegex(action, r'code_sign_allowed:.*\n(?:.*\n)*?    default: "YES"')
+        self.assertIn("DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS=TestSupport/DockBridgeTest.entitlements", action)
 
     def test_ui_test_identifiers_stay_in_sync_with_app(self):
         app_ids = identifiers(MACOS / "DockBridge/UI/AccessibilityID.swift")
@@ -52,6 +53,15 @@ class UIE2ETests(unittest.TestCase):
         harness = (MACOS / "DockBridge/Services/UITestHarness.swift").read_text()
         self.assertTrue(harness.startswith("#if DEBUG"))
         self.assertIn("DockBridgeUITest", (MACOS / "DockBridge/Services/AppSettingsService.swift").read_text())
+
+    def test_test_entitlements_keep_sandbox_without_restricted_keychain_group(self):
+        entitlements = (MACOS / "TestSupport/DockBridgeTest.entitlements").read_text()
+        self.assertIn("com.apple.security.app-sandbox", entitlements)
+        self.assertIn("com.apple.security.network.client", entitlements)
+        self.assertNotIn("keychain-access-groups", entitlements)
+        project_yml = (MACOS / "project.yml").read_text()
+        self.assertIn("CODE_SIGN_ENTITLEMENTS: $(DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS)", project_yml)
+        self.assertIn("DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS: DockBridge/Resources/DockBridge.entitlements", project_yml)
 
 
 if __name__ == "__main__":

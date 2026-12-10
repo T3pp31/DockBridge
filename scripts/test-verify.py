@@ -49,12 +49,13 @@ class VerifyCliTests(unittest.TestCase):
     def test_xcodebuild_test_command_uses_ad_hoc_signing(self) -> None:
         command = MODULE.xcodebuild_test_command("xcodebuild")
         self.assertEqual(
-            command[-4:],
+            command[-5:],
             [
                 "CODE_SIGN_IDENTITY=-",
                 "CODE_SIGNING_REQUIRED=YES",
                 "CODE_SIGNING_ALLOWED=YES",
                 "DEVELOPMENT_TEAM=",
+                "DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS=TestSupport/DockBridgeTest.entitlements",
             ],
         )
 

@@ -218,6 +218,7 @@ def xcodebuild_test_command(xcodebuild: str) -> list[str]:
         "CODE_SIGNING_REQUIRED=YES",
         "CODE_SIGNING_ALLOWED=YES",
         "DEVELOPMENT_TEAM=",
+        "DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS=TestSupport/DockBridgeTest.entitlements",
     ]
 
 
