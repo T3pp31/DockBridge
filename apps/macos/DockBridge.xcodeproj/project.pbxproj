@@ -76,6 +76,7 @@
 		80FAEBF38FD8E2944C497E3B /* DockBridgeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3BC496C29EF7C260DE604BE /* DockBridgeApp.swift */; };
 		828AAC6BFE8A9F87DF1A1DEE /* QuickLookPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DD474B58EEBD4040431DCF8 /* QuickLookPresenter.swift */; };
 		834E85DA6CF8855B943D3AEE /* ConnectionStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 419F1069A6CD93922010975F /* ConnectionStatus.swift */; };
+		85D74DBDB46ECF6F5D779FA1 /* GoToPathResolverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D88DD0CEA22A7C4A0290DF8B /* GoToPathResolverTests.swift */; };
 		86FED104FEAE85028B0324A6 /* ProfileEndpointChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73F8333C7680AAC97115A06C /* ProfileEndpointChange.swift */; };
 		883F518DBAC067288F3ACBD9 /* HostKeyStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05B778C12C7CFFE61F207E94 /* HostKeyStoreTests.swift */; };
 		89D89F2826BFE28CF27E238B /* ConnectionListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C0ED66FCAC3414DBE296BAB /* ConnectionListView.swift */; };
@@ -99,6 +100,7 @@
 		B18B29E71438BB08B2424D4C /* AppUpdateReleaseConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B1A74D1D672892716B4E9F7 /* AppUpdateReleaseConfig.swift */; };
 		B22A49B7350C3FEFF116A07E /* KeychainServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40B6CAD8533A0FBA4F996349 /* KeychainServiceTests.swift */; };
 		B4E46253C6768099506CB96D /* PathBreadcrumbView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81367EB61E6C8BEF9793A8E1 /* PathBreadcrumbView.swift */; };
+		B6F50C26961FF8BAB9A5063B /* GoToPathResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A571FA2D66AAE028EAC5899 /* GoToPathResolver.swift */; };
 		BA295992A6B766D72FA081DB /* FileDropError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36588669F6048754258FD882 /* FileDropError.swift */; };
 		BB0BCC3443CF3CA5586818E0 /* RustBridgeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44E032FFD48E10B4AAA9AA4D /* RustBridgeService.swift */; };
 		BB4F780256800CC8B6D7861F /* TableColumnLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E9C8259D900C15B08F14A9A /* TableColumnLayout.swift */; };
@@ -202,6 +204,7 @@
 		6748324475AB10BE182F0500 /* TransferQueueSessionFilterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferQueueSessionFilterTests.swift; sourceTree = "<group>"; };
 		67A23285DD9B005BFEEC9BCF /* PanePathBars.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanePathBars.swift; sourceTree = "<group>"; };
 		67E5E0278FA8877763EAD127 /* AppConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppConfig.swift; sourceTree = "<group>"; };
+		6A571FA2D66AAE028EAC5899 /* GoToPathResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoToPathResolver.swift; sourceTree = "<group>"; };
 		6D985760A54C252085C13AAA /* PathNavigationHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PathNavigationHistory.swift; sourceTree = "<group>"; };
 		6FF66747EFAE3D01C48F7392 /* SecureLocalFileReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureLocalFileReader.swift; sourceTree = "<group>"; };
 		731417E727E4DA8265BB8885 /* StoredConnectionProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoredConnectionProfile.swift; sourceTree = "<group>"; };
@@ -257,6 +260,7 @@
 		D7933877E61CBF98CE3DC833 /* SensitiveString.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensitiveString.swift; sourceTree = "<group>"; };
 		D86FE0772E951CC27F441BB2 /* RemoteNamespaceOperationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteNamespaceOperationService.swift; sourceTree = "<group>"; };
 		D87A175782074A3A407BCDA0 /* ReleaseCodeSignatureVerifierTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleaseCodeSignatureVerifierTests.swift; sourceTree = "<group>"; };
+		D88DD0CEA22A7C4A0290DF8B /* GoToPathResolverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoToPathResolverTests.swift; sourceTree = "<group>"; };
 		DEBA35FDB98F6C8F6A5EF227 /* KnownHostsErrorMessageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KnownHostsErrorMessageTests.swift; sourceTree = "<group>"; };
 		E161934AB4A2807AC6FBAC8F /* LocalFileItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalFileItem.swift; sourceTree = "<group>"; };
 		E21CE1F5DBBFF24353A6AB0D /* DockBridge.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DockBridge.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -431,6 +435,7 @@
 				3CE1F5466970DDEFD99E922A /* FileDragPayload.swift */,
 				36588669F6048754258FD882 /* FileDropError.swift */,
 				CE260329269DAC2FECA3F356 /* FileDropValidation.swift */,
+				6A571FA2D66AAE028EAC5899 /* GoToPathResolver.swift */,
 				B802DE460AA10307474D54B6 /* KbdInteractiveChallenge.swift */,
 				E161934AB4A2807AC6FBAC8F /* LocalFileItem.swift */,
 				5E3CF72A48E2654A4AE767C1 /* PathBookmark.swift */,
@@ -523,6 +528,7 @@
 				7ED57A373FAE91C5DACBBEEB /* FileDropAcceptanceTests.swift */,
 				91B90A80C053344BE981AA99 /* FileDropValidationTests.swift */,
 				1C4A94F674082B21A0C3517B /* GetInfoSheetTests.swift */,
+				D88DD0CEA22A7C4A0290DF8B /* GoToPathResolverTests.swift */,
 				B21889340030F3E1B19D3A47 /* HostKeyConfirmViewTests.swift */,
 				5BD1BC872D5A5397E7C6E6A8 /* HostKeyPromptVerificationTests.swift */,
 				05B778C12C7CFFE61F207E94 /* HostKeyStoreTests.swift */,
@@ -752,6 +758,7 @@
 				63AEC9013AFDF4F7BFF44150 /* FileDropAcceptanceTests.swift in Sources */,
 				E84DB800005C00D4BE9203C3 /* FileDropValidationTests.swift in Sources */,
 				4A205BD0CDB17CE3660837E6 /* GetInfoSheetTests.swift in Sources */,
+				85D74DBDB46ECF6F5D779FA1 /* GoToPathResolverTests.swift in Sources */,
 				D2089E2889B2D2C48EBD70DD /* HostKeyConfirmViewTests.swift in Sources */,
 				5D7B4C674123D7AA1EF6DEB0 /* HostKeyPromptVerificationTests.swift in Sources */,
 				883F518DBAC067288F3ACBD9 /* HostKeyStoreTests.swift in Sources */,
@@ -819,6 +826,7 @@
 				6B6468B54BB53667376D2E67 /* FileDropValidation.swift in Sources */,
 				D3A48B2435E8E147C634FF98 /* FileTypeIcon.swift in Sources */,
 				7486FCA24F9659361EDE9FF5 /* GetInfoSheet.swift in Sources */,
+				B6F50C26961FF8BAB9A5063B /* GoToPathResolver.swift in Sources */,
 				C9D31B58F85C4B098801C142 /* GoToPathSheet.swift in Sources */,
 				3CE0F2920D7AA1671B0BB927 /* HostKeyConfirmView.swift in Sources */,
 				63CB3D35A2C803F76FAFAE69 /* HostKeyStore.swift in Sources */,
