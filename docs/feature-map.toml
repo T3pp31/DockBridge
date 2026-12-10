@@ -49,6 +49,7 @@ implementation = [
   "crates/core/src/security/known_hosts.rs",
   "crates/core/src/ssh/session.rs",
   "crates/core/src/ssh/session/prompt_deadline.rs",
+  "crates/core/src/ssh/session/types.rs",
 ]
 verification = ["rust", "macos"]
 test_ids = [
@@ -65,6 +66,7 @@ implementation = [
   "apps/macos/DockBridge/Services/RustBridgeService.swift",
   "crates/core/src/ssh/session.rs",
   "crates/core/src/ssh/session/prompt_deadline.rs",
+  "crates/core/src/ssh/session/types.rs",
   "crates/uniffi/src/lib.rs",
 ]
 verification = ["rust", "macos"]
