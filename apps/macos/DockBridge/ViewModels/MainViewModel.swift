@@ -200,31 +200,26 @@ final class MainViewModel: ObservableObject {
     }
 
     private func goToLocalPath(_ path: String) {
-        guard !path.isEmpty else { return }
-        var expanded = path
-        if expanded == "~" {
-            expanded = NSHomeDirectory()
-        } else if expanded.hasPrefix("~/") {
-            expanded = NSHomeDirectory() + String(expanded.dropFirst())
-        }
-        let url = URL(fileURLWithPath: expanded, isDirectory: true)
-        var isDirectory: ObjCBool = false
-        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
+        switch GoToPathResolver.resolveLocal(path) {
+        case .ignore:
+            return
+        case .navigate(let url):
             navigateLocal(to: url.path)
-        } else {
+        case .missing(let path):
             let format = String(localized: "No such local folder: %@")
-            errorMessage = String(format: format, url.path)
+            errorMessage = String(format: format, path)
         }
     }
 
     private func goToRemotePath(_ path: String) {
-        guard !path.isEmpty else { return }
-        let normalized = path.hasPrefix("/") ? path : "/" + path
-        if let directory = try? RemotePath.directoryPath(normalized) {
+        switch GoToPathResolver.resolveRemote(path) {
+        case .ignore:
+            return
+        case .navigate(let directory):
             navigateRemote(to: directory)
-        } else {
+        case .invalid(let path):
             let format = String(localized: "Invalid remote path: %@")
-            errorMessage = String(format: format, normalized)
+            errorMessage = String(format: format, path)
         }
     }
 
