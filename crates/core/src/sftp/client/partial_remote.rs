@@ -6,8 +6,8 @@ use russh_sftp::protocol::{FileAttributes, OpenFlags};
 use tokio::io::AsyncWriteExt;
 
 use crate::error::SftpError;
+use crate::sftp::path::join_remote_path;
 use crate::sftp::path::parent_remote_path;
-use crate::sftp::tree::join_remote_path;
 use crate::transfer_overwrite::TransferOverwritePolicy;
 
 use super::errors::{

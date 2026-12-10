@@ -115,6 +115,8 @@ implementation = [
   "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
   "apps/macos/DockBridge/Services/RemoteNamespaceOperationService.swift",
   "crates/core/src/sftp/client.rs",
+  "crates/core/src/sftp/path.rs",
+  "crates/core/src/sftp/tree.rs",
 ]
 verification = ["rust", "macos"]
 test_ids = [
@@ -146,6 +148,8 @@ entry_points = ["apps/macos/DockBridge/Views/Main/MainViewCommands.swift"]
 implementation = [
   "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
   "crates/core/src/sftp/client.rs",
+  "crates/core/src/sftp/path.rs",
+  "crates/core/src/sftp/tree.rs",
   "crates/core/src/transfer/manager.rs",
 ]
 verification = ["rust"]

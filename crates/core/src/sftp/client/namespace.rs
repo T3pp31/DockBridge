@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use crate::error::SftpError;
-use crate::sftp::tree::{join_remote_path, normalize_remote_path};
+use crate::sftp::path::{join_remote_path, normalize_remote_path};
 
 use super::SftpClient;
 
