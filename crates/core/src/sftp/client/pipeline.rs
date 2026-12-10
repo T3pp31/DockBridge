@@ -80,7 +80,7 @@ pub(super) struct PipelinableTransferWriter<'a> {
     write_pos: u64,
     cancellation: CancellationToken,
     on_progress: &'a mut (dyn FnMut(u64) + Send),
-    transferred: u64,
+    initial_write_pos: u64,
     pending_write: Option<Pin<Box<dyn Future<Output = PendingWriteOutput> + Send + 'a>>>,
     /// Byte length of the in-flight `pending_write`, so `poll_flush` can
     /// advance `write_pos` / progress if it completes the write.
@@ -89,31 +89,55 @@ pub(super) struct PipelinableTransferWriter<'a> {
     cancelled: bool,
     #[cfg(test)]
     fail_next_write: bool,
+    #[cfg(test)]
+    fail_next_flush: bool,
 }
 
 impl<'a> PipelinableTransferWriter<'a> {
+    #[cfg(test)]
     pub(super) fn new(
         file: tokio::fs::File,
         cancellation: CancellationToken,
         on_progress: &'a mut (dyn FnMut(u64) + Send),
     ) -> Self {
+        Self::new_at_offset(file, cancellation, on_progress, 0)
+    }
+
+    /// Creates a writer whose first byte belongs at `initial_write_pos` in the
+    /// local partial file. The caller must pass the verified length of any
+    /// existing partial prefix (or zero for a fresh partial). Progress callbacks
+    /// count only bytes written through this writer, excluding that prefix.
+    pub(super) fn new_at_offset(
+        file: tokio::fs::File,
+        cancellation: CancellationToken,
+        on_progress: &'a mut (dyn FnMut(u64) + Send),
+        initial_write_pos: u64,
+    ) -> Self {
         Self {
             file: Some(file),
-            write_pos: 0,
+            write_pos: initial_write_pos,
             cancellation,
             on_progress,
-            transferred: 0,
+            initial_write_pos,
             pending_write: None,
             pending_len: None,
             cancelled: false,
             #[cfg(test)]
             fail_next_write: false,
+            #[cfg(test)]
+            fail_next_flush: false,
         }
     }
 
     #[cfg(test)]
     pub(super) fn with_fail_next_write(mut self) -> Self {
         self.fail_next_write = true;
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_fail_next_flush(mut self) -> Self {
+        self.fail_next_flush = true;
         self
     }
 
@@ -135,13 +159,12 @@ impl<'a> PipelinableTransferWriter<'a> {
 
     #[cfg(test)]
     pub(super) fn transferred_for_test(&self) -> u64 {
-        self.transferred
+        self.write_pos - self.initial_write_pos
     }
 
     fn record_successful_write(&mut self, len: usize) {
         self.write_pos += len as u64;
-        self.transferred += len as u64;
-        let transferred = self.transferred;
+        let transferred = self.write_pos - self.initial_write_pos;
         (self.on_progress)(transferred);
     }
 
@@ -160,6 +183,8 @@ impl<'a> PipelinableTransferWriter<'a> {
         })?;
         let offset = self.write_pos;
         let data = buf.to_vec();
+        #[cfg(test)]
+        let fail_next_flush = std::mem::take(&mut self.fail_next_flush);
         self.pending_len = Some(buf.len());
         self.pending_write = Some(Box::pin(async move {
             use tokio::io::{AsyncSeekExt, AsyncWriteExt};
@@ -173,6 +198,22 @@ impl<'a> PipelinableTransferWriter<'a> {
                     file.write_all(&remaining[..n]).await?;
                     remaining = &remaining[n..];
                 }
+                // INVARIANT: flush because tokio::fs::File may acknowledge writes before its blocking task finishes.
+                let flush_result = {
+                    #[cfg(test)]
+                    {
+                        if fail_next_flush {
+                            Err(io::Error::other("simulated local flush failure"))
+                        } else {
+                            file.flush().await
+                        }
+                    }
+                    #[cfg(not(test))]
+                    {
+                        file.flush().await
+                    }
+                };
+                flush_result?;
                 Ok(())
             }
             .await;

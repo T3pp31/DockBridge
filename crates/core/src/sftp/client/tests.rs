@@ -124,6 +124,51 @@ async fn download_local_write_failure_cleans_up_local_partial() {
 }
 
 #[tokio::test]
+async fn download_local_flush_failure_cleans_up_local_partial() {
+    let server = TestSftpServer::start().await;
+    let payload = vec![0x41u8; 1024];
+    server
+        .write_remote_file("/download/file.txt", &payload)
+        .await;
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session).with_fail_next_local_download_flush();
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("file.txt");
+    let mut transferred = 0;
+
+    let err = client
+        .download_cancellable(
+            "/download/file.txt",
+            &local_path,
+            DEFAULT_TRANSFER_CHUNK_SIZE_BYTES,
+            8,
+            TransferOverwritePolicy::Replace,
+            CancellationToken::new(),
+            |bytes| transferred = bytes,
+        )
+        .await
+        .expect_err("injected local flush failure must fail download_cancellable");
+
+    let SftpError::DownloadFailed { message, .. } = err else {
+        panic!("expected DownloadFailed, got {err:?}");
+    };
+    assert!(
+        message.contains("simulated local flush failure"),
+        "{message}"
+    );
+    assert_eq!(transferred, 0);
+    assert!(
+        !local_path.exists(),
+        "final destination must not be created after flush failure"
+    );
+    assert!(
+        list_partial_paths(local_dir.path()).is_empty(),
+        "production error handler must remove partial files: {:?}",
+        list_partial_paths(local_dir.path())
+    );
+}
+
+#[tokio::test]
 async fn pipelinable_writer_missing_file_returns_error() {
     let local_dir = tempfile::tempdir().unwrap();
     let local_path = local_dir.path().join("writer-partial");
@@ -142,6 +187,55 @@ async fn pipelinable_writer_missing_file_returns_error() {
         err.to_string().contains("partial file handle missing"),
         "unexpected error: {err}"
     );
+}
+
+#[tokio::test]
+async fn pipelinable_writer_resumes_at_initial_offset() {
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("writer-resume");
+    tokio::fs::write(&local_path, b"AAAA").await.unwrap();
+    let writer_file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .open(&local_path)
+        .await
+        .unwrap();
+    let transferred = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let transferred_in_callback = Arc::clone(&transferred);
+    let mut on_progress = move |bytes| transferred_in_callback.store(bytes, Ordering::Relaxed);
+    let mut writer = PipelinableTransferWriter::new_at_offset(
+        writer_file,
+        CancellationToken::new(),
+        &mut on_progress,
+        4,
+    );
+
+    writer.write_all(b"BBBB").await.unwrap();
+
+    assert_eq!(transferred.load(Ordering::Relaxed), 4);
+    assert_eq!(tokio::fs::read(&local_path).await.unwrap(), b"AAAABBBB");
+}
+
+#[tokio::test]
+async fn pipelinable_writer_reports_progress_after_bytes_are_visible() {
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("writer-visible");
+    let writer_file = tokio::fs::File::create(&local_path).await.unwrap();
+    let payload = vec![0x42; 1024 * 1024];
+    let progress_calls = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let progress_calls_in_callback = Arc::clone(&progress_calls);
+    let path_in_callback = local_path.clone();
+    let mut on_progress = move |bytes| {
+        let on_disk = std::fs::read(&path_in_callback).unwrap();
+        assert_eq!(on_disk.len(), bytes as usize);
+        assert!(on_disk.iter().all(|byte| *byte == 0x42));
+        progress_calls_in_callback.fetch_add(1, Ordering::Relaxed);
+    };
+    let mut writer =
+        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut on_progress);
+
+    writer.write_all(&payload).await.unwrap();
+
+    assert_eq!(progress_calls.load(Ordering::Relaxed), 1);
 }
 
 #[tokio::test]
@@ -294,6 +388,43 @@ async fn download_rename_failure_cleans_up_local_partial() {
         .unwrap_err();
     assert!(matches!(err, SftpError::DownloadFailed { .. }));
     assert!(list_partial_paths(local_dir.path()).is_empty(), "{err:?}");
+}
+
+#[tokio::test]
+async fn download_cancellable_resumes_existing_partial_to_final_file() {
+    let server = TestSftpServer::start().await;
+    let remote = "/download/resume-success.bin";
+    let payload = b"AAAABBBBCCCC";
+    server.write_remote_file(remote, payload).await;
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session);
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("resume-success.bin");
+    let partial_path = partial_local_path_for_suffix(
+        local_dir.path(),
+        &resume_partial_suffix(&local_path.display().to_string(), remote),
+    );
+    tokio::fs::write(&partial_path, &payload[..4])
+        .await
+        .unwrap();
+    let mut transferred = 0;
+
+    client
+        .download_cancellable(
+            remote,
+            &local_path,
+            DEFAULT_TRANSFER_CHUNK_SIZE_BYTES,
+            1,
+            TransferOverwritePolicy::Replace,
+            CancellationToken::new(),
+            |bytes| transferred = bytes,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(transferred, 8);
+    assert_eq!(tokio::fs::read(&local_path).await.unwrap(), payload);
+    assert!(list_partial_paths(local_dir.path()).is_empty());
 }
 
 #[tokio::test]
