@@ -89,8 +89,12 @@ final class ProfileTrustStore: @unchecked Sendable {
 
     func loadTrustedEndpoints() throws -> [UUID: TrustedProfileEndpoint] {
         let url = trustURL
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            return [:]
+        var linkStat = stat()
+        guard lstat(url.path, &linkStat) == 0 else {
+            if errno == ENOENT {
+                return [:]
+            }
+            throw ProfileTrustStoreError.readFailed(String(cString: strerror(errno)))
         }
 
         do {
@@ -294,8 +298,8 @@ final class ProfileTrustStore: @unchecked Sendable {
         let payload = try encodeEndpointsPayload(envelope.endpoints)
         let key = try signingKeyStore.loadOrCreateKey()
 
-        let computed = Data(HMAC<SHA256>.authenticationCode(for: payload, using: key))
-        guard let expected = Data(base64Encoded: envelope.mac), expected == computed else {
+        guard let expected = Data(base64Encoded: envelope.mac),
+              HMAC<SHA256>.isValidAuthenticationCode(expected, authenticating: payload, using: key) else {
             throw ProfileTrustStoreError.verificationFailed
         }
     }

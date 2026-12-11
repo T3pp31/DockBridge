@@ -9,7 +9,13 @@ final class ConnectionListViewModel: ObservableObject {
     @Published var confirmDeleteProfile: ConnectionProfile? = nil
     @Published var selectedProfileID: UUID?
     @Published var searchText = ""
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? {
+        didSet {
+            guard errorMessage == nil, shouldShowEndpointWarningAfterError else { return }
+            shouldShowEndpointWarningAfterError = false
+            presentNextEndpointChangeWarning()
+        }
+    }
     @Published var importResultMessage: String?
     @Published var showRootWarning = false
     @Published var showRsaKeyWarning = false
@@ -34,6 +40,7 @@ final class ConnectionListViewModel: ObservableObject {
     ) -> Bool?
     private let onRsaInspectionCompleted: ((Bool?) -> Void)?
     private var pendingEndpointChanges: [ProfileEndpointChange] = []
+    private var shouldShowEndpointWarningAfterError = false
     private var pendingInitialTrustProfiles: [ConnectionProfile] = []
     private var pendingNewProfileTrustProfiles: [ConnectionProfile] = []
     private var rootWarningAcknowledged = false
@@ -516,6 +523,7 @@ final class ConnectionListViewModel: ObservableObject {
         } catch {
             // SwiftUI already dismissed the alert when the button was tapped;
             // clear pending connect state so the profile is never stuck undeletable.
+            retainEndpointChangeForRetry(change)
             pendingEndpointChange = nil
             showEndpointChangeWarning = false
             clearPendingConnectState()
@@ -538,6 +546,7 @@ final class ConnectionListViewModel: ObservableObject {
                 presentNextEndpointChangeWarning()
             }
         } catch {
+            retainEndpointChangeForRetry(change)
             pendingEndpointChange = nil
             showEndpointChangeWarning = false
             clearPendingConnectState()
@@ -579,6 +588,13 @@ final class ConnectionListViewModel: ObservableObject {
         guard let next = pendingEndpointChanges.first else { return }
         pendingEndpointChange = next
         showEndpointChangeWarning = true
+    }
+
+    private func retainEndpointChangeForRetry(_ change: ProfileEndpointChange) {
+        if !pendingEndpointChanges.contains(where: { $0.id == change.id }) {
+            pendingEndpointChanges.insert(change, at: 0)
+        }
+        shouldShowEndpointWarningAfterError = true
     }
 
     func confirmRootConnect() {

@@ -1657,7 +1657,13 @@ func testSaveKeepsExistingPasswordWhenPasswordNil() throws {
         XCTAssertFalse(viewModel.showEndpointChangeWarning)
         XCTAssertTrue(viewModel.canDeleteProfile(tampered))
 
+        viewModel.errorMessage = nil
+        XCTAssertTrue(viewModel.showEndpointChangeWarning)
+        XCTAssertEqual(viewModel.pendingEndpointChange?.profileID, tampered.id)
+
         // Corrupt profiles.json so restoreTrustedEndpoint() throws and also clears pendingConnectProfile.
+        viewModel.showEndpointChangeWarning = false
+        viewModel.pendingEndpointChange = nil
         viewModel.errorMessage = nil
         viewModel.pendingConnectProfile = tampered
         viewModel.pendingEndpointChange = ProfileEndpointChange(
@@ -1676,6 +1682,10 @@ func testSaveKeepsExistingPasswordWhenPasswordNil() throws {
         XCTAssertNil(viewModel.pendingEndpointChange)
         XCTAssertFalse(viewModel.showEndpointChangeWarning)
         XCTAssertTrue(viewModel.canDeleteProfile(tampered))
+
+        viewModel.errorMessage = nil
+        XCTAssertTrue(viewModel.showEndpointChangeWarning)
+        XCTAssertEqual(viewModel.pendingEndpointChange?.profileID, tampered.id)
     }
 
     func testSuccessfulConnectDoesNotResurrectDeletedProfileAndReconcilesOnSaveAndLoad() async throws {

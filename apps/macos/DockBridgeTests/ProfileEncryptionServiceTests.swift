@@ -76,6 +76,26 @@ final class ProfileEncryptionServiceTests: XCTestCase {
         XCTAssertEqual(try service.decrypt(envelope), [profile])
     }
 
+    func testEncryptPreservesKeyReadDenied() throws {
+        let profile = StoredConnectionProfile(
+            from: ConnectionProfile(name: "Encrypt retry", host: "example.com", username: "user")
+        )
+        let statuses: [OSStatus] = [
+            errSecAuthFailed, errSecInteractionNotAllowed, errSecMissingEntitlement, errSecNotAvailable,
+        ]
+
+        for status in statuses {
+            let deniedService = ProfileEncryptionService(
+                keychain: ReadDeniedProfileEncryptionKeyStore(status: status)
+            )
+            let message = KeychainServiceError.keyReadDenied(status).localizedDescription
+            XCTAssertThrowsError(try deniedService.encrypt([profile])) { error in
+                XCTAssertEqual(error as? ProfileEncryptionError, .keyReadDenied(message))
+                XCTAssertEqual(error.localizedDescription, message)
+            }
+        }
+    }
+
     func testDecryptRejectsUnsupportedFormat() throws {
         let badJSON = """
         {"format":"unsupported","payload":"dGVzdA=="}
