@@ -297,6 +297,134 @@ final class AppUpdateServiceTests: XCTestCase {
             XCTFail("Unexpected error: \(error)")
         }
     }
+
+    func testCheckForUpdateRejectsLookalikeDownloadHosts() async throws {
+        let lookalikeHosts = [
+            "github.com.evil.com",
+            "evilgithub.com",
+            "objects.githubusercontent.com.evil.com",
+        ]
+
+        for host in lookalikeHosts {
+            let lookalikeURL = "https://\(host)/T3pp31/DockBridge/releases/download/v0.2.0/DockBridge-0.2.0-macOS.dmg"
+            let json = releaseJSON(htmlURL: releasePageURL, dmgURL: lookalikeURL, checksumURL: validChecksumURL)
+            let service = AppUpdateService(session: MockURLSession(statusCode: 200, data: json))
+            let update = try await service.checkForUpdate(currentVersion: "0.1.0", skippedVersion: nil)
+
+            XCTAssertEqual(update?.downloadURL.absoluteString, releasePageURL, host)
+        }
+    }
+
+    func testCheckForUpdateRejectsLookalikeReleasePageHosts() async throws {
+        let lookalikeHosts = ["github.com.evil.com", "evilgithub.com"]
+
+        for host in lookalikeHosts {
+            let htmlURL = "https://\(host)/T3pp31/DockBridge/releases/tag/v0.2.0"
+            let json = releaseJSON(htmlURL: htmlURL)
+            let service = AppUpdateService(session: MockURLSession(statusCode: 200, data: json))
+            let update = try await service.checkForUpdate(currentVersion: "0.1.0", skippedVersion: nil)
+
+            XCTAssertNil(update, host)
+        }
+    }
+
+    func testCheckForUpdateRejectsLookalikeChecksumHosts() async throws {
+        let lookalikeHosts = [
+            "github.com.evil.com",
+            "evilgithub.com",
+            "objects.githubusercontent.com.evil.com",
+        ]
+
+        for host in lookalikeHosts {
+            let checksumURL = "https://\(host)/T3pp31/DockBridge/releases/download/v0.2.0/DockBridge-0.2.0-macOS.dmg.sha256"
+            let json = releaseJSON(htmlURL: releasePageURL, dmgURL: validDownloadURL, checksumURL: checksumURL)
+            let service = AppUpdateService(session: MockURLSession(statusCode: 200, data: json))
+            let update = try await service.checkForUpdate(currentVersion: "0.1.0", skippedVersion: nil)
+
+            XCTAssertEqual(update?.downloadURL.absoluteString, releasePageURL, host)
+            XCTAssertNil(update?.checksumURL, host)
+        }
+    }
+
+    func testCheckForUpdateRejectsInvalidChecksumSchemeOrHost() async throws {
+        let invalidChecksumURLs = [
+            "https://example.com/T3pp31/DockBridge/releases/download/v0.2.0/DockBridge-0.2.0-macOS.dmg.sha256",
+            "http://github.com/T3pp31/DockBridge/releases/download/v0.2.0/DockBridge-0.2.0-macOS.dmg.sha256",
+        ]
+
+        for checksumURL in invalidChecksumURLs {
+            let json = releaseJSON(htmlURL: releasePageURL, dmgURL: validDownloadURL, checksumURL: checksumURL)
+            let service = AppUpdateService(session: MockURLSession(statusCode: 200, data: json))
+            let update = try await service.checkForUpdate(currentVersion: "0.1.0", skippedVersion: nil)
+
+            XCTAssertEqual(update?.downloadURL.absoluteString, releasePageURL, checksumURL)
+            XCTAssertNil(update?.checksumURL, checksumURL)
+        }
+    }
+
+    func testCheckForUpdateReturnsNilWhenReleasePageSchemeOrPathIsInvalid() async throws {
+        let invalidReleasePageURLs = [
+            "http://github.com/T3pp31/DockBridge/releases/tag/v0.2.0",
+            "https://github.com/T3pp31/DockBridge/issues/1",
+        ]
+
+        for htmlURL in invalidReleasePageURLs {
+            let json = releaseJSON(htmlURL: htmlURL)
+            let service = AppUpdateService(session: MockURLSession(statusCode: 200, data: json))
+            let update = try await service.checkForUpdate(currentVersion: "0.1.0", skippedVersion: nil)
+
+            XCTAssertNil(update, htmlURL)
+        }
+    }
+
+    func testCheckForUpdateFallsBackToDownloadURLWhenReleasePageIsInvalid() async throws {
+        let invalidReleasePageURLs = [
+            "http://github.com/T3pp31/DockBridge/releases/tag/v0.2.0",
+            "https://github.com/T3pp31/DockBridge/issues/1",
+        ]
+
+        for htmlURL in invalidReleasePageURLs {
+            let json = releaseJSON(htmlURL: htmlURL, dmgURL: validDownloadURL, checksumURL: validChecksumURL)
+            let service = AppUpdateService(session: MockURLSession(statusCode: 200, data: json))
+            let update = try await service.checkForUpdate(currentVersion: "0.1.0", skippedVersion: nil)
+
+            XCTAssertEqual(update?.downloadURL.absoluteString, validDownloadURL, htmlURL)
+            XCTAssertEqual(update?.checksumURL?.absoluteString, validChecksumURL, htmlURL)
+            XCTAssertEqual(update?.releasePageURL.absoluteString, validDownloadURL, htmlURL)
+        }
+    }
+
+    private var validChecksumURL: String {
+        "https://github.com/T3pp31/DockBridge/releases/download/v0.2.0/DockBridge-0.2.0-macOS.dmg.sha256"
+    }
+
+    private func releaseJSON(htmlURL: String, dmgURL: String? = nil, checksumURL: String? = nil) -> Data {
+        var assets: [String] = []
+        if let dmgURL {
+            assets.append("""
+            {
+              "name": "DockBridge-0.2.0-macOS.dmg",
+              "browser_download_url": "\(dmgURL)"
+            }
+            """)
+        }
+        if let checksumURL {
+            assets.append("""
+            {
+              "name": "DockBridge-0.2.0-macOS.dmg.sha256",
+              "browser_download_url": "\(checksumURL)"
+            }
+            """)
+        }
+
+        return """
+        {
+          "tag_name": "v0.2.0",
+          "html_url": "\(htmlURL)",
+          "assets": [\(assets.joined(separator: ","))]
+        }
+        """.data(using: .utf8)!
+    }
 }
 
 extension AppUpdateServiceTests {

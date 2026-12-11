@@ -163,8 +163,19 @@ final class AppSettingsServiceRobustnessTests: XCTestCase {
         // When: loadConfig is called
         let config = service.loadConfig()
 
-        // Then: it clamps up to the supported minimum
-        XCTAssertGreaterThanOrEqual(config.transferChunkSizeBytes, 4_096)
+        // Then: it clamps exactly to the supported minimum
+        XCTAssertEqual(config.transferChunkSizeBytes, 4_096)
+    }
+
+    func testLoadConfigKeepsMinimumChunkSizeAtBoundary() {
+        // Given: a chunk size exactly at the 4 KiB minimum
+        defaults().set(4_096, forKey: AppSettingsKeys.transferChunkSizeBytes)
+
+        // When: loadConfig is called
+        let config = service.loadConfig()
+
+        // Then: it remains unchanged
+        XCTAssertEqual(config.transferChunkSizeBytes, 4_096)
     }
 
     func testLoadConfigClampsUploadPipelineDepthToSupportedRange() {
