@@ -75,6 +75,23 @@ fn client_with_session(
 }
 
 #[tokio::test]
+async fn session_endpoint_returns_connected_session_identity() {
+    let server = TestSftpServer::start().await;
+    let session = server.connect_session().await;
+    let expected = TransferEndpoint::from_session(&session);
+    let client = client_with_session(session, Arc::new(RecordingDisconnectHandler::default()));
+
+    let endpoint = client
+        .session_endpoint(1)
+        .await
+        .expect("session endpoint should be available");
+
+    assert_eq!(endpoint.host, expected.host);
+    assert_eq!(endpoint.port, expected.port);
+    assert_eq!(endpoint.username, expected.username);
+}
+
+#[tokio::test]
 async fn list_directory_async_returns_remote_files() {
     let server = TestSftpServer::start().await;
     server.write_remote_file("/list/item.txt", b"payload").await;

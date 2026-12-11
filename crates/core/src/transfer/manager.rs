@@ -231,12 +231,9 @@ impl TransferManager {
             .ok_or(TransferError::TaskNotFound { task_id })?;
 
         let session_endpoint = TransferEndpoint::from_session(session);
-        if task.endpoint != session_endpoint {
-            let error = TransferError::EndpointMismatch {
-                task_id,
-                task_endpoint: task.endpoint.label(),
-                session_endpoint: session_endpoint.label(),
-            };
+        if let Err(error) =
+            Self::validate_endpoint_match(task_id, &task.endpoint, &session_endpoint)
+        {
             self.restore_removed_task(task, overwrite_policy);
             return Err(error);
         }
@@ -323,6 +320,34 @@ impl TransferManager {
                 .iter()
                 .find(|task| task.id == task_id)
                 .map(|task| task.endpoint.clone())
+        })
+    }
+
+    /// Validates that a retry through `session` targets the task's original endpoint.
+    pub fn validate_retry_endpoint(
+        &self,
+        session: &SshSession,
+        task_id: u64,
+    ) -> Result<(), TransferError> {
+        let task_endpoint = self
+            .task_endpoint(task_id)
+            .ok_or(TransferError::TaskNotFound { task_id })?;
+        let session_endpoint = TransferEndpoint::from_session(session);
+        Self::validate_endpoint_match(task_id, &task_endpoint, &session_endpoint)
+    }
+
+    fn validate_endpoint_match(
+        task_id: u64,
+        task_endpoint: &TransferEndpoint,
+        session_endpoint: &TransferEndpoint,
+    ) -> Result<(), TransferError> {
+        if task_endpoint == session_endpoint {
+            return Ok(());
+        }
+        Err(TransferError::EndpointMismatch {
+            task_id,
+            task_endpoint: task_endpoint.label(),
+            session_endpoint: session_endpoint.label(),
         })
     }
 
@@ -655,7 +680,7 @@ impl TransferManager {
     ) -> Result<TransferTask, TransferError> {
         let task = self.make_task(
             session_id,
-            TransferEndpoint::from_session(session),
+            session,
             TransferDirection::Upload,
             local_path.as_ref(),
             &remote_path.into(),
@@ -667,7 +692,7 @@ impl TransferManager {
     fn make_task(
         &self,
         session_id: u64,
-        endpoint: TransferEndpoint,
+        session: &SshSession,
         direction: TransferDirection,
         local_path: &Path,
         remote_path: &str,
@@ -675,7 +700,7 @@ impl TransferManager {
         TransferTask {
             id: self.next_id.fetch_add(1, Ordering::Relaxed),
             session_id,
-            endpoint,
+            endpoint: TransferEndpoint::from_session(session),
             direction,
             local_path: local_path.to_path_buf(),
             remote_path: remote_path.to_string(),
@@ -779,7 +804,7 @@ impl TransferManager {
     ) -> Result<TransferTask, TransferError> {
         let task = self.make_task(
             session_id,
-            TransferEndpoint::from_session(session),
+            session,
             TransferDirection::Download,
             local_path.as_ref(),
             &remote_path.into(),
@@ -969,7 +994,7 @@ impl TransferManager {
                         .map(|remote_path| {
                             self.make_task(
                                 session_id,
-                                TransferEndpoint::from_session(session),
+                                session,
                                 TransferDirection::Upload,
                                 &entry.local_path,
                                 &remote_path,
@@ -1010,7 +1035,7 @@ impl TransferManager {
         }
         let task = self.make_task(
             session_id,
-            TransferEndpoint::from_session(session),
+            session,
             TransferDirection::Upload,
             local_path,
             &remote_path,
@@ -1187,7 +1212,7 @@ impl TransferManager {
                     .map_err(transfer_error_from_sftp)?;
                 tasks.push(self.make_task(
                     session_id,
-                    TransferEndpoint::from_session(session),
+                    session,
                     TransferDirection::Download,
                     &local_path,
                     &entry.remote_path,
@@ -1222,7 +1247,7 @@ impl TransferManager {
         let local_path = local_directory.join(file_name);
         let task = self.make_task(
             session_id,
-            TransferEndpoint::from_session(session),
+            session,
             TransferDirection::Download,
             &local_path,
             &normalized,
@@ -1275,13 +1300,17 @@ impl TransferManager {
         local_path: &Path,
         remote_path: &str,
     ) -> TransferTask {
-        self.make_task(
+        TransferTask {
+            id: self.next_id.fetch_add(1, Ordering::Relaxed),
             session_id,
-            TransferEndpoint::new("example.com", 22, "test"),
+            endpoint: TransferEndpoint::new("example.com", 22, "test"),
             direction,
-            local_path,
-            remote_path,
-        )
+            local_path: local_path.to_path_buf(),
+            remote_path: remote_path.to_string(),
+            status: TransferStatus::Pending,
+            bytes_transferred: 0,
+            total_bytes: 0,
+        }
     }
 }
 
@@ -3103,6 +3132,64 @@ mod tests {
         assert_eq!(queue.len(), 1);
         assert_eq!(queue[0].id, 45);
         assert!(matches!(queue[0].status, TransferStatus::Failed { .. }));
+    }
+
+    #[test]
+    fn transfer_endpoint_normalizes_host_case() {
+        assert_eq!(
+            TransferEndpoint::new("Example.COM", 22, "test"),
+            TransferEndpoint::new("example.com", 22, "test")
+        );
+    }
+
+    #[tokio::test]
+    async fn retry_transfer_rejects_host_and_username_mismatches() {
+        // Given: terminal tasks whose endpoint differs from the live session by exactly one field.
+        let server = TestSftpServer::start().await;
+        let session = server.connect_session().await;
+        let manager = TransferManager::new(&AppConfig::default());
+        let local_dir = tempfile::tempdir().unwrap();
+        let local_path = local_dir.path().join("retry-endpoint-fields.txt");
+        tokio::fs::write(&local_path, b"must not transfer")
+            .await
+            .unwrap();
+        let mismatches = [
+            (
+                47,
+                TransferEndpoint::new("other.example.com", session.port(), session.username()),
+            ),
+            (
+                48,
+                TransferEndpoint::new(session.host(), session.port(), "other-user"),
+            ),
+        ];
+
+        for (task_id, endpoint) in mismatches {
+            manager.insert_task(TransferTask {
+                id: task_id,
+                session_id: 1,
+                endpoint,
+                direction: TransferDirection::Upload,
+                local_path: local_path.clone(),
+                remote_path: format!("/upload/retry-{task_id}.txt"),
+                status: TransferStatus::Failed {
+                    message: "initial failure".to_string(),
+                },
+                bytes_transferred: 0,
+                total_bytes: 0,
+            });
+
+            let err = manager
+                .retry_transfer(&session, 1, task_id)
+                .await
+                .expect_err("host/username mismatch must be rejected");
+
+            assert!(
+                matches!(err, TransferError::EndpointMismatch { task_id: actual, .. } if actual == task_id),
+                "unexpected error for task {task_id}: {err:?}"
+            );
+            assert!(manager.find_task(task_id).is_some());
+        }
     }
 
     #[tokio::test]

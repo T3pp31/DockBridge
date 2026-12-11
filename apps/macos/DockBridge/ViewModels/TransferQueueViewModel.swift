@@ -40,15 +40,15 @@ final class TransferQueueViewModel: ObservableObject {
     var sessionId: UInt64? {
         didSet {
             guard sessionId != oldValue else { return }
-            // Never leave tasks from the previously selected session visible
-            // while waiting for the next poll.
-            tasks = []
-            previousTasks = nil
-            notifiedTaskIDs.removeAll()
-            progressSamples.removeAll()
-            transferSpeeds.removeAll()
-            refreshGeneration &+= 1
-            updateDockBadge(tasks: [])
+            resetTaskSnapshot()
+        }
+    }
+    /// Stable endpoint owned by this queue's session. Unlike `activeEndpoint`,
+    /// this is queue-local scope and can survive an ephemeral Rust session-id change.
+    var scopeEndpoint: TransferEndpointRecord? {
+        didSet {
+            guard scopeEndpoint != oldValue else { return }
+            resetTaskSnapshot()
         }
     }
     private let settings: AppSettingsService
@@ -89,11 +89,22 @@ final class TransferQueueViewModel: ObservableObject {
     /// Returns tasks filtered to this queue's endpoint or session (or all when neither is set).
     /// Endpoint filtering survives reconnects, unlike ephemeral Rust session IDs.
     func filteredTasks(from fetched: [TransferTaskRecord]) -> [TransferTaskRecord] {
-        if let activeEndpoint = bridge.activeEndpoint {
-            return fetched.filter { $0.endpoint == activeEndpoint }
+        if let scopeEndpoint {
+            return fetched.filter { $0.endpoint == scopeEndpoint }
         }
         guard let sessionId else { return fetched }
         return fetched.filter { $0.sessionId == sessionId }
+    }
+
+    private func resetTaskSnapshot() {
+        // INVARIANT: Never leave tasks from the previously selected scope visible while waiting for the next poll.
+        tasks = []
+        previousTasks = nil
+        notifiedTaskIDs.removeAll()
+        progressSamples.removeAll()
+        transferSpeeds.removeAll()
+        refreshGeneration &+= 1
+        updateDockBadge(tasks: [])
     }
 
     func canRetry(task: TransferTaskRecord) -> Bool {

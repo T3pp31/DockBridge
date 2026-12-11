@@ -98,7 +98,7 @@ pub(super) fn to_remote_file_record(file: RemoteFile) -> RemoteFileRecord {
     }
 }
 
-fn to_transfer_endpoint_record(endpoint: TransferEndpoint) -> TransferEndpointRecord {
+pub(super) fn to_transfer_endpoint_record(endpoint: TransferEndpoint) -> TransferEndpointRecord {
     TransferEndpointRecord {
         host: endpoint.host,
         port: endpoint.port,

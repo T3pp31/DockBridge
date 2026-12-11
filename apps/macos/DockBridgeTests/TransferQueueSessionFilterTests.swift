@@ -45,8 +45,8 @@ final class TransferQueueSessionFilterTests: XCTestCase {
             username: "test"
         )
         let bridge = FakeBridge()
-        bridge.activeEndpoint = endpoint
         let queue = TransferQueueViewModel(bridge: bridge)
+        queue.scopeEndpoint = endpoint
         let tasks = [
             makeTask(id: 1, sessionId: 10, name: "before.txt", endpoint: endpoint),
             makeTask(id: 2, sessionId: 20, name: "after.txt", endpoint: endpoint),
@@ -54,6 +54,19 @@ final class TransferQueueSessionFilterTests: XCTestCase {
         ]
 
         XCTAssertEqual(queue.filteredTasks(from: tasks).map(\.id), [1, 2])
+    }
+
+    func testFilteredTasksIgnoresActiveEndpointWhenSessionScopeIsSet() throws {
+        let bridge = FakeBridge()
+        bridge.activeEndpoint = TransferEndpointRecord(host: "other.example.com", port: 22, username: "test")
+        let queue = TransferQueueViewModel(bridge: bridge)
+        queue.sessionId = 20
+        let tasks = [
+            makeTask(id: 1, sessionId: 10, name: "a.txt"),
+            makeTask(id: 2, sessionId: 20, name: "b.txt"),
+        ]
+
+        XCTAssertEqual(queue.filteredTasks(from: tasks).map(\.id), [2])
     }
 
     func testDockBadgeCountsDistinctTasksAcrossQueues() async {

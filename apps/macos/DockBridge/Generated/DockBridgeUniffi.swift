@@ -685,6 +685,8 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
     
     func retryTransfer(sessionId: UInt64, taskId: UInt64) async throws 
     
+    func sessionEndpoint(sessionId: UInt64) async throws  -> TransferEndpointRecord
+    
     /**
      * Sets POSIX permission mode bits on a remote entry.
      */
@@ -1081,6 +1083,22 @@ open func retryTransfer(sessionId: UInt64, taskId: UInt64)async throws   {
             completeFunc: ffi_dockbridge_uniffi_rust_future_complete_void,
             freeFunc: ffi_dockbridge_uniffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
+}
+    
+open func sessionEndpoint(sessionId: UInt64)async throws  -> TransferEndpointRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_session_endpoint(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeTransferEndpointRecord_lift,
             errorHandler: FfiConverterTypeDockBridgeError_lift
         )
 }
@@ -3623,6 +3641,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_retry_transfer() != 28789) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_session_endpoint() != 2000) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_set_permissions() != 62090) {

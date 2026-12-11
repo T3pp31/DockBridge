@@ -596,6 +596,7 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
 
             let newSessionId = try await client.connect(profile: record)
             newSessionIdForCatch = newSessionId
+            let connectedEndpoint = try await client.sessionEndpoint(sessionId: newSessionId)
 
             let rawInitialDirectory = try await client.getInitialDirectory(sessionId: newSessionId)
 
@@ -610,7 +611,8 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
             session.markConnected(
                 sessionId: newSessionId,
                 username: profile.username,
-                initialDirectory: resolvedDirectory
+                initialDirectory: resolvedDirectory,
+                endpoint: connectedEndpoint
             )
             newSessionIdForCatch = nil
             if activeSessionID == session.id {
@@ -719,7 +721,12 @@ extension RustBridgeService {
             session.markConnecting()
         case .connected:
             session.markConnecting()
-            session.markConnected(sessionId: 1, username: "test", initialDirectory: "/")
+            session.markConnected(
+                sessionId: 1,
+                username: "test",
+                initialDirectory: "/",
+                endpoint: session.endpoint
+            )
         }
         // Publish state once through the session observation path.
         syncPublishedState(from: session)
@@ -731,7 +738,8 @@ extension RustBridgeService {
             session.markConnected(
                 sessionId: id,
                 username: session.connectedUsername ?? "test",
-                initialDirectory: session.initialRemoteDirectory ?? "/"
+                initialDirectory: session.initialRemoteDirectory ?? "/",
+                endpoint: session.endpoint
             )
         } else {
             session.markDisconnected()

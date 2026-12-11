@@ -155,6 +155,25 @@ final class TransferQueueNotificationTests: XCTestCase {
         XCTAssertEqual(posted, ["transfer-7-completed"])
     }
 
+    func testCanRetryRequiresConnectionEndpointMatchAndTerminalFailure() {
+        let endpoint = TransferEndpointRecord(host: "example.com", port: 22, username: "test")
+        let bridge = FakeBridge()
+        let failed = makeTask(id: 41, status: .failed(message: "boom"))
+        let completed = makeTask(id: 42, status: .completed)
+        let queue = TransferQueueViewModel(bridge: bridge)
+
+        bridge.activeEndpoint = endpoint
+        XCTAssertFalse(queue.canRetry(task: failed), "disconnected sessions cannot retry")
+
+        bridge.connectionStatus = .connected(endpoint: "test@example.com:22")
+        bridge.activeEndpoint = nil
+        XCTAssertFalse(queue.canRetry(task: failed), "missing active endpoint cannot retry")
+
+        bridge.activeEndpoint = endpoint
+        XCTAssertTrue(queue.canRetry(task: failed))
+        XCTAssertFalse(queue.canRetry(task: completed))
+    }
+
     func testRetryDelegatesToBridgeAndRecordsRetriedTaskID() async {
         // Issue #839 F23: assert TransferQueueViewModel.retry delegates to bridge.retryTransfer.
         let bridge = FakeBridge()

@@ -15,7 +15,7 @@ final class RemoteSession: ObservableObject, Identifiable {
     /// Profile endpoint label used for display.
     let endpointLabel: String
     /// Stable endpoint identity used for transfer ownership and retry validation.
-    let endpoint: TransferEndpointRecord
+    private(set) var endpoint: TransferEndpointRecord
     /// Set once connected.
     @Published private(set) var connectionStatus: ConnectionStatus
     @Published private(set) var lastDisconnectReason: String?
@@ -44,9 +44,11 @@ final class RemoteSession: ObservableObject, Identifiable {
     func markConnected(
         sessionId: UInt64,
         username: String,
-        initialDirectory: String
+        initialDirectory: String,
+        endpoint: TransferEndpointRecord
     ) {
         self.sessionId = sessionId
+        self.endpoint = endpoint
         connectedUsername = username
         initialRemoteDirectory = initialDirectory
         connectionStatus = .connected(endpoint: endpointLabel)
