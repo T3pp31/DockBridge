@@ -220,7 +220,8 @@ final class RustBridgeServiceSessionTests: XCTestCase {
         session.markConnected(
             sessionId: sessionID,
             username: "user\(sessionID)",
-            initialDirectory: "/home/user\(sessionID)"
+            initialDirectory: "/home/user\(sessionID)",
+            endpoint: session.endpoint
         )
         bridge.setActiveSession(session)
         return session
@@ -273,7 +274,8 @@ final class RustBridgeServiceSessionTests: XCTestCase {
         let registeredSession = try XCTUnwrap(bridge.activeSession)
         let foreignSession = RemoteSession(
             profileID: UUID(),
-            endpointLabel: "foreign.example.com:22"
+            endpointLabel: "foreign.example.com:22",
+            endpoint: TransferEndpointRecord(host: "foreign.example.com", port: 22, username: "test")
         )
 
         bridge.setActiveSession(foreignSession)
@@ -319,6 +321,31 @@ final class RustBridgeServiceSessionTests: XCTestCase {
             }
             XCTAssertTrue(message.contains(".ask"), message)
         }
+    }
+
+    func testConnectStoresAuthoritativeEndpointReturnedByRust() async throws {
+        let authoritativeEndpoint = TransferEndpointRecord(
+            host: "canonical.example.com",
+            port: 22,
+            username: "canonical-user"
+        )
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(42),
+            initialDirectoryResult: .success("/"),
+            endpointOverride: authoritativeEndpoint
+        )
+        let bridge = try makeBridgeWithMockClient(mockClient)
+        let profile = ConnectionProfile(
+            name: "Endpoint",
+            host: "Mixed.Example.COM",
+            port: 22,
+            username: "profile-user"
+        )
+
+        let session = try await bridge.connectToNewSession(profile: profile, password: nil, passphrase: nil)
+
+        XCTAssertEqual(session.endpoint, authoritativeEndpoint)
+        XCTAssertEqual(bridge.activeEndpoint, authoritativeEndpoint)
     }
 
     func testConnectUsesSecondHomeCandidateWhenFirstIsNotDirectory() async throws {
@@ -482,11 +509,13 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
     private let initialDirectoryResult: Result<String, Error>
     private let disconnectError: Error?
     private let cancelTransferError: Error?
+    private let endpointOverride: TransferEndpointRecord?
     private var _disconnectedSessionIDs: [UInt64] = []
     private var _transferQueueMainThreadFlags: [Bool] = []
     private var _cancelTransferMainThreadFlags: [Bool] = []
     private var _statPaths: [String] = []
     private var _statFollowSymlinks: [Bool] = []
+    private var _connectedProfiles: [UInt64: ConnectionProfileRecord] = [:]
     private let statResults: [String: RemoteFileRecord]
 
     var disconnectedSessionIDs: [UInt64] {
@@ -514,17 +543,35 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
         initialDirectoryResult: Result<String, Error>,
         disconnectError: Error? = nil,
         cancelTransferError: Error? = nil,
+        endpointOverride: TransferEndpointRecord? = nil,
         statResults: [String: RemoteFileRecord] = [:]
     ) {
         self.connectResult = connectResult
         self.initialDirectoryResult = initialDirectoryResult
         self.disconnectError = disconnectError
         self.cancelTransferError = cancelTransferError
+        self.endpointOverride = endpointOverride
         self.statResults = statResults
     }
 
     func connect(profile: ConnectionProfileRecord) async throws -> UInt64 {
-        try connectResult.get()
+        let sessionId = try connectResult.get()
+        lock.withLock { _connectedProfiles[sessionId] = profile }
+        return sessionId
+    }
+
+    func sessionEndpoint(sessionId: UInt64) async throws -> TransferEndpointRecord {
+        guard let profile = lock.withLock({ _connectedProfiles[sessionId] }) else {
+            throw DockBridgeError.Other(message: "session not found")
+        }
+        if let endpointOverride {
+            return endpointOverride
+        }
+        return TransferEndpointRecord(
+            host: profile.host.lowercased(),
+            port: profile.port,
+            username: profile.username
+        )
     }
 
     func disconnect(sessionId: UInt64) async throws {

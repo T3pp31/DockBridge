@@ -29,6 +29,7 @@ pub struct SshSession {
     pub(crate) sftp: SftpSession,
     host: String,
     port: u16,
+    username: String,
     upload_pipeline_depth: usize,
 }
 
@@ -259,6 +260,7 @@ impl SshSession {
             sftp,
             host,
             port,
+            username,
             upload_pipeline_depth: config.transfer_upload_pipeline_depth,
         })
     }
@@ -271,6 +273,11 @@ impl SshSession {
     /// Returns the connected port.
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// Returns the authenticated username.
+    pub fn username(&self) -> &str {
+        &self.username
     }
 
     /// Returns a reference to the underlying SFTP session.

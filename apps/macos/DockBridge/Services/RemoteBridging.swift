@@ -18,6 +18,8 @@ protocol RemoteBridging {
     var lastDisconnectReason: String? { get }
     var initialRemoteDirectory: String? { get }
     var connectedUsername: String? { get }
+    /// Stable host/port/username identity of the active session, used to scope retries.
+    var activeEndpoint: TransferEndpointRecord? { get }
     var pendingHostKeyChallenge: HostKeyChallenge? { get set }
     var isConnected: Bool { get }
 

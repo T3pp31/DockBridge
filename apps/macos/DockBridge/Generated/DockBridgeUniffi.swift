@@ -685,6 +685,8 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
     
     func retryTransfer(sessionId: UInt64, taskId: UInt64) async throws 
     
+    func sessionEndpoint(sessionId: UInt64) async throws  -> TransferEndpointRecord
+    
     /**
      * Sets POSIX permission mode bits on a remote entry.
      */
@@ -1081,6 +1083,22 @@ open func retryTransfer(sessionId: UInt64, taskId: UInt64)async throws   {
             completeFunc: ffi_dockbridge_uniffi_rust_future_complete_void,
             freeFunc: ffi_dockbridge_uniffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
+}
+    
+open func sessionEndpoint(sessionId: UInt64)async throws  -> TransferEndpointRecord  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_session_endpoint(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeTransferEndpointRecord_lift,
             errorHandler: FfiConverterTypeDockBridgeError_lift
         )
 }
@@ -1844,14 +1862,79 @@ public func FfiConverterTypeRemoteFileRecord_lift(_ buf: RustBuffer) throws -> R
 
 
 /**
+ * Stable SSH endpoint identity associated with a transfer task.
+ */
+public struct TransferEndpointRecord: Equatable, Hashable {
+    public var host: String
+    public var port: UInt16
+    public var username: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(host: String, port: UInt16, username: String) {
+        self.host = host
+        self.port = port
+        self.username = username
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TransferEndpointRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTransferEndpointRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TransferEndpointRecord {
+        return
+            try TransferEndpointRecord(
+                host: FfiConverterString.read(from: &buf), 
+                port: FfiConverterUInt16.read(from: &buf), 
+                username: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TransferEndpointRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.host, into: &buf)
+        FfiConverterUInt16.write(value.port, into: &buf)
+        FfiConverterString.write(value.username, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTransferEndpointRecord_lift(_ buf: RustBuffer) throws -> TransferEndpointRecord {
+    return try FfiConverterTypeTransferEndpointRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTransferEndpointRecord_lower(_ value: TransferEndpointRecord) -> RustBuffer {
+    return FfiConverterTypeTransferEndpointRecord.lower(value)
+}
+
+
+/**
  * A queued or completed file transfer operation.
  */
 public struct TransferTaskRecord: Equatable, Hashable {
     public var id: UInt64
     /**
-     * ID of the SSH session that enqueued this transfer.
+     * ID of the SSH session that most recently executed this transfer.
      */
     public var sessionId: UInt64
+    /**
+     * Stable endpoint that originally accepted this transfer.
+     */
+    public var endpoint: TransferEndpointRecord
     public var direction: TransferDirectionRecord
     public var localPath: String
     public var remotePath: String
@@ -1863,10 +1946,14 @@ public struct TransferTaskRecord: Equatable, Hashable {
     // declare one manually.
     public init(id: UInt64, 
         /**
-         * ID of the SSH session that enqueued this transfer.
-         */sessionId: UInt64, direction: TransferDirectionRecord, localPath: String, remotePath: String, status: TransferStatusRecord, bytesTransferred: UInt64, totalBytes: UInt64) {
+         * ID of the SSH session that most recently executed this transfer.
+         */sessionId: UInt64, 
+        /**
+         * Stable endpoint that originally accepted this transfer.
+         */endpoint: TransferEndpointRecord, direction: TransferDirectionRecord, localPath: String, remotePath: String, status: TransferStatusRecord, bytesTransferred: UInt64, totalBytes: UInt64) {
         self.id = id
         self.sessionId = sessionId
+        self.endpoint = endpoint
         self.direction = direction
         self.localPath = localPath
         self.remotePath = remotePath
@@ -1893,6 +1980,7 @@ public struct FfiConverterTypeTransferTaskRecord: FfiConverterRustBuffer {
             try TransferTaskRecord(
                 id: FfiConverterUInt64.read(from: &buf), 
                 sessionId: FfiConverterUInt64.read(from: &buf), 
+                endpoint: FfiConverterTypeTransferEndpointRecord.read(from: &buf), 
                 direction: FfiConverterTypeTransferDirectionRecord.read(from: &buf), 
                 localPath: FfiConverterString.read(from: &buf), 
                 remotePath: FfiConverterString.read(from: &buf), 
@@ -1905,6 +1993,7 @@ public struct FfiConverterTypeTransferTaskRecord: FfiConverterRustBuffer {
     public static func write(_ value: TransferTaskRecord, into buf: inout [UInt8]) {
         FfiConverterUInt64.write(value.id, into: &buf)
         FfiConverterUInt64.write(value.sessionId, into: &buf)
+        FfiConverterTypeTransferEndpointRecord.write(value.endpoint, into: &buf)
         FfiConverterTypeTransferDirectionRecord.write(value.direction, into: &buf)
         FfiConverterString.write(value.localPath, into: &buf)
         FfiConverterString.write(value.remotePath, into: &buf)
@@ -3552,6 +3641,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_retry_transfer() != 28789) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_session_endpoint() != 2000) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_set_permissions() != 62090) {

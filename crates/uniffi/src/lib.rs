@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use dockbridge_core::{
     ensure_known_hosts_parent, expand_tilde, u64_to_usize_or_invalid, AppConfig, AuthPromptHandler,
-    HostKeyPrompt, KnownHostsManager, KnownHostsStatus, SftpClient, SshSession, TransferManager,
-    TransferOverwritePolicy,
+    HostKeyPrompt, KnownHostsManager, KnownHostsStatus, SftpClient, SshSession, TransferEndpoint,
+    TransferManager, TransferOverwritePolicy,
 };
 #[cfg(test)]
 use dockbridge_core::{MAX_TRANSFER_CHUNK_SIZE_BYTES, MIN_TRANSFER_CHUNK_SIZE_BYTES};
@@ -35,10 +35,11 @@ mod session;
 pub use callbacks::*;
 use callbacks::{UniffiAuthPrompt, UniffiHostKeyPrompt};
 pub(crate) use conversions::{
-    to_core_profile, to_known_host_entry_record, to_remote_file_record, to_transfer_task_record,
+    to_core_profile, to_known_host_entry_record, to_remote_file_record,
+    to_transfer_endpoint_record, to_transfer_task_record,
 };
 pub use errors::DockBridgeError;
-pub(crate) use errors::{map_app_error, map_error, map_error_string};
+pub(crate) use errors::{map_app_error, map_error};
 pub use records::*;
 use runtime::runtime;
 pub use secret::SecretCredential;
@@ -172,6 +173,19 @@ impl DockBridgeClient {
         self.remove_session_async(session_id, false, String::new())
             .await;
         Ok(())
+    }
+
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn session_endpoint(
+        &self,
+        session_id: u64,
+    ) -> Result<TransferEndpointRecord, DockBridgeError> {
+        self.with_session(session_id, |session| async move {
+            Ok(to_transfer_endpoint_record(TransferEndpoint::from_session(
+                session.as_ref(),
+            )))
+        })
+        .await
     }
 
     fn known_hosts_status(&self) -> KnownHostsStatusRecord {
@@ -497,26 +511,18 @@ impl DockBridgeClient {
 
     #[uniffi::method(async_runtime = "tokio")]
     async fn retry_transfer(&self, session_id: u64, task_id: u64) -> Result<(), DockBridgeError> {
-        // A failed task belongs to the session that enqueued it.
-        // Refuse to retry it against a different session so bytes never go
-        // to the wrong host (issue #568).
-        let original_session_id = self
-            .transfer_manager
-            .task_session_id(task_id)
-            .ok_or_else(|| map_error_string(format!("task {task_id} not found")))?;
-        if original_session_id != session_id {
-            return Err(map_error_string(format!(
-                "task {task_id} belongs to session {original_session_id}, not {session_id}"
-            )));
-        }
         let retry_manager = Arc::clone(&self.transfer_manager);
         // INVARIANT: Retried transfers run on the shared runtime and surface failures in the queue.
         self.with_session(session_id, move |session| {
             let retry_manager = Arc::clone(&retry_manager);
             async move {
+                retry_manager
+                    .validate_retry_endpoint(session.as_ref(), task_id)
+                    .map_err(map_error)?;
+
                 runtime()?.spawn(async move {
                     if let Err(err) = retry_manager
-                        .retry_transfer(session.as_ref(), task_id)
+                        .retry_transfer(session.as_ref(), session_id, task_id)
                         .await
                     {
                         eprintln!(

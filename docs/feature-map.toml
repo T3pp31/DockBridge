@@ -179,7 +179,16 @@ implementation = [
 verification = ["rust", "macos"]
 test_ids = [
   "testCancelInProgressLargeFileUpload",
+  "testCanRetryRequiresConnectionEndpointMatchAndTerminalFailure",
+  "testConnectStoresAuthoritativeEndpointReturnedByRust",
+  "testFilteredTasksIgnoresActiveEndpointWhenSessionScopeIsSet",
+  "testFilteredTasksUsesStableEndpointAcrossReconnectSessionIds",
   "testPollingBacksOffWhenIdleAndUsesOneSecondForPendingAndInProgress",
+  "testRetryRejectsTaskFromDifferentEndpointBeforeBridgeCall",
+  "async_retry_transfer_rejects_foreign_endpoint_and_retries_failed_task",
+  "retry_transfer_rejects_host_and_username_mismatches",
+  "session_endpoint_returns_connected_session_identity",
+  "transfer_endpoint_normalizes_host_case",
 ]
 
 [[feature]]

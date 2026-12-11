@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use dockbridge_core::{TransferDirection, TransferStatus, TransferTask};
+use dockbridge_core::{TransferDirection, TransferEndpoint, TransferStatus, TransferTask};
 
 use super::session::finish_disconnected_monitor;
 use super::*;
@@ -72,6 +72,23 @@ fn client_with_session(
             ..AppConfig::default()
         })),
     })
+}
+
+#[tokio::test]
+async fn session_endpoint_returns_connected_session_identity() {
+    let server = TestSftpServer::start().await;
+    let session = server.connect_session().await;
+    let expected = TransferEndpoint::from_session(&session);
+    let client = client_with_session(session, Arc::new(RecordingDisconnectHandler::default()));
+
+    let endpoint = client
+        .session_endpoint(1)
+        .await
+        .expect("session endpoint should be available");
+
+    assert_eq!(endpoint.host, expected.host);
+    assert_eq!(endpoint.port, expected.port);
+    assert_eq!(endpoint.username, expected.username);
 }
 
 #[tokio::test]
@@ -493,12 +510,18 @@ async fn async_transfer_preparation_errors_do_not_enqueue_tasks() {
 }
 
 #[tokio::test]
-async fn async_retry_transfer_rejects_foreign_session_and_retries_failed_task() {
+async fn async_retry_transfer_rejects_foreign_endpoint_and_retries_failed_task() {
     let server = TestSftpServer::start().await;
+    let other_server = TestSftpServer::start().await;
     let client = client_with_session(
         server.connect_session().await,
         Arc::new(RecordingDisconnectHandler::default()),
     );
+    client
+        .sessions
+        .lock()
+        .await
+        .insert(2, Arc::new(other_server.connect_session().await));
     let local = tempfile::tempdir().unwrap();
     let upload_path = local.path().join("retry-input.txt");
     std::fs::write(&upload_path, b"retry round trip").unwrap();
@@ -523,12 +546,16 @@ async fn async_retry_transfer_rejects_foreign_session_and_retries_failed_task() 
         .store(0, Ordering::SeqCst);
 
     let error = client.retry_transfer(2, failed_task_id).await.unwrap_err();
-    assert_other_error_contains(error, "belongs to session 1");
+    assert_other_error_contains(error, "belongs to test@127.0.0.1");
+    assert!(
+        !other_server.remote_file_exists("/upload/retry-input.txt"),
+        "rejected retry must not perform I/O on the other endpoint"
+    );
 
     client
         .retry_transfer(1, failed_task_id)
         .await
-        .expect("same-session retry registration must succeed");
+        .expect("same-endpoint retry registration must succeed");
     wait_for_transfer_queue_condition(&client, "retried transfer must complete", |queue| {
         assert!(
             !queue.iter().any(|task| {
@@ -546,6 +573,60 @@ async fn async_retry_transfer_rejects_foreign_session_and_retries_failed_task() 
     assert_eq!(
         std::fs::read(server.root.join("upload/retry-input.txt")).unwrap(),
         b"retry round trip"
+    );
+}
+
+#[tokio::test]
+async fn async_retry_transfer_allows_same_endpoint_after_reconnect() {
+    let server = TestSftpServer::start().await;
+    let client = client_with_session(
+        server.connect_session().await,
+        Arc::new(RecordingDisconnectHandler::default()),
+    );
+    let local = tempfile::tempdir().unwrap();
+    let upload_path = local.path().join("retry-reconnect-input.txt");
+    std::fs::write(&upload_path, b"retry after reconnect").unwrap();
+    server
+        .failures
+        .fail_remote_write_remaining
+        .store(10, Ordering::SeqCst);
+
+    client
+        .upload_entry(
+            1,
+            upload_path.to_string_lossy().into_owned(),
+            "/upload".to_string(),
+            TransferOverwritePolicyRecord::Replace,
+        )
+        .await
+        .expect("upload registration must succeed");
+    let failed_task_id = wait_for_failed_transfer_id(&client).await;
+    server
+        .failures
+        .fail_remote_write_remaining
+        .store(0, Ordering::SeqCst);
+    client
+        .sessions
+        .lock()
+        .await
+        .insert(2, Arc::new(server.connect_session().await));
+
+    client
+        .retry_transfer(2, failed_task_id)
+        .await
+        .expect("same-endpoint reconnect retry registration must succeed");
+
+    wait_for_transfer_queue_condition(&client, "reconnected retry must complete", |queue| {
+        queue.iter().any(|task| {
+            task.id != failed_task_id
+                && task.session_id == 2
+                && matches!(task.status, TransferStatusRecord::Completed)
+        })
+    })
+    .await;
+    assert_eq!(
+        std::fs::read(server.root.join("upload/retry-reconnect-input.txt")).unwrap(),
+        b"retry after reconnect"
     );
 }
 
@@ -793,6 +874,7 @@ fn task(status: TransferStatus) -> TransferTask {
     TransferTask {
         id: 1,
         session_id: 1,
+        endpoint: TransferEndpoint::new("example.com", 22, "test"),
         direction: TransferDirection::Upload,
         local_path: PathBuf::from("/tmp/local.txt"),
         remote_path: "/remote.txt".to_string(),
