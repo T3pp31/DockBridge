@@ -20,6 +20,12 @@ final class QuickLookPresenter: NSResponder, QLPreviewPanelDataSource, QLPreview
             let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
             return exists && !isDirectory.boolValue
         }
+        var isExecutableFile: (URL) -> Bool = { url in
+            if ["command", "tool"].contains(url.pathExtension.lowercased()) {
+                return true
+            }
+            return FileManager.default.isExecutableFile(atPath: url.path)
+        }
         var hostWindow: () -> NSWindow? = {
             QuickLookPresenter.previewHostWindow(
                 keyWindow: NSApp.keyWindow,
@@ -65,8 +71,8 @@ final class QuickLookPresenter: NSResponder, QLPreviewPanelDataSource, QLPreview
               let contentView = window.contentView,
               let panel = dependencies.previewPanel()
         else {
-            // Responder-chain insertion failed; fall back to opening in the default app.
-            fileURLs.forEach(dependencies.openFile)
+            // SECURITY: Never fallback-open executables; their default app may run them (issue #1495).
+            fileURLs.filter { !dependencies.isExecutableFile($0) }.forEach(dependencies.openFile)
             return
         }
 

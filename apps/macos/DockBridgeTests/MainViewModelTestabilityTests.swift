@@ -1687,6 +1687,47 @@ final class QuickLookPresenterTests: XCTestCase {
         XCTAssertNil(presenter.previewPanel(nil, previewItemAt: 2))
     }
 
+    func testPreviewFallbackSkipsExecutableFiles() {
+        var opened: [URL] = []
+        let textFile = URL(fileURLWithPath: "/tmp/readme.txt")
+        let commandFile = URL(fileURLWithPath: "/tmp/install.command")
+        let presenter = QuickLookPresenter(dependencies: .init(
+            previewPanel: { nil },
+            openFile: { opened.append($0) },
+            isPreviewableFile: { _ in true },
+            isExecutableFile: { $0 == commandFile },
+            hostWindow: { nil }
+        ))
+
+        presenter.preview(urls: [textFile, commandFile])
+
+        XCTAssertEqual(opened, [textFile])
+    }
+
+    func testDefaultExecutableRuleBlocksCommandExtensionAndExecutableBit() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("quicklook-executable-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let textFile = root.appendingPathComponent("notes.txt")
+        let commandFile = root.appendingPathComponent("install.command")
+        let executableFile = root.appendingPathComponent("run")
+        for file in [textFile, commandFile, executableFile] {
+            try Data("echo test".utf8).write(to: file)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executableFile.path)
+        var opened: [URL] = []
+        let presenter = QuickLookPresenter(dependencies: .init(
+            previewPanel: { nil },
+            openFile: { opened.append($0) },
+            hostWindow: { nil }
+        ))
+
+        presenter.preview(urls: [textFile, commandFile, executableFile])
+
+        XCTAssertEqual(opened, [textFile])
+    }
+
     func testDefaultPreviewRuleExcludesDirectoriesAndMissingFiles() throws {
         // Given: a real file and directory, using the default preview rule
         let root = FileManager.default.temporaryDirectory
