@@ -14,6 +14,8 @@ final class RemoteSession: ObservableObject, Identifiable {
     let profileID: UUID
     /// Profile endpoint label used for display.
     let endpointLabel: String
+    /// Stable endpoint identity used for transfer ownership and retry validation.
+    let endpoint: TransferEndpointRecord
     /// Set once connected.
     @Published private(set) var connectionStatus: ConnectionStatus
     @Published private(set) var lastDisconnectReason: String?
@@ -26,11 +28,13 @@ final class RemoteSession: ObservableObject, Identifiable {
     init(
         id: UUID = UUID(),
         profileID: UUID,
-        endpointLabel: String
+        endpointLabel: String,
+        endpoint: TransferEndpointRecord
     ) {
         self.id = id
         self.profileID = profileID
         self.endpointLabel = endpointLabel
+        self.endpoint = endpoint
         self.connectionStatus = .connecting(endpoint: endpointLabel)
     }
 

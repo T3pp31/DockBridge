@@ -1,6 +1,32 @@
 import Foundation
 @testable import DockBridge
 
+extension TransferTaskRecord {
+    /// Compatibility fixture constructor for tests that do not exercise endpoint matching.
+    init(
+        id: UInt64,
+        sessionId: UInt64,
+        direction: TransferDirectionRecord,
+        localPath: String,
+        remotePath: String,
+        status: TransferStatusRecord,
+        bytesTransferred: UInt64,
+        totalBytes: UInt64
+    ) {
+        self.init(
+            id: id,
+            sessionId: sessionId,
+            endpoint: TransferEndpointRecord(host: "example.com", port: 22, username: "test"),
+            direction: direction,
+            localPath: localPath,
+            remotePath: remotePath,
+            status: status,
+            bytesTransferred: bytesTransferred,
+            totalBytes: totalBytes
+        )
+    }
+}
+
 /// Test double for `RemoteBridging` that records calls and lets tests script
 /// directory listings / transfer tasks without a live SSH server.
 @MainActor
@@ -10,6 +36,7 @@ final class FakeBridge: RemoteBridging {
     var lastDisconnectReason: String?
     var initialRemoteDirectory: String?
     var connectedUsername: String?
+    var activeEndpoint: TransferEndpointRecord?
     var pendingHostKeyChallenge: HostKeyChallenge?
     var isConnected: Bool { connectionStatus.isConnected }
 
@@ -60,10 +87,16 @@ final class FakeBridge: RemoteBridging {
     func connect(profile: ConnectionProfile, password: String?, passphrase: String?) async throws {
         connectedProfileID = profile.id
         connectedUsername = profile.username
+        activeEndpoint = TransferEndpointRecord(
+            host: profile.host.lowercased(),
+            port: profile.port,
+            username: profile.username
+        )
         if failConnect {
             connectionStatus = .disconnected
             connectedProfileID = nil
             connectedUsername = nil
+            activeEndpoint = nil
             throw DockBridgeError.Other(message: "simulated connect failure")
         }
         connectionStatus = .connected(endpoint: profile.endpointLabel)
@@ -73,6 +106,7 @@ final class FakeBridge: RemoteBridging {
         connectionStatus = .disconnected
         connectedProfileID = nil
         connectedUsername = nil
+        activeEndpoint = nil
         lastDisconnectReason = nil
     }
 
@@ -169,6 +203,7 @@ final class FakeBridge: RemoteBridging {
         transferTasks[index] = TransferTaskRecord(
             id: transferTasks[index].id,
             sessionId: transferTasks[index].sessionId,
+            endpoint: transferTasks[index].endpoint,
             direction: transferTasks[index].direction,
             localPath: transferTasks[index].localPath,
             remotePath: transferTasks[index].remotePath,

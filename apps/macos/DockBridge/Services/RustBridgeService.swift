@@ -503,6 +503,10 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         ]
     }
 
+    var activeEndpoint: TransferEndpointRecord? {
+        activeSession?.endpoint
+    }
+
     /// Active-session operations use this path so connection-loss state stays
     /// consistent. Client-wide and session-lifecycle operations that cannot
     /// resolve an active session use `rustBridgeActor` directly.
@@ -564,7 +568,12 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         let previousActiveSessionID = activeSessionID
         let session = RemoteSession(
             profileID: profile.id,
-            endpointLabel: profile.endpointLabel
+            endpointLabel: profile.endpointLabel,
+            endpoint: TransferEndpointRecord(
+                host: profile.host.lowercased(),
+                port: profile.port,
+                username: profile.username
+            )
         )
         sessions[session.id] = session
         sessionOrder.append(session.id)
@@ -694,7 +703,11 @@ extension RustBridgeService {
             connectedUsername = nil
             return
         }
-        let session = RemoteSession(profileID: profileID, endpointLabel: "test@example.com")
+        let session = RemoteSession(
+            profileID: profileID,
+            endpointLabel: "test@example.com",
+            endpoint: TransferEndpointRecord(host: "example.com", port: 22, username: "test")
+        )
         sessions[session.id] = session
         sessionOrder.append(session.id)
         activeSessionID = session.id

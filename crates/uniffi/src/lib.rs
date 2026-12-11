@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use dockbridge_core::{
     ensure_known_hosts_parent, expand_tilde, u64_to_usize_or_invalid, AppConfig, AuthPromptHandler,
-    HostKeyPrompt, KnownHostsManager, KnownHostsStatus, SftpClient, SshSession, TransferManager,
-    TransferOverwritePolicy,
+    HostKeyPrompt, KnownHostsManager, KnownHostsStatus, SftpClient, SshSession, TransferEndpoint,
+    TransferError, TransferManager, TransferOverwritePolicy,
 };
 #[cfg(test)]
 use dockbridge_core::{MAX_TRANSFER_CHUNK_SIZE_BYTES, MIN_TRANSFER_CHUNK_SIZE_BYTES};
@@ -497,26 +497,26 @@ impl DockBridgeClient {
 
     #[uniffi::method(async_runtime = "tokio")]
     async fn retry_transfer(&self, session_id: u64, task_id: u64) -> Result<(), DockBridgeError> {
-        // A failed task belongs to the session that enqueued it.
-        // Refuse to retry it against a different session so bytes never go
-        // to the wrong host (issue #568).
-        let original_session_id = self
-            .transfer_manager
-            .task_session_id(task_id)
-            .ok_or_else(|| map_error_string(format!("task {task_id} not found")))?;
-        if original_session_id != session_id {
-            return Err(map_error_string(format!(
-                "task {task_id} belongs to session {original_session_id}, not {session_id}"
-            )));
-        }
         let retry_manager = Arc::clone(&self.transfer_manager);
         // INVARIANT: Retried transfers run on the shared runtime and surface failures in the queue.
         self.with_session(session_id, move |session| {
             let retry_manager = Arc::clone(&retry_manager);
             async move {
+                let task_endpoint = retry_manager
+                    .task_endpoint(task_id)
+                    .ok_or_else(|| map_error_string(format!("task {task_id} not found")))?;
+                let session_endpoint = TransferEndpoint::from_session(session.as_ref());
+                if task_endpoint != session_endpoint {
+                    return Err(map_error(TransferError::EndpointMismatch {
+                        task_id,
+                        task_endpoint: task_endpoint.label(),
+                        session_endpoint: session_endpoint.label(),
+                    }));
+                }
+
                 runtime()?.spawn(async move {
                     if let Err(err) = retry_manager
-                        .retry_transfer(session.as_ref(), task_id)
+                        .retry_transfer(session.as_ref(), session_id, task_id)
                         .await
                     {
                         eprintln!(

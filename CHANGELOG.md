@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- 転送タスクに安定した接続先識別を保持し、失敗・キャンセル後の再試行を元の host/port/username に一致する接続だけへ限定。再接続後の再試行では実際に使用したセッション ID を記録し、転送キューに元の接続先を表示 (#568)。
 - Enforce the configured inbound SFTP packet length limit in the vendored client so a malicious server cannot force an unbounded allocation with one length prefix (#1478).
 - Enforce bounded remote directory listing entry counts and retained metadata bytes in the vendored SFTP client so a malicious server cannot stream unlimited or oversized `READDIR` responses and exhaust memory before recursive-walk limits run (#1482).
 - Require SHA-256 checksum and GitHub provenance attestation verification before mounting release DMGs on the public install page, and remove Gatekeeper-bypass instructions for blocked launches (#1481).

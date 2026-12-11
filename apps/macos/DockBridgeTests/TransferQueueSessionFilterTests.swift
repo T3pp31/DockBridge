@@ -37,6 +37,25 @@ final class TransferQueueSessionFilterTests: XCTestCase {
         XCTAssertTrue(queue.filteredTasks(from: tasks).isEmpty)
     }
 
+    func testFilteredTasksUsesStableEndpointAcrossReconnectSessionIds() throws {
+        let endpoint = TransferEndpointRecord(host: "example.com", port: 22, username: "test")
+        let otherEndpoint = TransferEndpointRecord(
+            host: "other.example.com",
+            port: 22,
+            username: "test"
+        )
+        let bridge = FakeBridge()
+        bridge.activeEndpoint = endpoint
+        let queue = TransferQueueViewModel(bridge: bridge)
+        let tasks = [
+            makeTask(id: 1, sessionId: 10, name: "before.txt", endpoint: endpoint),
+            makeTask(id: 2, sessionId: 20, name: "after.txt", endpoint: endpoint),
+            makeTask(id: 3, sessionId: 20, name: "other.txt", endpoint: otherEndpoint),
+        ]
+
+        XCTAssertEqual(queue.filteredTasks(from: tasks).map(\.id), [1, 2])
+    }
+
     func testDockBadgeCountsDistinctTasksAcrossQueues() async {
         let bridge = FakeBridge()
         bridge.connectionStatus = .connected(endpoint: "test:22")
@@ -250,11 +269,17 @@ final class TransferQueueSessionFilterTests: XCTestCase {
         id: UInt64,
         sessionId: UInt64,
         name: String,
-        status: TransferStatusRecord = .completed
+        status: TransferStatusRecord = .completed,
+        endpoint: TransferEndpointRecord = TransferEndpointRecord(
+            host: "example.com",
+            port: 22,
+            username: "test"
+        )
     ) -> TransferTaskRecord {
         TransferTaskRecord(
             id: id,
             sessionId: sessionId,
+            endpoint: endpoint,
             direction: .upload,
             localPath: "/local/\(name)",
             remotePath: "/remote/\(name)",

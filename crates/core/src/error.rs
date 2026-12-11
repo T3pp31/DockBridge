@@ -248,6 +248,13 @@ pub enum TransferError {
     #[error("transfer task {task_id} is still running and cannot be retried yet")]
     TaskStillRunning { task_id: u64 },
 
+    #[error("transfer task {task_id} belongs to {task_endpoint}, not {session_endpoint}")]
+    EndpointMismatch {
+        task_id: u64,
+        task_endpoint: String,
+        session_endpoint: String,
+    },
+
     #[error("failed to clean up the partial file after a transfer error: {message}")]
     CleanupFailed { message: String },
 }

@@ -107,12 +107,22 @@ pub enum PrivateKeyAlgorithmRecord {
     Other { label: String },
 }
 
+/// Stable SSH endpoint identity associated with a transfer task.
+#[derive(uniffi::Record)]
+pub struct TransferEndpointRecord {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+}
+
 /// A queued or completed file transfer operation.
 #[derive(uniffi::Record)]
 pub struct TransferTaskRecord {
     pub id: u64,
-    /// ID of the SSH session that enqueued this transfer.
+    /// ID of the SSH session that most recently executed this transfer.
     pub session_id: u64,
+    /// Stable endpoint that originally accepted this transfer.
+    pub endpoint: TransferEndpointRecord,
     pub direction: TransferDirectionRecord,
     pub local_path: String,
     pub remote_path: String,

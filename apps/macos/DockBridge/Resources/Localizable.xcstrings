@@ -544,6 +544,23 @@
         }
       }
     },
+    "Endpoint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Endpoint"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続先"
+          }
+        }
+      }
+    },
     "Direction": {
       "extractionState": "manual",
       "localizations": {
@@ -1354,6 +1371,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "拒否"
+          }
+        }
+      }
+    },
+    "Reconnect to the transfer's original endpoint before retrying.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reconnect to the transfer's original endpoint before retrying."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "転送元の接続先に再接続してから再試行してください。"
           }
         }
       }

@@ -179,7 +179,10 @@ implementation = [
 verification = ["rust", "macos"]
 test_ids = [
   "testCancelInProgressLargeFileUpload",
+  "testFilteredTasksUsesStableEndpointAcrossReconnectSessionIds",
   "testPollingBacksOffWhenIdleAndUsesOneSecondForPendingAndInProgress",
+  "testRetryRejectsTaskFromDifferentEndpointBeforeBridgeCall",
+  "async_retry_transfer_rejects_foreign_endpoint_and_retries_failed_task",
 ]
 
 [[feature]]

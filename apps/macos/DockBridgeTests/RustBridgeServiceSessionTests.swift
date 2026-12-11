@@ -273,7 +273,8 @@ final class RustBridgeServiceSessionTests: XCTestCase {
         let registeredSession = try XCTUnwrap(bridge.activeSession)
         let foreignSession = RemoteSession(
             profileID: UUID(),
-            endpointLabel: "foreign.example.com:22"
+            endpointLabel: "foreign.example.com:22",
+            endpoint: TransferEndpointRecord(host: "foreign.example.com", port: 22, username: "test")
         )
 
         bridge.setActiveSession(foreignSession)

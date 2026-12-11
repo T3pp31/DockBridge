@@ -35,12 +35,43 @@ pub enum TransferStatus {
     Cancelled,
 }
 
+/// Stable SSH endpoint identity associated with a transfer task.
+///
+/// Unlike a session id, this survives disconnect/reconnect and is used to
+/// prevent retrying bytes against a different server or account.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TransferEndpoint {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+}
+
+impl TransferEndpoint {
+    pub fn new(host: impl Into<String>, port: u16, username: impl Into<String>) -> Self {
+        Self {
+            host: host.into().to_lowercase(),
+            port,
+            username: username.into(),
+        }
+    }
+
+    pub fn from_session(session: &SshSession) -> Self {
+        Self::new(session.host(), session.port(), session.username())
+    }
+
+    pub fn label(&self) -> String {
+        format!("{}@{}:{}", self.username, self.host, self.port)
+    }
+}
+
 /// A queued file transfer operation.
 #[derive(Debug, Clone)]
 pub struct TransferTask {
     pub id: u64,
-    /// ID of the SSH session that enqueued this transfer.
+    /// ID of the SSH session that most recently executed this transfer.
     pub session_id: u64,
+    /// Stable endpoint that originally accepted this transfer.
+    pub endpoint: TransferEndpoint,
     pub direction: TransferDirection,
     pub local_path: PathBuf,
     pub remote_path: String,
@@ -190,6 +221,7 @@ impl TransferManager {
     pub async fn retry_transfer(
         &self,
         session: &SshSession,
+        session_id: u64,
         task_id: u64,
     ) -> Result<TransferTask, TransferError> {
         // Atomically verify the task is retryable and remove it so concurrent
@@ -197,6 +229,17 @@ impl TransferManager {
         let (task, overwrite_policy) = self
             .remove_retryable_task(task_id)
             .ok_or(TransferError::TaskNotFound { task_id })?;
+
+        let session_endpoint = TransferEndpoint::from_session(session);
+        if task.endpoint != session_endpoint {
+            let error = TransferError::EndpointMismatch {
+                task_id,
+                task_endpoint: task.endpoint.label(),
+                session_endpoint: session_endpoint.label(),
+            };
+            self.restore_removed_task(task, overwrite_policy);
+            return Err(error);
+        }
 
         // Reject the retry while the original transfer future is still
         // unwinding. `cancel_transfer` flips the task status synchronously but
@@ -221,7 +264,7 @@ impl TransferManager {
             TransferDirection::Upload => {
                 self.enqueue_upload_for_session_with_policy(
                     session,
-                    task.session_id,
+                    session_id,
                     &task.local_path,
                     &task.remote_path,
                     overwrite_policy,
@@ -231,7 +274,7 @@ impl TransferManager {
             TransferDirection::Download => {
                 self.enqueue_download_for_session_with_policy(
                     session,
-                    task.session_id,
+                    session_id,
                     &task.remote_path,
                     &task.local_path,
                     overwrite_policy,
@@ -263,13 +306,23 @@ impl TransferManager {
         }
     }
 
-    /// Returns the session id that enqueued the given task.
+    /// Returns the session id that most recently executed the given task.
     pub fn task_session_id(&self, task_id: u64) -> Option<u64> {
         self.tasks.lock().ok().and_then(|tasks| {
             tasks
                 .iter()
                 .find(|task| task.id == task_id)
                 .map(|t| t.session_id)
+        })
+    }
+
+    /// Returns the stable endpoint identity that originally accepted the task.
+    pub fn task_endpoint(&self, task_id: u64) -> Option<TransferEndpoint> {
+        self.tasks.lock().ok().and_then(|tasks| {
+            tasks
+                .iter()
+                .find(|task| task.id == task_id)
+                .map(|task| task.endpoint.clone())
         })
     }
 
@@ -602,6 +655,7 @@ impl TransferManager {
     ) -> Result<TransferTask, TransferError> {
         let task = self.make_task(
             session_id,
+            TransferEndpoint::from_session(session),
             TransferDirection::Upload,
             local_path.as_ref(),
             &remote_path.into(),
@@ -613,6 +667,7 @@ impl TransferManager {
     fn make_task(
         &self,
         session_id: u64,
+        endpoint: TransferEndpoint,
         direction: TransferDirection,
         local_path: &Path,
         remote_path: &str,
@@ -620,6 +675,7 @@ impl TransferManager {
         TransferTask {
             id: self.next_id.fetch_add(1, Ordering::Relaxed),
             session_id,
+            endpoint,
             direction,
             local_path: local_path.to_path_buf(),
             remote_path: remote_path.to_string(),
@@ -723,6 +779,7 @@ impl TransferManager {
     ) -> Result<TransferTask, TransferError> {
         let task = self.make_task(
             session_id,
+            TransferEndpoint::from_session(session),
             TransferDirection::Download,
             local_path.as_ref(),
             &remote_path.into(),
@@ -912,6 +969,7 @@ impl TransferManager {
                         .map(|remote_path| {
                             self.make_task(
                                 session_id,
+                                TransferEndpoint::from_session(session),
                                 TransferDirection::Upload,
                                 &entry.local_path,
                                 &remote_path,
@@ -952,6 +1010,7 @@ impl TransferManager {
         }
         let task = self.make_task(
             session_id,
+            TransferEndpoint::from_session(session),
             TransferDirection::Upload,
             local_path,
             &remote_path,
@@ -1128,6 +1187,7 @@ impl TransferManager {
                     .map_err(transfer_error_from_sftp)?;
                 tasks.push(self.make_task(
                     session_id,
+                    TransferEndpoint::from_session(session),
                     TransferDirection::Download,
                     &local_path,
                     &entry.remote_path,
@@ -1162,6 +1222,7 @@ impl TransferManager {
         let local_path = local_directory.join(file_name);
         let task = self.make_task(
             session_id,
+            TransferEndpoint::from_session(session),
             TransferDirection::Download,
             &local_path,
             &normalized,
@@ -1205,6 +1266,23 @@ impl TransferManager {
         }
         Ok((executed, batch))
     }
+
+    #[cfg(test)]
+    fn make_test_task(
+        &self,
+        session_id: u64,
+        direction: TransferDirection,
+        local_path: &Path,
+        remote_path: &str,
+    ) -> TransferTask {
+        self.make_task(
+            session_id,
+            TransferEndpoint::new("example.com", 22, "test"),
+            direction,
+            local_path,
+            remote_path,
+        )
+    }
 }
 
 fn transfer_error_from_sftp(error: SftpError) -> TransferError {
@@ -1236,23 +1314,27 @@ mod tests {
 
     use crate::sftp::test_server::TestSftpServer;
 
+    fn test_endpoint() -> TransferEndpoint {
+        TransferEndpoint::new("example.com", 22, "test")
+    }
+
     #[test]
     fn creates_monotonic_task_ids() {
         // Issue #839 F33: verify production make_task allocates strictly increasing unique IDs.
         let manager = TransferManager::new(&AppConfig::default());
-        let first = manager.make_task(
+        let first = manager.make_test_task(
             1,
             TransferDirection::Upload,
             Path::new("/tmp/a.txt"),
             "/remote/a.txt",
         );
-        let second = manager.make_task(
+        let second = manager.make_test_task(
             1,
             TransferDirection::Download,
             Path::new("/tmp/b.txt"),
             "/remote/b.txt",
         );
-        let third = manager.make_task(
+        let third = manager.make_test_task(
             2,
             TransferDirection::Upload,
             Path::new("/tmp/c.txt"),
@@ -1266,7 +1348,7 @@ mod tests {
     #[test]
     fn make_task_records_originating_session_id() {
         let manager = TransferManager::new(&AppConfig::default());
-        let task = manager.make_task(
+        let task = manager.make_test_task(
             42,
             TransferDirection::Upload,
             Path::new("/tmp/file.txt"),
@@ -1282,6 +1364,7 @@ mod tests {
         let task = TransferTask {
             id: 1,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Upload,
             local_path: PathBuf::from("/tmp/file.txt"),
             remote_path: "/remote/file.txt".to_string(),
@@ -1303,6 +1386,7 @@ mod tests {
         let task = TransferTask {
             id: 42,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Download,
             local_path: PathBuf::from("/tmp/file.txt"),
             remote_path: "/remote/file.txt".to_string(),
@@ -1324,6 +1408,7 @@ mod tests {
         let task = TransferTask {
             id: 7,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Upload,
             local_path: PathBuf::from("/tmp/file.txt"),
             remote_path: "/remote/file.txt".to_string(),
@@ -1383,6 +1468,7 @@ mod tests {
         let task = TransferTask {
             id: 8,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Upload,
             local_path: PathBuf::from("/tmp/file.txt"),
             remote_path: "/remote/file.txt".to_string(),
@@ -1473,6 +1559,7 @@ mod tests {
         let task = TransferTask {
             id: 23,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Upload,
             local_path: PathBuf::from("/tmp/file.txt"),
             remote_path: "/remote/file.txt".to_string(),
@@ -1508,7 +1595,7 @@ mod tests {
                     }),
                 ] {
                     let manager = TransferManager::new(&AppConfig::default());
-                    let task = manager.make_task(
+                    let task = manager.make_test_task(
                         42,
                         direction,
                         Path::new("/tmp/file.txt"),
@@ -1554,7 +1641,7 @@ mod tests {
         for direction in [TransferDirection::Upload, TransferDirection::Download] {
             for clear_completed in [false, true] {
                 let manager = TransferManager::new(&AppConfig::default());
-                let original = manager.make_task(
+                let original = manager.make_test_task(
                     42,
                     direction,
                     Path::new("/tmp/file.txt"),
@@ -1598,6 +1685,7 @@ mod tests {
         manager.insert_task(TransferTask {
             id: 24,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Upload,
             local_path: PathBuf::from("/tmp/file.txt"),
             remote_path: "/remote/file.txt".to_string(),
@@ -1620,6 +1708,7 @@ mod tests {
         let task = TransferTask {
             id: 11,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Upload,
             local_path: PathBuf::from("/tmp/file.txt"),
             remote_path: "/remote/file.txt".to_string(),
@@ -1646,6 +1735,7 @@ mod tests {
         let task = TransferTask {
             id: 12,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Upload,
             local_path: PathBuf::from("/tmp/file.txt"),
             remote_path: "/remote/file.txt".to_string(),
@@ -1677,6 +1767,7 @@ mod tests {
         manager.insert_task(TransferTask {
             id: 1,
             session_id: 10,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Upload,
             local_path: PathBuf::from("a"),
             remote_path: "/a".to_string(),
@@ -1687,6 +1778,7 @@ mod tests {
         manager.insert_task(TransferTask {
             id: 2,
             session_id: 20,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Upload,
             local_path: PathBuf::from("b"),
             remote_path: "/b".to_string(),
@@ -1715,6 +1807,7 @@ mod tests {
         manager.insert_task(TransferTask {
             id: 42,
             session_id: 7,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Upload,
             local_path: PathBuf::from("a"),
             remote_path: "/a".to_string(),
@@ -1737,6 +1830,7 @@ mod tests {
         let task = TransferTask {
             id: 14,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Upload,
             local_path: PathBuf::from("/tmp/file.txt"),
             remote_path: "/remote/file.txt".to_string(),
@@ -1784,6 +1878,7 @@ mod tests {
         let task = TransferTask {
             id: 15,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Download,
             local_path: PathBuf::from("/tmp/file.txt"),
             remote_path: "/remote/file.txt".to_string(),
@@ -1822,6 +1917,7 @@ mod tests {
         let task = TransferTask {
             id: 16,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Upload,
             local_path: PathBuf::from("/tmp/file.txt"),
             remote_path: "/remote/file.txt".to_string(),
@@ -1848,6 +1944,7 @@ mod tests {
         let task = TransferTask {
             id: 3,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Upload,
             local_path: PathBuf::from("/tmp/file.txt"),
             remote_path: "/remote/file.txt".to_string(),
@@ -1880,6 +1977,7 @@ mod tests {
         let task = TransferTask {
             id: 100,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Download,
             local_path: PathBuf::from("/tmp/file.bin"),
             remote_path: "/remote/file.bin".to_string(),
@@ -1904,6 +2002,7 @@ mod tests {
         let task = TransferTask {
             id: 101,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Upload,
             local_path: PathBuf::from("/tmp/file.bin"),
             remote_path: "/remote/file.bin".to_string(),
@@ -1928,6 +2027,7 @@ mod tests {
         let task = TransferTask {
             id: 102,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Download,
             local_path: PathBuf::from("/tmp/file.bin"),
             remote_path: "/remote/file.bin".to_string(),
@@ -1953,6 +2053,7 @@ mod tests {
         let task = TransferTask {
             id: 103,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Download,
             local_path: PathBuf::from("/tmp/file.bin"),
             remote_path: "/remote/file.bin".to_string(),
@@ -1976,6 +2077,7 @@ mod tests {
         manager.insert_task(TransferTask {
             id: 1,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Upload,
             local_path: PathBuf::from("/tmp/a.txt"),
             remote_path: "/remote/a.txt".to_string(),
@@ -1986,6 +2088,7 @@ mod tests {
         manager.insert_task(TransferTask {
             id: 2,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Download,
             local_path: PathBuf::from("/tmp/b.txt"),
             remote_path: "/remote/b.txt".to_string(),
@@ -2014,6 +2117,7 @@ mod tests {
         manager.insert_task(TransferTask {
             id: 1,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Upload,
             local_path: PathBuf::from("/tmp/a.txt"),
             remote_path: "/remote/a.txt".to_string(),
@@ -2033,7 +2137,7 @@ mod tests {
     fn prepared_batch_registration_is_atomic_with_clear_all() {
         let manager = TransferManager::new(&AppConfig::default());
         let batch = [TransferDirection::Upload, TransferDirection::Download].map(|direction| {
-            manager.make_task(42, direction, Path::new("local.txt"), "/remote.txt")
+            manager.make_test_task(42, direction, Path::new("local.txt"), "/remote.txt")
         });
 
         std::thread::scope(|scope| {
@@ -2076,7 +2180,7 @@ mod tests {
         assert!(manager.overwrite_policies.lock().unwrap().is_empty());
 
         // A new batch registered after the clear remains valid.
-        let later = manager.make_task(42, TransferDirection::Upload, Path::new("new"), "/new");
+        let later = manager.make_test_task(42, TransferDirection::Upload, Path::new("new"), "/new");
         manager.register_prepared_tasks(std::iter::once(&later), TransferOverwritePolicy::Replace);
         assert_eq!(manager.get_transfer_queue().len(), 1);
         assert_eq!(manager.get_transfer_queue()[0].id, later.id);
@@ -2086,7 +2190,8 @@ mod tests {
     #[test]
     fn prepared_registration_preserves_existing_cancellation_token() {
         let manager = TransferManager::new(&AppConfig::default());
-        let task = manager.make_task(42, TransferDirection::Upload, Path::new("local"), "/remote");
+        let task =
+            manager.make_test_task(42, TransferDirection::Upload, Path::new("local"), "/remote");
         manager.request_cancellation(task.id);
         let captured = manager.cancellation_token(task.id);
 
@@ -2212,12 +2317,13 @@ mod tests {
         let local_path = local_dir.path().join("retry-policy.txt");
         tokio::fs::write(&local_path, b"replacement").await.unwrap();
 
-        let mut task = manager.make_task(
+        let mut task = manager.make_test_task(
             1,
             TransferDirection::Upload,
             &local_path,
             "/upload/retry-policy.txt",
         );
+        task.endpoint = TransferEndpoint::from_session(&session);
         task.status = TransferStatus::Failed {
             message: "initial failure".to_string(),
         };
@@ -2226,7 +2332,7 @@ mod tests {
 
         // When: the user retries the failed task.
         let err = manager
-            .retry_transfer(&session, task_id)
+            .retry_transfer(&session, 1, task_id)
             .await
             .expect_err("retry must retain FailIfExists");
 
@@ -2256,6 +2362,7 @@ mod tests {
         let task = TransferTask {
             id: 42,
             session_id: 1,
+            endpoint: TransferEndpoint::from_session(&session),
             direction: TransferDirection::Upload,
             local_path: local_path.clone(),
             remote_path: "/upload/retry-race.txt".to_string(),
@@ -2271,7 +2378,7 @@ mod tests {
         // When: a retry is requested immediately after the cancel (mirroring
         // cancel_transfer returning synchronously while the future runs)
         let err = manager
-            .retry_transfer(&session, 42)
+            .retry_transfer(&session, 1, 42)
             .await
             .expect_err("retry while the original future is in flight must be rejected");
 
@@ -2303,6 +2410,7 @@ mod tests {
         let task = TransferTask {
             id: 43,
             session_id: 1,
+            endpoint: TransferEndpoint::from_session(&session),
             direction: TransferDirection::Upload,
             local_path: local_path.clone(),
             remote_path: "/upload/retry-ok.txt".to_string(),
@@ -2321,7 +2429,7 @@ mod tests {
 
         // When: retry is requested after the future has settled
         let retried = manager
-            .retry_transfer(&session, 43)
+            .retry_transfer(&session, 1, 43)
             .await
             .expect("retry after settle should succeed");
 
@@ -2544,9 +2652,9 @@ mod tests {
                     server.write_remote_file("/upload/second", b"second").await;
                 }
             }
-            let mut first = manager.make_task(0, direction, &first_path, "/upload/first");
+            let mut first = manager.make_test_task(0, direction, &first_path, "/upload/first");
             first.status = TransferStatus::Cancelled;
-            let second = manager.make_task(0, direction, &second_path, "/upload/second");
+            let second = manager.make_test_task(0, direction, &second_path, "/upload/second");
             manager.insert_task(first.clone());
             manager.insert_task(second.clone());
             manager.clear_completed_transfers();
@@ -2785,7 +2893,7 @@ mod tests {
         assert!(manager.is_cancelled(original_id));
 
         let retried = manager
-            .retry_transfer(&session, original_id)
+            .retry_transfer(&session, 1, original_id)
             .await
             .expect("retrying a pending cancellation must start a fresh transfer");
 
@@ -2941,7 +3049,7 @@ mod tests {
 
         // When: the failed task is retried after its future has settled.
         let retried = manager
-            .retry_transfer(&session, failed_task.id)
+            .retry_transfer(&session, 1, failed_task.id)
             .await
             .expect("retry of a finished task should succeed");
 
@@ -2949,6 +3057,92 @@ mod tests {
         assert_ne!(retried.id, failed_task.id, "retry must create a fresh task");
         assert!(matches!(retried.status, TransferStatus::Completed));
         assert!(server.remote_file_exists("/upload/retry.txt"));
+    }
+
+    #[tokio::test]
+    async fn retry_transfer_rejects_different_endpoint_without_io() {
+        // Given: a terminal upload task created for server A and a live session to server B.
+        let server_a = TestSftpServer::start().await;
+        let server_b = TestSftpServer::start().await;
+        let session_a = server_a.connect_session().await;
+        let session_b = server_b.connect_session().await;
+        let manager = TransferManager::new(&AppConfig::default());
+        let local_dir = tempfile::tempdir().unwrap();
+        let local_path = local_dir.path().join("retry-endpoint.txt");
+        tokio::fs::write(&local_path, b"must not reach server b")
+            .await
+            .unwrap();
+        let task = TransferTask {
+            id: 45,
+            session_id: 1,
+            endpoint: TransferEndpoint::from_session(&session_a),
+            direction: TransferDirection::Upload,
+            local_path,
+            remote_path: "/upload/retry-endpoint.txt".to_string(),
+            status: TransferStatus::Failed {
+                message: "initial failure".to_string(),
+            },
+            bytes_transferred: 0,
+            total_bytes: 0,
+        };
+        manager.insert_task(task);
+
+        // When: retrying that task through server B.
+        let err = manager
+            .retry_transfer(&session_b, 2, 45)
+            .await
+            .expect_err("retry through a different endpoint must be rejected");
+
+        // Then: rejection happens before any I/O and the original failed task remains inspectable.
+        assert!(
+            matches!(err, TransferError::EndpointMismatch { task_id: 45, .. }),
+            "unexpected error: {err:?}"
+        );
+        assert!(!server_b.remote_file_exists("/upload/retry-endpoint.txt"));
+        let queue = manager.get_transfer_queue();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].id, 45);
+        assert!(matches!(queue[0].status, TransferStatus::Failed { .. }));
+    }
+
+    #[tokio::test]
+    async fn retry_transfer_allows_same_endpoint_reconnect_and_records_current_session() {
+        // Given: a terminal task for a server, followed by a new session to the same endpoint.
+        let server = TestSftpServer::start().await;
+        let original_session = server.connect_session().await;
+        let manager = TransferManager::new(&AppConfig::default());
+        let local_dir = tempfile::tempdir().unwrap();
+        let local_path = local_dir.path().join("retry-reconnect.txt");
+        tokio::fs::write(&local_path, b"retry after reconnect")
+            .await
+            .unwrap();
+        let task = TransferTask {
+            id: 46,
+            session_id: 1,
+            endpoint: TransferEndpoint::from_session(&original_session),
+            direction: TransferDirection::Upload,
+            local_path,
+            remote_path: "/upload/retry-reconnect.txt".to_string(),
+            status: TransferStatus::Failed {
+                message: "initial failure".to_string(),
+            },
+            bytes_transferred: 0,
+            total_bytes: 0,
+        };
+        manager.insert_task(task);
+        drop(original_session);
+        let reconnected_session = server.connect_session().await;
+
+        // When: retrying through the same endpoint on the replacement session.
+        let retried = manager
+            .retry_transfer(&reconnected_session, 2, 46)
+            .await
+            .expect("same-endpoint reconnect must be retryable");
+
+        // Then: the new execution records the session that actually performed it.
+        assert_eq!(retried.session_id, 2);
+        assert!(matches!(retried.status, TransferStatus::Completed));
+        assert!(server.remote_file_exists("/upload/retry-reconnect.txt"));
     }
 
     #[tokio::test]
@@ -2960,6 +3154,7 @@ mod tests {
         manager.insert_task(TransferTask {
             id: 44,
             session_id: 1,
+            endpoint: test_endpoint(),
             direction: TransferDirection::Upload,
             local_path: PathBuf::from("/tmp/x.txt"),
             remote_path: "/upload/x.txt".to_string(),
@@ -2970,7 +3165,7 @@ mod tests {
 
         // When: retry is requested for a non-terminal task.
         let err = manager
-            .retry_transfer(&session, 44)
+            .retry_transfer(&session, 1, 44)
             .await
             .expect_err("retry of an in-progress task must be rejected");
 

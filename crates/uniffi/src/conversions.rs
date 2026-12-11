@@ -3,14 +3,15 @@ use std::path::PathBuf;
 use dockbridge_core::{
     inspect_private_key_algorithm as core_inspect_private_key_algorithm, AuthType, BatchResult,
     ConnectionProfile, KnownHostEntry, PrivateKeyAlgorithm, RemoteFile, SecretPassword,
-    TransferDirection, TransferOverwritePolicy, TransferStatus, TransferTask,
+    TransferDirection, TransferEndpoint, TransferOverwritePolicy, TransferStatus, TransferTask,
 };
 
 use crate::errors::{map_app_error, DockBridgeError};
 use crate::records::{
     AuthTypeRecord, BatchResultRecord, ConnectionProfileRecord, KnownHostAliasRecord,
     KnownHostEntryRecord, PrivateKeyAlgorithmRecord, RemoteFileRecord, TransferDirectionRecord,
-    TransferOverwritePolicyRecord, TransferStatusRecord, TransferTaskRecord,
+    TransferEndpointRecord, TransferOverwritePolicyRecord, TransferStatusRecord,
+    TransferTaskRecord,
 };
 use crate::SecretCredential;
 
@@ -97,10 +98,19 @@ pub(super) fn to_remote_file_record(file: RemoteFile) -> RemoteFileRecord {
     }
 }
 
+fn to_transfer_endpoint_record(endpoint: TransferEndpoint) -> TransferEndpointRecord {
+    TransferEndpointRecord {
+        host: endpoint.host,
+        port: endpoint.port,
+        username: endpoint.username,
+    }
+}
+
 pub(super) fn to_transfer_task_record(task: TransferTask) -> TransferTaskRecord {
     TransferTaskRecord {
         id: task.id,
         session_id: task.session_id,
+        endpoint: to_transfer_endpoint_record(task.endpoint),
         direction: match task.direction {
             TransferDirection::Upload => TransferDirectionRecord::Upload,
             TransferDirection::Download => TransferDirectionRecord::Download,
