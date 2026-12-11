@@ -58,6 +58,7 @@ struct TransferQueueView: View {
                 } label: {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.up")
                 }
+                .accessibilityIdentifier(AccessibilityID.transferQueueToggleButton)
                 .buttonStyle(.borderless)
                 .fixedSize()
                 .help(isExpanded ? String(localized: "Collapse transfer queue") : String(localized: "Expand transfer queue"))

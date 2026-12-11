@@ -10,7 +10,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     # DEVELOPMENT_TEAM is intentionally NOT hardcoded here; supply it per-developer
-    # via Local.xcconfig or -allowProvisioningUpdates. CI uses CODE_SIGNING_ALLOWED=NO.
+    # via Local.xcconfig or -allowProvisioningUpdates. CI uses ad-hoc signing for tests.
     MACOSX_DEPLOYMENT_TARGET: "15.0"
     SWIFT_STRICT_CONCURRENCY: complete
     # Cargo runs outside Xcode so no dependency build.rs executes with the
@@ -37,7 +37,8 @@ targets:
         PRODUCT_NAME: DockBridge
         PRODUCT_BUNDLE_IDENTIFIER: com.dockbridge.app
         INFOPLIST_FILE: DockBridge/Resources/Info.plist
-        CODE_SIGN_ENTITLEMENTS: DockBridge/Resources/DockBridge.entitlements
+        CODE_SIGN_ENTITLEMENTS: $(DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS)
+        DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS: DockBridge/Resources/DockBridge.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_EMIT_LOC_STRINGS: YES
         OTHER_LDFLAGS:
@@ -133,6 +134,19 @@ targets:
         HEADER_SEARCH_PATHS:
           - $(PROJECT_DIR)/DockBridge/Generated/Headers
         SWIFT_STRICT_CONCURRENCY: complete
+  DockBridgeUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: DockBridgeUITests
+    dependencies:
+      - target: DockBridge
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dockbridge.appUITests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: DockBridge
+        SWIFT_STRICT_CONCURRENCY: complete
 
 schemes:
   DockBridge:
@@ -146,3 +160,5 @@ schemes:
       targets:
         - name: DockBridgeTests
           parallelizable: true
+        - name: DockBridgeUITests
+          parallelizable: false

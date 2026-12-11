@@ -14,6 +14,7 @@ struct RemotePaneView: View {
                     .foregroundStyle(.secondary)
                 TextField(String(localized: "Filter files"), text: $viewModel.remoteFilter)
                     .textFieldStyle(.plain)
+                    .accessibilityIdentifier(AccessibilityID.remotePaneFilterField)
                 if !viewModel.remoteFilter.isEmpty {
                     Button {
                         viewModel.remoteFilter = ""
@@ -109,6 +110,7 @@ struct RemotePaneView: View {
                     String(localized: "Not connected to a remote host"),
                     systemImage: "network.slash",
                     description: Text(String(localized: "Select a connection profile and press Connect."))
+                        .accessibilityIdentifier(AccessibilityID.remoteDisconnectedState)
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }

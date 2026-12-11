@@ -46,15 +46,16 @@ class VerifyCliTests(unittest.TestCase):
         failures = [r for r in results if r.status != "pass"]
         self.assertEqual(failures, [], f"unexpected fast guard failures: {failures}")
 
-    def test_xcodebuild_test_command_disables_signing(self) -> None:
+    def test_xcodebuild_test_command_uses_ad_hoc_signing(self) -> None:
         command = MODULE.xcodebuild_test_command("xcodebuild")
         self.assertEqual(
-            command[-4:],
+            command[-5:],
             [
                 "CODE_SIGN_IDENTITY=-",
-                "CODE_SIGNING_REQUIRED=NO",
-                "CODE_SIGNING_ALLOWED=NO",
+                "CODE_SIGNING_REQUIRED=YES",
+                "CODE_SIGNING_ALLOWED=YES",
                 "DEVELOPMENT_TEAM=",
+                "DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS=TestSupport/DockBridgeTest.entitlements",
             ],
         )
 

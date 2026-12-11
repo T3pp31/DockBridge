@@ -54,6 +54,26 @@ Clean the Xcode build folder (Product → Clean Build Folder), then rebuild. If 
 
 Regenerate bindings and rebuild the static library with the command above, confirm Xcode links `target/debug/libdockbridge_uniffi.a` in Debug or `target/release/libdockbridge_uniffi.a` in Release (via `-force_load`), clean, and rebuild.
 
+
+## Run UI E2E tests
+
+Build the Rust artifacts first, then run the `DockBridge` scheme. The scheme includes both `DockBridgeTests` and the UI-level `DockBridgeUITests` XCUITest bundle:
+
+```bash
+xcodebuild \
+  -project apps/macos/DockBridge.xcodeproj \
+  -scheme DockBridge \
+  -destination 'platform=macOS' \
+  test \
+  CODE_SIGN_IDENTITY=- \
+  CODE_SIGNING_REQUIRED=YES \
+  CODE_SIGNING_ALLOWED=YES \
+  DEVELOPMENT_TEAM= \
+  DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS=TestSupport/DockBridgeTest.entitlements
+```
+
+The DEBUG-only UI test harness isolates Application Support state in `DockBridgeUITest`, uses in-memory `UserDefaults`, resets only that disposable state on launch, and disables launch update checks. It does not read or overwrite the developer's normal profiles, settings, known-hosts store, or Keychain. Tests refer to `AccessibilityID` values instead of localized display text. `TestSupport/DockBridgeTest.entitlements` keeps the sandbox but omits the restricted keychain access group that ad-hoc signatures cannot use; the production entitlements are unchanged.
+
 ## Verify transfer cancel (Issue #3)
 
 ### Automated (recommended)

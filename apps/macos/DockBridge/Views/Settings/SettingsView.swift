@@ -183,11 +183,13 @@ struct SettingsView: View {
             Button(String(localized: "Cancel"), role: .cancel) {
                 dismiss()
             }
+            .accessibilityIdentifier(AccessibilityID.settingsCancelButton)
             .keyboardShortcut(.cancelAction)
             Button(String(localized: "Save")) {
                 onSave(config)
                 dismiss()
             }
+            .accessibilityIdentifier(AccessibilityID.settingsSaveButton)
             .keyboardShortcut(.defaultAction)
         }
         .padding(.horizontal)

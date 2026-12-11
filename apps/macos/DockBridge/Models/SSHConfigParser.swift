@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// A parsed `~/.ssh/config` Host block.
@@ -395,6 +396,14 @@ enum SSHConfigParser {
         value.contains("%") || value.contains("${")
     }
 
+    private static let userLookupLock = NSLock()
+
+    private static func userExists(_ username: String) -> Bool {
+        userLookupLock.lock()
+        defer { userLookupLock.unlock() }
+        return username.withCString { getpwnam($0) != nil }
+    }
+
     /// Expands `~`, `~/…`, and `~user/…`. Unknown users are not retained as
     /// unresolved paths because they cannot be opened reliably by DockBridge.
     private static func expandTilde(_ path: String) -> String? {
@@ -407,7 +416,8 @@ enum SSHConfigParser {
         if username.isEmpty {
             homePath = FileManager.default.homeDirectoryForCurrentUser.path
         } else {
-            guard let homeURL = FileManager.default.homeDirectory(forUser: username) else {
+            guard userExists(username),
+                  let homeURL = FileManager.default.homeDirectory(forUser: username) else {
                 return nil
             }
             homePath = homeURL.path

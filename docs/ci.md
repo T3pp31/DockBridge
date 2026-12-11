@@ -57,7 +57,20 @@
 | 正常時（ユニットテストのみ） | 約 2 分未満 |
 | ビルド込みの macOS ジョブ全体 | 約 13 分 |
 
-Docker / SSH を使用する E2E テスト（`ManualTestPlanVerificationTests` など）は、CI ランナーに Docker がないため `XCTSkip` によりスキップされます。CI で実際に実行されるのはユニットテストのみです。
+Docker / SSH を使用する E2E テスト（`ManualTestPlanVerificationTests` など）は、CI ランナーに Docker がないため `XCTSkip` によりスキップされます。一方、`DockBridgeUITests` の XCUITest smoke suite は Docker に依存せず、macOS アプリを実際に起動して CI で実行されます。
+
+
+## UI レベル E2E（XCUITest）
+
+`DockBridgeUITests` は macOS アプリを実際に起動する UI レベル E2E です。表示文字列ではなく `AccessibilityID` の安定識別子を参照し、起動直後のペイン表示、接続フォームの必須入力バリデーション、設定シートの開閉を smoke test します。
+
+UI テストの起動引数は次の副作用を遮断します。
+
+- `-uiTestDataRoot YES`: Application Support を `DockBridgeUITest` へ分離
+- `-uiTestResetState YES`: 起動ごとにその分離済みデータだけを削除
+- `-uiTestDisableUpdateCheck YES`: 更新確認のネットワークアクセスを停止
+
+設定値は DEBUG 専用ハーネス内の in-memory `UserDefaults` に切り替わるため、開発者の通常設定・接続プロファイル・known_hosts・Keychain を読み書きしません。GitHub Actions では `CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=-` の ad-hoc signing で実行します。ad-hoc signature では restricted entitlement の `keychain-access-groups` を起動時に検証できないため、テスト時だけ `TestSupport/DockBridgeTest.entitlements`（Sandbox / network / bookmark は維持、Keychain group のみ除外）へ差し替えます。製品版の entitlements は変更しません。
 
 ## リトライ判定
 
@@ -103,7 +116,7 @@ Docker / SSH を使用する E2E テスト（`ManualTestPlanVerificationTests` �
 | `cargo test --workspace --all-targets` | はい（Linux `rust`・macOS `macos`） | `dockbridge-core` / `dockbridge-cli` / `dockbridge-uniffi` の単体・結合テスト（インプロセス SFTP サーバ含む） | `#[ignore]` 付き実 OpenSSH `sftp-server` 検証・ベンチマーク・`root` 専用テストは別途実行 |
 | `cargo test -p bssh-russh-sftp --lib` | はい（Linux `rust`） | ベンダー済み `bssh-russh-sftp` フォークの SFTP サーバ回帰テスト（プロトコル/転送/エラー変換） | なし |
 | `cargo test -p dockbridge-cli --features disable-cli-password` | はい（Linux `rust`） | ハードニング済み CLI 構成（`--password-stdin` 等、平文 `--password` 禁止）のテスト | なし |
-| `xcodebuild ... test-without-building` + `Verify macOS test result counts` | はい（macOS `macos`・unsigned） | Swift ユニットテスト・ViewModel/Bridge/ファイルドロップ結合テスト、および `scripts/verify-macos-test-results.py` による `failedTests == 0` / `expectedFailures == 0` / 最低合格件数（`DEFAULT_MIN_PASSED_TESTS`）/ `ALLOWED_SKIPPED_TESTS` 外の `XCTSkip` 0 件保証 | Docker SFTP E2E（`ManualTestPlanVerificationTests` / `FileDropAcceptanceTests`）・署名済みアプリ Keychain・大文字小文字区別 FS テストは `ALLOWED_SKIPPED_TESTS` で明示的に分離 |
+| `xcodebuild ... test-without-building` + `Verify macOS test result counts` | はい（macOS `macos`・ad-hoc signed） | Swift ユニットテスト・ViewModel/Bridge/ファイルドロップ結合テスト・`DockBridgeUITests` の UI レベル XCUITest smoke suite、および `scripts/verify-macos-test-results.py` による `failedTests == 0` / `expectedFailures == 0` / 最低合格件数（`DEFAULT_MIN_PASSED_TESTS`）/ `ALLOWED_SKIPPED_TESTS` 外の `XCTSkip` 0 件保証 | Docker SFTP E2E（`ManualTestPlanVerificationTests` / `FileDropAcceptanceTests`）・署名済みアプリ Keychain・大文字小文字区別 FS テストは `ALLOWED_SKIPPED_TESTS` で明示的に分離 |
 | `scripts/test-*.py`・`scripts/test-website-download.cjs`・`shellcheck -x scripts/*.sh` | はい（Linux `rust` / `website`、一部 macOS） | 検証スクリプト群の判定契約・失敗伝播・xcresult 集計・設定リーダ・ローカライズ整合性 | 実 Docker コンテナ・実 Accessibility/UI・実 `pfctl` によるオフライン検証は手動スクリプト実行時のみ |
 
 ## 関連する GitHub Issue

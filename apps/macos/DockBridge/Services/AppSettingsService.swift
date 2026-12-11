@@ -5,7 +5,13 @@ enum DockBridgePaths {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support", isDirectory: true)
-        let directory = base.appendingPathComponent("DockBridge", isDirectory: true)
+        #if DEBUG
+            let directory = UITestHarness.usesIsolatedDataRoot
+                ? UITestHarness.isolatedAppSupportDirectory
+                : base.appendingPathComponent("DockBridge", isDirectory: true)
+        #else
+            let directory = base.appendingPathComponent("DockBridge", isDirectory: true)
+        #endif
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }
@@ -63,7 +69,16 @@ private func loadOptionalPositiveTimeout(_ value: Int?, defaultValue: UInt64?) -
 }
 
 final class AppSettingsService: @unchecked Sendable {
-    static let shared = AppSettingsService()
+    static let shared = AppSettingsService(defaults: defaultUserDefaults())
+
+    private static func defaultUserDefaults() -> UserDefaults {
+        #if DEBUG
+            if UITestHarness.usesIsolatedDataRoot {
+                return UITestHarness.makeUserDefaults()
+            }
+        #endif
+        return .standard
+    }
 
     private let defaults: UserDefaults
     private let bookmarkService: SecurityScopedBookmarkService

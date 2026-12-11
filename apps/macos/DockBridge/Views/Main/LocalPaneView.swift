@@ -15,6 +15,7 @@ struct LocalPaneView: View {
                     .foregroundStyle(.secondary)
                 TextField(String(localized: "Filter files"), text: $viewModel.localFilter)
                     .textFieldStyle(.plain)
+                    .accessibilityIdentifier(AccessibilityID.localPaneFilterField)
                 if !viewModel.localFilter.isEmpty {
                     Button {
                         viewModel.localFilter = ""

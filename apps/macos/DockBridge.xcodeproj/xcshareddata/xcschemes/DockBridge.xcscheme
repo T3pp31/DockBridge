@@ -50,6 +50,17 @@
                ReferencedContainer = "container:DockBridge.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "73D5651C19E1B7A7EB9E94D8"
+               BuildableName = "DockBridgeUITests.xctest"
+               BlueprintName = "DockBridgeUITests"
+               ReferencedContainer = "container:DockBridge.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
       <CommandLineArguments>
       </CommandLineArguments>

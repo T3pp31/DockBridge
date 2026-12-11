@@ -21,11 +21,11 @@ inputs:
   code_sign_required:
     description: CODE_SIGNING_REQUIRED build setting
     required: false
-    default: "NO"
+    default: "YES"
   code_sign_allowed:
     description: CODE_SIGNING_ALLOWED build setting
     required: false
-    default: "NO"
+    default: "YES"
   development_team:
     description: DEVELOPMENT_TEAM build setting
     required: false
@@ -67,7 +67,8 @@ runs:
           CODE_SIGN_IDENTITY="$XCODEBUILD_CODE_SIGN_IDENTITY" \
           CODE_SIGNING_REQUIRED="$XCODEBUILD_CODE_SIGNING_REQUIRED" \
           CODE_SIGNING_ALLOWED="$XCODEBUILD_CODE_SIGNING_ALLOWED" \
-          DEVELOPMENT_TEAM="$XCODEBUILD_DEVELOPMENT_TEAM"
+          DEVELOPMENT_TEAM="$XCODEBUILD_DEVELOPMENT_TEAM" \
+          DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS=TestSupport/DockBridgeTest.entitlements
 
     - name: Test macOS app
       shell: bash
@@ -106,7 +107,7 @@ runs:
       # loaded runners a wide margin over the ~2 min normal suite (run
       # 34231056581 failed a unit test at exactly 120 s under load). The
       # Docker/SSH E2E tests are skipped on CI via XCTSkip, so this limit
-      # only guards genuinely hung unit tests; the 300 s value stays well
+      # only guards genuinely hung unit/UI tests; the 300 s value stays well
       # under the 420 s watchdog so the watchdog still distinguishes a stall.
       run: |
         set -u -o pipefail
@@ -144,7 +145,8 @@ runs:
             CODE_SIGN_IDENTITY="$XCODEBUILD_CODE_SIGN_IDENTITY" \
             CODE_SIGNING_REQUIRED="$XCODEBUILD_CODE_SIGNING_REQUIRED" \
             CODE_SIGNING_ALLOWED="$XCODEBUILD_CODE_SIGNING_ALLOWED" \
-            DEVELOPMENT_TEAM="$XCODEBUILD_DEVELOPMENT_TEAM" 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
+            DEVELOPMENT_TEAM="$XCODEBUILD_DEVELOPMENT_TEAM" \
+            DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS=TestSupport/DockBridgeTest.entitlements 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
           echo "::endgroup::"
           if [ "$rc" -eq 0 ]; then
             exit 0
