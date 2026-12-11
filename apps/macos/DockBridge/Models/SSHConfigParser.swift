@@ -89,15 +89,20 @@ enum SSHConfigParser {
 
         return aliases.compactMap { alias in
             var candidates = [SSHConfigHost(alias: alias.original)]
+            let aliasBytes = Array(alias.normalized.utf8)
+            let exactIndices = exactBlockIndicesByAlias[alias.normalized, default: []]
             // Candidate blocks are the global block, blocks whose header names
             // the alias exactly, and wildcard/negated blocks that may match it.
             let candidateIndices = mergedBlockIndices(
                 defaultBlockIndices,
-                exactBlockIndicesByAlias[alias.normalized, default: []],
+                exactIndices,
                 wildcardBlockIndices
             )
+            let exactIndexSet = Set(exactIndices)
             for blockIndex in candidateIndices {
-                guard blockApplies(blocks[blockIndex].patterns, to: alias.normalized) else { continue }
+                let applies = exactIndexSet.contains(blockIndex)
+                    || blockApplies(blocks[blockIndex].patterns, aliasBytes: aliasBytes)
+                guard applies else { continue }
                 var valid = true
                 for directive in blocks[blockIndex].directives {
                     apply(directive: directive, to: &candidates, currentBlockIsValid: &valid)
@@ -129,6 +134,7 @@ enum SSHConfigParser {
     private struct HostPattern {
         let negated: Bool
         let pattern: String
+        let bytes: [UInt8]
 
         /// OpenSSH lowercases the target host name but compares Host patterns
         /// case-sensitively. Plain positive aliases keep the existing
@@ -144,6 +150,7 @@ enum SSHConfigParser {
             } else {
                 pattern = raw.lowercased()
             }
+            bytes = Array(pattern.utf8)
         }
 
         var isWildcard: Bool { HostPattern.containsWildcard(pattern) }
@@ -152,8 +159,8 @@ enum SSHConfigParser {
             value.contains("*") || value.contains("?")
         }
 
-        func matches(_ alias: String) -> Bool {
-            wildcardMatches(pattern: pattern, alias: alias)
+        func matches(aliasBytes: [UInt8]) -> Bool {
+            wildcardMatches(pattern: bytes, alias: aliasBytes)
         }
     }
 
@@ -162,12 +169,16 @@ enum SSHConfigParser {
     /// pattern matches and no negated pattern matches. Blocks with no positive
     /// pattern (Match) never apply.
     private static func blockApplies(_ patterns: [HostPattern]?, to alias: String) -> Bool {
+        blockApplies(patterns, aliasBytes: Array(alias.utf8))
+    }
+
+    private static func blockApplies(_ patterns: [HostPattern]?, aliasBytes: [UInt8]) -> Bool {
         guard let patterns else { return true }
         var matchedPositive = false
         for pattern in patterns {
             if pattern.negated {
-                if pattern.matches(alias) { return false }
-            } else if pattern.matches(alias) {
+                if pattern.matches(aliasBytes: aliasBytes) { return false }
+            } else if pattern.matches(aliasBytes: aliasBytes) {
                 matchedPositive = true
             }
         }
@@ -176,9 +187,7 @@ enum SSHConfigParser {
 
     /// Matches an OpenSSH host pattern (`*` and `?` wildcards) against an alias.
     /// Like OpenSSH, matching is done on UTF-8 bytes, so `?` matches one byte.
-    private static func wildcardMatches(pattern: String, alias: String) -> Bool {
-        let pattern = Array(pattern.utf8)
-        let alias = Array(alias.utf8)
+    private static func wildcardMatches(pattern: [UInt8], alias: [UInt8]) -> Bool {
         let star = UInt8(ascii: "*")
         let question = UInt8(ascii: "?")
         var patternIndex = 0
