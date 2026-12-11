@@ -8,11 +8,13 @@ import Quartz
 final class QuickLookPresenter: NSResponder, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     static let shared = QuickLookPresenter()
 
-    /// AppKit entry points, injectable so the fallback and panel-update paths
-    /// can be tested without a real panel or launching apps.
+    /// AppKit entry points and file-classification rules, injectable so the
+    /// fallback and panel-update paths can be tested without a real panel or Finder.
     struct Dependencies {
         var previewPanel: () -> QLPreviewPanel? = { QLPreviewPanel.shared() }
-        var openFile: (URL) -> Void = { SystemWorkspaceService.open($0) }
+        /// Fallback-only guard: reveal files in Finder instead of opening them,
+        /// because a file's default app may execute it.
+        var revealFiles: ([URL]) -> Void = { SystemWorkspaceService.revealInFinder($0) }
         /// Preview rule, not a plain existence check: only existing regular
         /// files are previewable; directories are excluded.
         var isPreviewableFile: (URL) -> Bool = { url in
@@ -65,8 +67,8 @@ final class QuickLookPresenter: NSResponder, QLPreviewPanelDataSource, QLPreview
               let contentView = window.contentView,
               let panel = dependencies.previewPanel()
         else {
-            // Responder-chain insertion failed; fall back to opening in the default app.
-            fileURLs.forEach(dependencies.openFile)
+            // SECURITY: Never fallback-open files; their default app may run them (issue #1495).
+            dependencies.revealFiles(fileURLs)
             return
         }
 

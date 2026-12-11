@@ -1603,9 +1603,9 @@ final class QuickLookPresenterTests: XCTestCase {
         XCTAssertTrue(host === panel)
     }
 
-    func testPreviewFallsBackToOpeningFilesWhenPanelIsUnavailable() {
-        // Given: a usable host window, no panel, and a recording opener
-        var opened: [URL] = []
+    func testPreviewFallsBackToRevealingFilesWhenPanelIsUnavailable() {
+        // Given: a usable host window, no panel, and a recording Finder reveal
+        var revealed: [[URL]] = []
         var panelRequested = false
         let window = makeWindow()
         XCTAssertNotNil(window.contentView)
@@ -1614,7 +1614,7 @@ final class QuickLookPresenterTests: XCTestCase {
                 panelRequested = true
                 return nil
             },
-            openFile: { opened.append($0) },
+            revealFiles: { revealed.append($0) },
             isPreviewableFile: { _ in true },
             hostWindow: { window }
         ))
@@ -1626,48 +1626,48 @@ final class QuickLookPresenterTests: XCTestCase {
         // When: previewing
         presenter.preview(urls: urls)
 
-        // Then: the panel lookup ran, failed, and every valid file is opened by the fallback
+        // Then: the panel lookup ran, failed, and every valid file is revealed by the fallback
         XCTAssertTrue(panelRequested)
-        XCTAssertEqual(opened, urls)
+        XCTAssertEqual(revealed, [urls])
         XCTAssertFalse(window.contentView?.nextResponder === presenter)
         XCTAssertEqual(presenter.numberOfPreviewItems(in: nil), urls.count)
     }
 
-    func testPreviewOpensOnlyExistingRegularFiles() {
-        var opened: [URL] = []
+    func testPreviewRevealsOnlyExistingRegularFiles() {
+        var revealed: [[URL]] = []
         let existing = URL(fileURLWithPath: "/tmp/keep.txt")
         let missing = URL(fileURLWithPath: "/tmp/missing.txt")
         let presenter = QuickLookPresenter(dependencies: .init(
             previewPanel: { nil },
-            openFile: { opened.append($0) },
+            revealFiles: { revealed.append($0) },
             isPreviewableFile: { $0 == existing },
             hostWindow: { nil }
         ))
 
         presenter.preview(urls: [existing, missing])
 
-        XCTAssertEqual(opened, [existing])
+        XCTAssertEqual(revealed, [[existing]])
         XCTAssertEqual(presenter.numberOfPreviewItems(in: nil), 1)
     }
 
     func testPreviewDoesNothingWhenNoFileIsPreviewable() {
         // Given: a presenter that already previews one file
-        var opened: [URL] = []
+        var revealed: [[URL]] = []
         let valid = URL(fileURLWithPath: "/tmp/a.txt")
         let presenter = QuickLookPresenter(dependencies: .init(
             previewPanel: { nil },
-            openFile: { opened.append($0) },
+            revealFiles: { revealed.append($0) },
             isPreviewableFile: { $0 == valid },
             hostWindow: { nil }
         ))
         presenter.preview(urls: [valid])
-        XCTAssertEqual(opened, [valid])
+        XCTAssertEqual(revealed, [[valid]])
 
         // When: previewing only unpreviewable paths
         presenter.preview(urls: [URL(fileURLWithPath: "/tmp/dir")])
 
-        // Then: nothing is opened and the previous preview items are kept
-        XCTAssertEqual(opened, [valid])
+        // Then: nothing more is revealed and the previous preview items are kept
+        XCTAssertEqual(revealed, [[valid]])
         XCTAssertEqual(presenter.numberOfPreviewItems(in: nil), 1)
     }
 
@@ -1676,7 +1676,7 @@ final class QuickLookPresenterTests: XCTestCase {
         let second = URL(fileURLWithPath: "/tmp/b.txt")
         let presenter = QuickLookPresenter(dependencies: .init(
             previewPanel: { nil },
-            openFile: { _ in },
+            revealFiles: { _ in },
             isPreviewableFile: { _ in true },
             hostWindow: { nil }
         ))
@@ -1685,6 +1685,48 @@ final class QuickLookPresenterTests: XCTestCase {
         XCTAssertEqual(presenter.previewPanel(nil, previewItemAt: 0) as? URL, first)
         XCTAssertEqual(presenter.previewPanel(nil, previewItemAt: 1) as? URL, second)
         XCTAssertNil(presenter.previewPanel(nil, previewItemAt: 2))
+    }
+
+    func testPreviewFallbackRevealsExecutableFilesWithoutOpeningThem() {
+        var revealed: [[URL]] = []
+        let textFile = URL(fileURLWithPath: "/tmp/readme.txt")
+        let commandFile = URL(fileURLWithPath: "/tmp/install.command")
+        let presenter = QuickLookPresenter(dependencies: .init(
+            previewPanel: { nil },
+            revealFiles: { revealed.append($0) },
+            isPreviewableFile: { _ in true },
+            hostWindow: { nil }
+        ))
+
+        presenter.preview(urls: [textFile, commandFile])
+
+        XCTAssertEqual(revealed, [[textFile, commandFile]])
+    }
+
+    func testDefaultFallbackRevealsExecutableFilesInFinder() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("quicklook-executable-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let textFile = root.appendingPathComponent("notes.txt")
+        let commandFile = root.appendingPathComponent("INSTALL.COMMAND")
+        let toolFile = root.appendingPathComponent("install.tool")
+        let executableFile = root.appendingPathComponent("run")
+        let files = [textFile, commandFile, toolFile, executableFile]
+        for file in files {
+            try Data("echo test".utf8).write(to: file)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executableFile.path)
+        var revealed: [[URL]] = []
+        let presenter = QuickLookPresenter(dependencies: .init(
+            previewPanel: { nil },
+            revealFiles: { revealed.append($0) },
+            hostWindow: { nil }
+        ))
+
+        presenter.preview(urls: files)
+
+        XCTAssertEqual(revealed, [files])
     }
 
     func testDefaultPreviewRuleExcludesDirectoriesAndMissingFiles() throws {
@@ -1696,18 +1738,18 @@ final class QuickLookPresenterTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try Data("x".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: root) }
-        var opened: [URL] = []
+        var revealed: [[URL]] = []
         let presenter = QuickLookPresenter(dependencies: .init(
             previewPanel: { nil },
-            openFile: { opened.append($0) },
+            revealFiles: { revealed.append($0) },
             hostWindow: { nil }
         ))
 
         // When: previewing a directory, a missing path, and a file
         presenter.preview(urls: [directory, root.appendingPathComponent("missing.txt"), file])
 
-        // Then: only the regular file is opened
-        XCTAssertEqual(opened, [file])
+        // Then: only the regular file is revealed
+        XCTAssertEqual(revealed, [[file]])
     }
 
     private func makeWindow(isVisible: Bool = true) -> QuickLookHostTestWindow {

@@ -284,7 +284,6 @@
     "Reserved indicator slot keeps row alignment stable while a",
     "Resolve only the parent: a symlink entry must not be treated as its target.",
     "Resolve the destination ONCE, before the transfer. `nil` means the",
-    "Responder-chain insertion failed; fall back to opening in the default app.",
     "Restore the selection from before a failed connection if it is still open.",
     "Restore the task so a later retry (after the future unwinds)",
     "Reuse a leftover deterministic local partial from a previous",
