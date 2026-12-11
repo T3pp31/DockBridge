@@ -626,6 +626,25 @@ final class ProfileTrustStoreTests: XCTestCase {
         }
     }
 
+    func testDetectEndpointChangesRejectsBrokenSymlinkedStoreFile() throws {
+        let profile = ConnectionProfile(
+            name: "Test",
+            host: "example.com",
+            username: "user"
+        )
+        try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+        let trustURL = baseDirectory.appendingPathComponent("trusted_endpoints.json", isDirectory: false)
+        let missingTargetURL = baseDirectory.appendingPathComponent("missing-target.json", isDirectory: false)
+        try FileManager.default.createSymbolicLink(at: trustURL, withDestinationURL: missingTargetURL)
+
+        XCTAssertThrowsError(try trustStore.detectEndpointChanges(in: [profile])) { error in
+            guard case ProfileTrustStoreError.readFailed(let message) = error else {
+                return XCTFail("Expected readFailed, got \(error)")
+            }
+            XCTAssertEqual(message, String(localized: "Refusing to follow symbolic link."))
+        }
+    }
+
     func testLoadTrustedEndpointsDoesNotChangeSymlinkTargetPermissions() throws {
         // Given: the store path replaced by a symlink to a permissive file
         let profile = ConnectionProfile(

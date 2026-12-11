@@ -76,6 +76,42 @@ final class ProfileEncryptionServiceTests: XCTestCase {
         XCTAssertEqual(try service.decrypt(envelope), [profile])
     }
 
+    func testEncryptPreservesKeyReadDenied() throws {
+        let profile = StoredConnectionProfile(
+            from: ConnectionProfile(name: "Encrypt retry", host: "example.com", username: "user")
+        )
+        let statuses: [OSStatus] = [
+            errSecAuthFailed, errSecInteractionNotAllowed, errSecMissingEntitlement, errSecNotAvailable,
+        ]
+
+        for status in statuses {
+            let deniedService = ProfileEncryptionService(
+                keychain: ReadDeniedProfileEncryptionKeyStore(status: status)
+            )
+            let message = KeychainServiceError.keyReadDenied(status).localizedDescription
+            XCTAssertThrowsError(try deniedService.encrypt([profile])) { error in
+                XCTAssertEqual(error as? ProfileEncryptionError, .keyReadDenied(message))
+                XCTAssertEqual(error.localizedDescription, message)
+            }
+        }
+    }
+
+    func testEncryptMapsNonDeniedKeychainErrorsToEncryptionFailed() throws {
+        let profile = StoredConnectionProfile(
+            from: ConnectionProfile(name: "Boundary", host: "example.com", username: "user")
+        )
+        let failingService = ProfileEncryptionService(
+            keychain: UnexpectedStatusProfileEncryptionKeyStore(status: errSecParam)
+        )
+
+        XCTAssertThrowsError(try failingService.encrypt([profile])) { error in
+            guard case .encryptionFailed = error as? ProfileEncryptionError else {
+                XCTFail("Expected encryptionFailed, got: \(error)")
+                return
+            }
+        }
+    }
+
     func testDecryptRejectsUnsupportedFormat() throws {
         let badJSON = """
         {"format":"unsupported","payload":"dGVzdA=="}
@@ -118,6 +154,18 @@ struct ReadDeniedProfileEncryptionKeyStore: ProfileEncryptionKeyStoring {
     func saveKeyData(_ data: Data, account: String) throws {
         XCTFail("Reading profiles must not replace an inaccessible master key")
         throw KeychainServiceError.keyReadDenied(status)
+    }
+}
+
+struct UnexpectedStatusProfileEncryptionKeyStore: ProfileEncryptionKeyStoring {
+    let status: OSStatus
+
+    func loadKeyData(account: String) throws -> Data? {
+        throw KeychainServiceError.unexpectedStatus(status)
+    }
+
+    func saveKeyData(_ data: Data, account: String) throws {
+        throw KeychainServiceError.unexpectedStatus(status)
     }
 }
 

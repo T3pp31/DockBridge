@@ -105,12 +105,18 @@ struct TransferQueueView: View {
                 Text((task.remotePath as NSString).lastPathComponent)
                     .help(task.remotePath)
             }
+            TableColumn(String(localized: "Endpoint")) { task in
+                Text(endpointLabel(for: task))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help(endpointLabel(for: task))
+            }
             TableColumn(String(localized: "Status")) { task in
                 statusView(for: task)
             }
             TableColumn("") { task in
                 HStack(spacing: 6) {
-                    if canRetry(task: task) {
+                    if viewModel.canRetry(task: task) {
                         Button {
                             Task { await viewModel.retry(task: task) }
                         } label: {
@@ -211,12 +217,7 @@ struct TransferQueueView: View {
         }
     }
 
-    private func canRetry(task: TransferTaskRecord) -> Bool {
-        switch task.status {
-        case .failed, .cancelled:
-            return true
-        case .pending, .inProgress, .completed:
-            return false
-        }
+    private func endpointLabel(for task: TransferTaskRecord) -> String {
+        "\(task.endpoint.username)@\(task.endpoint.host):\(task.endpoint.port.portLabel)"
     }
 }

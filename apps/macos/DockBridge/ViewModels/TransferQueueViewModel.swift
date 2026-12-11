@@ -40,15 +40,15 @@ final class TransferQueueViewModel: ObservableObject {
     var sessionId: UInt64? {
         didSet {
             guard sessionId != oldValue else { return }
-            // Never leave tasks from the previously selected session visible
-            // while waiting for the next poll.
-            tasks = []
-            previousTasks = nil
-            notifiedTaskIDs.removeAll()
-            progressSamples.removeAll()
-            transferSpeeds.removeAll()
-            refreshGeneration &+= 1
-            updateDockBadge(tasks: [])
+            resetTaskSnapshot()
+        }
+    }
+    /// Stable endpoint owned by this queue's session. Unlike `activeEndpoint`,
+    /// this is queue-local scope and can survive an ephemeral Rust session-id change.
+    var scopeEndpoint: TransferEndpointRecord? {
+        didSet {
+            guard scopeEndpoint != oldValue else { return }
+            resetTaskSnapshot()
         }
     }
     private let settings: AppSettingsService
@@ -86,11 +86,34 @@ final class TransferQueueViewModel: ObservableObject {
         self.notificationPoster = postNotification
     }
 
-    /// Returns tasks filtered to this queue's session (or all when nil).
-    /// Internal so the session-scoping behavior can be unit-tested.
+    /// Returns tasks filtered to this queue's endpoint or session (or all when neither is set).
+    /// Endpoint filtering survives reconnects, unlike ephemeral Rust session IDs.
     func filteredTasks(from fetched: [TransferTaskRecord]) -> [TransferTaskRecord] {
+        if let scopeEndpoint {
+            return fetched.filter { $0.endpoint == scopeEndpoint }
+        }
         guard let sessionId else { return fetched }
         return fetched.filter { $0.sessionId == sessionId }
+    }
+
+    private func resetTaskSnapshot() {
+        // INVARIANT: Never leave tasks from the previously selected scope visible while waiting for the next poll.
+        tasks = []
+        previousTasks = nil
+        notifiedTaskIDs.removeAll()
+        progressSamples.removeAll()
+        transferSpeeds.removeAll()
+        refreshGeneration &+= 1
+        updateDockBadge(tasks: [])
+    }
+
+    func canRetry(task: TransferTaskRecord) -> Bool {
+        switch task.status {
+        case .failed, .cancelled:
+            return bridge.isConnected && bridge.activeEndpoint == task.endpoint
+        case .pending, .inProgress, .completed:
+            return false
+        }
     }
 
     func startPolling() {
@@ -197,6 +220,10 @@ final class TransferQueueViewModel: ObservableObject {
     }
 
     func retry(task: TransferTaskRecord) async {
+        guard canRetry(task: task) else {
+            errorMessage = String(localized: "Reconnect to the transfer's original endpoint before retrying.")
+            return
+        }
         do {
             try await bridge.retryTransfer(taskId: task.id)
             await refresh()

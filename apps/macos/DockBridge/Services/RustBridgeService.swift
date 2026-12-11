@@ -503,6 +503,10 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         ]
     }
 
+    var activeEndpoint: TransferEndpointRecord? {
+        activeSession?.endpoint
+    }
+
     /// Active-session operations use this path so connection-loss state stays
     /// consistent. Client-wide and session-lifecycle operations that cannot
     /// resolve an active session use `rustBridgeActor` directly.
@@ -564,7 +568,12 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         let previousActiveSessionID = activeSessionID
         let session = RemoteSession(
             profileID: profile.id,
-            endpointLabel: profile.endpointLabel
+            endpointLabel: profile.endpointLabel,
+            endpoint: TransferEndpointRecord(
+                host: profile.host.lowercased(),
+                port: profile.port,
+                username: profile.username
+            )
         )
         sessions[session.id] = session
         sessionOrder.append(session.id)
@@ -587,6 +596,7 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
 
             let newSessionId = try await client.connect(profile: record)
             newSessionIdForCatch = newSessionId
+            let connectedEndpoint = try await client.sessionEndpoint(sessionId: newSessionId)
 
             let rawInitialDirectory = try await client.getInitialDirectory(sessionId: newSessionId)
 
@@ -601,7 +611,8 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
             session.markConnected(
                 sessionId: newSessionId,
                 username: profile.username,
-                initialDirectory: resolvedDirectory
+                initialDirectory: resolvedDirectory,
+                endpoint: connectedEndpoint
             )
             newSessionIdForCatch = nil
             if activeSessionID == session.id {
@@ -694,7 +705,11 @@ extension RustBridgeService {
             connectedUsername = nil
             return
         }
-        let session = RemoteSession(profileID: profileID, endpointLabel: "test@example.com")
+        let session = RemoteSession(
+            profileID: profileID,
+            endpointLabel: "test@example.com",
+            endpoint: TransferEndpointRecord(host: "example.com", port: 22, username: "test")
+        )
         sessions[session.id] = session
         sessionOrder.append(session.id)
         activeSessionID = session.id
@@ -706,7 +721,12 @@ extension RustBridgeService {
             session.markConnecting()
         case .connected:
             session.markConnecting()
-            session.markConnected(sessionId: 1, username: "test", initialDirectory: "/")
+            session.markConnected(
+                sessionId: 1,
+                username: "test",
+                initialDirectory: "/",
+                endpoint: session.endpoint
+            )
         }
         // Publish state once through the session observation path.
         syncPublishedState(from: session)
@@ -718,7 +738,8 @@ extension RustBridgeService {
             session.markConnected(
                 sessionId: id,
                 username: session.connectedUsername ?? "test",
-                initialDirectory: session.initialRemoteDirectory ?? "/"
+                initialDirectory: session.initialRemoteDirectory ?? "/",
+                endpoint: session.endpoint
             )
         } else {
             session.markDisconnected()

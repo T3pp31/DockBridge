@@ -124,26 +124,14 @@ final class KeychainService: ProfileCredentialStoring, ProfileEncryptionKeyStori
         ]
 
         let query = makeQuery(account: account, kind: kind)
-        let status = SecItemCopyMatching(query as CFDictionary, nil)
-        switch status {
+        let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        switch updateStatus {
         case errSecSuccess:
-            let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
-            if updateStatus == errSecSuccess {
-                return
-            }
-            // The item can be deleted by a concurrent save/delete operation
-            // between the existence check and update. Re-add it in that case.
-            if updateStatus == errSecItemNotFound {
-                try addItem(account: account, kind: kind, attributes: attributes)
-                return
-            }
-            throw KeychainServiceError.unexpectedStatus(updateStatus)
-
+            return
         case errSecItemNotFound:
             try addItem(account: account, kind: kind, attributes: attributes)
-
         default:
-            throw KeychainServiceError.unexpectedStatus(status)
+            throw KeychainServiceError.unexpectedStatus(updateStatus)
         }
     }
 

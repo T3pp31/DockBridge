@@ -123,7 +123,7 @@ struct ConnectionListView: View {
         } message: {
             Text(String(localized: "DockBridge found new saved connections without trusted endpoints. Trust only profiles you added yourself."))
         }
-        .errorAlert(message: $viewModel.errorMessage)
+        .errorAlert(message: $viewModel.errorMessage, onDismiss: viewModel.dismissErrorMessage)
         .sheet(item: Binding(
             get: {
                 viewModel.pendingCredentialPrompt.map { prompt in

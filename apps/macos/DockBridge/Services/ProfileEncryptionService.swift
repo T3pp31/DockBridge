@@ -77,6 +77,10 @@ final class ProfileEncryptionService: @unchecked Sendable {
             return EncryptedProfilesEnvelope(payload: combined)
         } catch let error as ProfileEncryptionError {
             throw error
+        } catch KeychainServiceError.keyReadDenied(let status) {
+            throw ProfileEncryptionError.keyReadDenied(
+                KeychainServiceError.keyReadDenied(status).localizedDescription
+            )
         } catch {
             throw ProfileEncryptionError.encryptionFailed(error.localizedDescription)
         }
