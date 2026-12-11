@@ -23,9 +23,10 @@ final class ConnectionListViewModel: ObservableObject {
     private let keychain: any ProfileCredentialStoring
     private let bridge: RustBridgeService
     private let bookmarkService: SecurityScopedBookmarkService
-    // Form credentials retained only for this view model's lifetime; never
-    // serialized to a profile or written to Keychain.
-    private var transientCredentials: [UUID: (password: String?, passphrase: String?)] = [:]
+    /// Session-only form credentials. They are never serialized to a profile
+    /// and are cleared after the consuming connect attempt, on disconnect,
+    /// when the profile is deleted, and after a successful Keychain save.
+    private var transientCredentials: [UUID: (password: SensitiveString?, passphrase: SensitiveString?)] = [:]
 
     private let rsaKeyInspector: @Sendable (
         ConnectionProfile,
@@ -90,6 +91,47 @@ final class ConnectionListViewModel: ObservableObject {
             inFlightConnectCounts.removeValue(forKey: profileID)
         } else {
             inFlightConnectCounts[profileID] = previous - 1
+        }
+    }
+
+    private func setTransientCredentials(password: String?, passphrase: String?, for profileID: UUID) {
+        clearTransientCredentials(for: profileID)
+        transientCredentials[profileID] = (
+            password: password.map(makeSensitiveString),
+            passphrase: passphrase.map(makeSensitiveString)
+        )
+    }
+
+    private func makeSensitiveString(_ value: String) -> SensitiveString {
+        let secret = SensitiveString()
+        secret.text = value
+        return secret
+    }
+
+    private func clearTransientCredentials(for profileID: UUID) {
+        guard let credentials = transientCredentials.removeValue(forKey: profileID) else { return }
+        credentials.password?.clear()
+        credentials.passphrase?.clear()
+    }
+
+    private func clearTransientCredentials(
+        for profileID: UUID,
+        matching expected: (password: SensitiveString?, passphrase: SensitiveString?)
+    ) {
+        guard let current = transientCredentials[profileID],
+              isSameSecret(current.password, expected.password),
+              isSameSecret(current.passphrase, expected.passphrase) else { return }
+        clearTransientCredentials(for: profileID)
+    }
+
+    private func isSameSecret(_ lhs: SensitiveString?, _ rhs: SensitiveString?) -> Bool {
+        switch (lhs, rhs) {
+        case (.none, .none):
+            return true
+        case let (.some(left), .some(right)):
+            return left === right
+        default:
+            return false
         }
     }
 
@@ -274,7 +316,7 @@ final class ConnectionListViewModel: ObservableObject {
         // When Keychain storage is disabled, skip all secret operations so
         // typed credentials are used only for the current session (issue #782).
         guard saveSecrets else {
-            transientCredentials[profile.id] = (password, passphrase)
+            setTransientCredentials(password: password, passphrase: passphrase, for: profile.id)
             return
         }
 
@@ -300,13 +342,13 @@ final class ConnectionListViewModel: ObservableObject {
                     }
                 }
             }
-            transientCredentials.removeValue(forKey: profile.id)
+            clearTransientCredentials(for: profile.id)
         } catch {
             // The form closes after saving. Keep the entered values usable for
             // this session instead of falling back to stale Keychain secrets.
             // Nil means unchanged; retain any existing session credentials then.
             if password != nil || passphrase != nil {
-                transientCredentials[profile.id] = (password, passphrase)
+                setTransientCredentials(password: password, passphrase: passphrase, for: profile.id)
             }
             errorMessage = String(
                 format: String(localized: "The connection profile was saved, but Keychain credentials could not be updated. Any entered credentials are available only for this session. %@"),
@@ -330,16 +372,7 @@ final class ConnectionListViewModel: ObservableObject {
         do {
             profiles = try store.delete(id: profile.id)
             deletedProfileIDs.insert(profile.id)
-            transientCredentials.removeValue(forKey: profile.id)
-            pendingEndpointChanges.removeAll { $0.profileID == profile.id }
-            if pendingEndpointChange?.profileID == profile.id {
-                pendingEndpointChange = nil
-                if pendingEndpointChanges.isEmpty {
-                    showEndpointChangeWarning = false
-                } else {
-                    presentNextEndpointChangeWarning()
-                }
-            }
+            clearTransientCredentials(for: profile.id)
             if endpointWarningAfterError?.profileID == profile.id {
                 endpointWarningAfterError = nil
             }
@@ -449,10 +482,12 @@ final class ConnectionListViewModel: ObservableObject {
             let inspector = rsaKeyInspector
             let keychain = keychain
             let bookmarkService = bookmarkService
-            let transient = transientCredentials[profile.id]
+            let sessionCredentials = transientCredentials[profile.id]
+            let hasTransientCredentials = sessionCredentials != nil
+            let transientPassphrase = sessionCredentials?.passphrase?.text
             let usesRsa = await BlockingWork.run(priority: .userInitiated) {
-                if let transient {
-                    return Self.inspectRsa(profile: profile, bookmarkService: bookmarkService, passphrase: transient.passphrase)
+                if hasTransientCredentials {
+                    return Self.inspectRsa(profile: profile, bookmarkService: bookmarkService, passphrase: transientPassphrase)
                 }
                 return inspector(profile, keychain, bookmarkService)
             }
@@ -682,7 +717,7 @@ final class ConnectionListViewModel: ObservableObject {
             // any session-only credentials so later connections in this
             // session read the saved value instead of a stale transient one
             // (issue #1154).
-            transientCredentials.removeValue(forKey: prompt.profile.id)
+            clearTransientCredentials(for: prompt.profile.id)
         }
 
         beginInFlightConnect(for: profile.id)
@@ -715,7 +750,13 @@ final class ConnectionListViewModel: ObservableObject {
     ) async {
         // Keep prompt credentials local to this attempt, never in a retry cache
         // shared with another profile (issue #778).
-        defer { promptCredential?.value.clear() }
+        let consumedTransientCredentials = transientCredentials[profile.id]
+        defer {
+            promptCredential?.value.clear()
+            if let consumedTransientCredentials {
+                clearTransientCredentials(for: profile.id, matching: consumedTransientCredentials)
+            }
+        }
         guard !deletedProfileIDs.contains(profile.id) else { return }
         beginInFlightConnect(for: profile.id)
         defer { endInFlightConnect(for: profile.id) }
@@ -751,10 +792,12 @@ final class ConnectionListViewModel: ObservableObject {
         }
     }
 
+    /// Returns credential snapshots for one connection attempt. Callers must
+    /// not retain the returned strings; Swift string copies cannot be zeroized.
     func credentialsForConnection(profile: ConnectionProfile) throws -> (password: String?, passphrase: String?) {
         if let credentials = transientCredentials[profile.id] {
-            return (profile.authType == .password ? credentials.password : nil,
-                    profile.authType == .privateKey ? credentials.passphrase : nil)
+            return (profile.authType == .password ? credentials.password?.text : nil,
+                    profile.authType == .privateKey ? credentials.passphrase?.text : nil)
         }
         let account = keychain.keychainAccount(for: profile.id, kind: "profile")
         return (profile.authType == .password ? try keychain.loadPassword(account: account) : nil,
@@ -857,6 +900,12 @@ final class ConnectionListViewModel: ObservableObject {
     }
 
     func disconnect() async {
+        let profileID = connectedProfileID
+        defer {
+            if let profileID {
+                clearTransientCredentials(for: profileID)
+            }
+        }
         do {
             try await bridge.disconnect()
         } catch {

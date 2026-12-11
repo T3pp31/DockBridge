@@ -487,6 +487,43 @@ final class RustBridgeServiceSessionTests: XCTestCase {
         XCTAssertTrue(bridge.allSessions.isEmpty)
     }
 
+    func testConcurrentConnectIsRejectedWhileFirstConnectIsInProgress() async throws {
+        let connectStarted = expectation(description: "first connect started")
+        let connectGate = AsyncTestGate()
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(42),
+            initialDirectoryResult: .success("/home/user"),
+            connectStarted: { connectStarted.fulfill() },
+            connectGate: connectGate
+        )
+        let bridge = try makeBridgeWithMockClient(mockClient)
+        let firstProfile = ConnectionProfile(name: "First", host: "first.example.com", port: 22, username: "alice")
+        let secondProfile = ConnectionProfile(name: "Second", host: "second.example.com", port: 22, username: "bob")
+
+        let firstConnect = Task {
+            try await bridge.connectToNewSession(profile: firstProfile, password: nil, passphrase: nil)
+        }
+        await fulfillment(of: [connectStarted], timeout: 1)
+        XCTAssertEqual(mockClient.connectCallCount, 1)
+
+        do {
+            try await bridge.connectToNewSession(profile: secondProfile, password: nil, passphrase: nil)
+            XCTFail("Expected the overlapping connection to be rejected")
+        } catch let error as DockBridgeError {
+            guard case let .Other(message) = error else {
+                XCTFail("Unexpected connection error: \(error)")
+                return
+            }
+            XCTAssertTrue(message.contains("already in progress"), message)
+        }
+
+        connectGate.open()
+        let session = try await firstConnect.value
+        XCTAssertEqual(session.sessionId, 42)
+        XCTAssertEqual(mockClient.connectCallCount, 1)
+        try await bridge.disconnect(session: session)
+    }
+
     private func makeBridgeWithMockClient(_ mockClient: MockDockBridgeClient) throws -> RustBridgeService {
         let suiteName = "RustBridgeServiceSessionTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -503,6 +540,34 @@ final class RustBridgeServiceSessionTests: XCTestCase {
     }
 }
 
+final class AsyncTestGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = false
+    private var continuations: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            if isOpen {
+                lock.unlock()
+                continuation.resume()
+            } else {
+                continuations.append(continuation)
+                lock.unlock()
+            }
+        }
+    }
+
+    func open() {
+        lock.lock()
+        isOpen = true
+        let waiting = continuations
+        continuations.removeAll()
+        lock.unlock()
+        waiting.forEach { $0.resume() }
+    }
+}
+
 final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable {
     private let lock = NSLock()
     private let connectResult: Result<UInt64, Error>
@@ -515,8 +580,13 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
     private var _cancelTransferMainThreadFlags: [Bool] = []
     private var _statPaths: [String] = []
     private var _statFollowSymlinks: [Bool] = []
+    private var _connectCallCount = 0
+    private var _connectProfiles: [ConnectionProfileRecord] = []
     private var _connectedProfiles: [UInt64: ConnectionProfileRecord] = [:]
     private let statResults: [String: RemoteFileRecord]
+    private let connectDelay: Duration?
+    private let connectStarted: (() -> Void)?
+    private let connectGate: AsyncTestGate?
 
     var disconnectedSessionIDs: [UInt64] {
         lock.withLock { _disconnectedSessionIDs }
@@ -538,13 +608,24 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
         lock.withLock { _statFollowSymlinks }
     }
 
+    var connectCallCount: Int {
+        lock.withLock { _connectCallCount }
+    }
+
+    var connectProfiles: [ConnectionProfileRecord] {
+        lock.withLock { _connectProfiles }
+    }
+
     init(
         connectResult: Result<UInt64, Error>,
         initialDirectoryResult: Result<String, Error>,
         disconnectError: Error? = nil,
         cancelTransferError: Error? = nil,
         endpointOverride: TransferEndpointRecord? = nil,
-        statResults: [String: RemoteFileRecord] = [:]
+        statResults: [String: RemoteFileRecord] = [:],
+        connectDelay: Duration? = nil,
+        connectStarted: (() -> Void)? = nil,
+        connectGate: AsyncTestGate? = nil
     ) {
         self.connectResult = connectResult
         self.initialDirectoryResult = initialDirectoryResult
@@ -552,9 +633,22 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
         self.cancelTransferError = cancelTransferError
         self.endpointOverride = endpointOverride
         self.statResults = statResults
+        self.connectDelay = connectDelay
+        self.connectStarted = connectStarted
+        self.connectGate = connectGate
     }
 
     func connect(profile: ConnectionProfileRecord) async throws -> UInt64 {
+        lock.withLock {
+            _connectCallCount += 1
+            _connectProfiles.append(profile)
+        }
+        connectStarted?()
+        if let connectGate {
+            await connectGate.wait()
+        } else if let connectDelay {
+            try await Task.sleep(for: connectDelay)
+        }
         let sessionId = try connectResult.get()
         lock.withLock { _connectedProfiles[sessionId] = profile }
         return sessionId
