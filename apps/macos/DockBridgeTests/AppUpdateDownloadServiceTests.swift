@@ -218,13 +218,18 @@ final class AppUpdateDownloadServiceTests: XCTestCase {
     func testDownloadVerifyAndRevealRejectsChecksumMismatch() async throws {
         let dmgURL = temporaryDirectory.appendingPathComponent("update.dmg")
         try Data("dmg-contents".utf8).write(to: dmgURL)
+        let mounter = MockDMGImageMounter(mountPoint: temporaryDirectory.appendingPathComponent("mount"))
 
         let service = AppUpdateDownloadService(
             downloadSession: MockDownloadURLSession(fileURL: dmgURL, statusCode: 200),
             dataSession: MockChecksumURLSession(checksumLine: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef update.dmg", statusCode: 200),
             signatureVerifier: MockSignatureVerifier(),
-            dmgMounter: MockDMGImageMounter(mountPoint: temporaryDirectory.appendingPathComponent("mount")),
-            fileManager: .default
+            dmgMounter: mounter,
+            fileManager: .default,
+            revealInFinder: { _ in
+                XCTFail("Checksum mismatch must not reveal the update")
+                return true
+            }
         )
 
         let update = AppUpdateInfo(
@@ -240,6 +245,8 @@ final class AppUpdateDownloadServiceTests: XCTestCase {
         } catch let error as AppUpdateDownloadError {
             XCTAssertEqual(error, .checksumMismatch)
         }
+        XCTAssertNil(mounter.downloadedURL)
+        XCTAssertTrue(mounter.unmountedMountPoints.isEmpty)
     }
 
     func testDownloadVerifyAndRevealRejectsSignatureVerificationFailure() async throws {
