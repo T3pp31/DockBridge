@@ -299,14 +299,8 @@ final class AppUpdateServiceTests: XCTestCase {
     }
 
     func testCheckForUpdateRejectsLookalikeDownloadHosts() async throws {
-        let lookalikeHosts = [
-            "github.com.evil.com",
-            "evilgithub.com",
-            "objects.githubusercontent.com.evil.com",
-        ]
-
-        for host in lookalikeHosts {
-            let lookalikeURL = "https://\(host)/T3pp31/DockBridge/releases/download/v0.2.0/DockBridge-0.2.0-macOS.dmg"
+        for host in lookalikeDownloadHosts {
+            let lookalikeURL = try urlByReplacingHost(host, in: validDownloadURL)
             let json = releaseJSON(htmlURL: releasePageURL, dmgURL: lookalikeURL, checksumURL: validChecksumURL)
             let service = AppUpdateService(session: MockURLSession(statusCode: 200, data: json))
             let update = try await service.checkForUpdate(currentVersion: "0.1.0", skippedVersion: nil)
@@ -319,8 +313,12 @@ final class AppUpdateServiceTests: XCTestCase {
         let lookalikeHosts = ["github.com.evil.com", "evilgithub.com"]
 
         for host in lookalikeHosts {
-            let htmlURL = "https://\(host)/T3pp31/DockBridge/releases/tag/v0.2.0"
-            let json = releaseJSON(htmlURL: htmlURL)
+            let htmlURL = try urlByReplacingHost(host, in: releasePageURL)
+            let json = releaseJSON(
+                htmlURL: htmlURL,
+                dmgURL: invalidAssetDownloadURL,
+                checksumURL: invalidAssetChecksumURL
+            )
             let service = AppUpdateService(session: MockURLSession(statusCode: 200, data: json))
             let update = try await service.checkForUpdate(currentVersion: "0.1.0", skippedVersion: nil)
 
@@ -329,14 +327,8 @@ final class AppUpdateServiceTests: XCTestCase {
     }
 
     func testCheckForUpdateRejectsLookalikeChecksumHosts() async throws {
-        let lookalikeHosts = [
-            "github.com.evil.com",
-            "evilgithub.com",
-            "objects.githubusercontent.com.evil.com",
-        ]
-
-        for host in lookalikeHosts {
-            let checksumURL = "https://\(host)/T3pp31/DockBridge/releases/download/v0.2.0/DockBridge-0.2.0-macOS.dmg.sha256"
+        for host in lookalikeDownloadHosts {
+            let checksumURL = try urlByReplacingHost(host, in: validChecksumURL)
             let json = releaseJSON(htmlURL: releasePageURL, dmgURL: validDownloadURL, checksumURL: checksumURL)
             let service = AppUpdateService(session: MockURLSession(statusCode: 200, data: json))
             let update = try await service.checkForUpdate(currentVersion: "0.1.0", skippedVersion: nil)
@@ -369,7 +361,11 @@ final class AppUpdateServiceTests: XCTestCase {
         ]
 
         for htmlURL in invalidReleasePageURLs {
-            let json = releaseJSON(htmlURL: htmlURL)
+            let json = releaseJSON(
+                htmlURL: htmlURL,
+                dmgURL: invalidAssetDownloadURL,
+                checksumURL: invalidAssetChecksumURL
+            )
             let service = AppUpdateService(session: MockURLSession(statusCode: 200, data: json))
             let update = try await service.checkForUpdate(currentVersion: "0.1.0", skippedVersion: nil)
 
@@ -395,23 +391,48 @@ final class AppUpdateServiceTests: XCTestCase {
     }
 
     private var validChecksumURL: String {
-        "https://github.com/T3pp31/DockBridge/releases/download/v0.2.0/DockBridge-0.2.0-macOS.dmg.sha256"
+        validDownloadURL + ".sha256"
     }
 
-    private func releaseJSON(htmlURL: String, dmgURL: String? = nil, checksumURL: String? = nil) -> Data {
+    private let lookalikeDownloadHosts = [
+        "github.com.evil.com",
+        "evilgithub.com",
+        "objects.githubusercontent.com.evil.com",
+    ]
+
+    private let invalidAssetDownloadURL =
+        "https://example.com/T3pp31/DockBridge/releases/download/v0.2.0/DockBridge-0.2.0-macOS.dmg"
+    private var invalidAssetChecksumURL: String {
+        invalidAssetDownloadURL + ".sha256"
+    }
+
+    private func urlByReplacingHost(_ host: String, in baseURL: String) throws -> String {
+        var components = try XCTUnwrap(URLComponents(string: baseURL))
+        components.host = host
+        return try XCTUnwrap(components.string)
+    }
+
+    private func releaseJSON(
+        htmlURL: String,
+        dmgURL: String? = nil,
+        checksumURL: String? = nil,
+        tagName: String = "v0.2.0"
+    ) -> Data {
         var assets: [String] = []
         if let dmgURL {
+            let assetName = URL(string: dmgURL)?.lastPathComponent ?? "DockBridge-0.2.0-macOS.dmg"
             assets.append("""
             {
-              "name": "DockBridge-0.2.0-macOS.dmg",
+              "name": "\(assetName)",
               "browser_download_url": "\(dmgURL)"
             }
             """)
         }
         if let checksumURL {
+            let assetName = URL(string: checksumURL)?.lastPathComponent ?? "DockBridge-0.2.0-macOS.dmg.sha256"
             assets.append("""
             {
-              "name": "DockBridge-0.2.0-macOS.dmg.sha256",
+              "name": "\(assetName)",
               "browser_download_url": "\(checksumURL)"
             }
             """)
@@ -419,7 +440,7 @@ final class AppUpdateServiceTests: XCTestCase {
 
         return """
         {
-          "tag_name": "v0.2.0",
+          "tag_name": "\(tagName)",
           "html_url": "\(htmlURL)",
           "assets": [\(assets.joined(separator: ","))]
         }
