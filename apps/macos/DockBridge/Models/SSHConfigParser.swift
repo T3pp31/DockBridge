@@ -98,11 +98,8 @@ enum SSHConfigParser {
                 exactIndices,
                 wildcardBlockIndices
             )
-            let exactIndexSet = Set(exactIndices)
             for blockIndex in candidateIndices {
-                let applies = exactIndexSet.contains(blockIndex)
-                    || blockApplies(blocks[blockIndex].patterns, aliasBytes: aliasBytes)
-                guard applies else { continue }
+                guard blockApplies(blocks[blockIndex].patterns, aliasBytes: aliasBytes) else { continue }
                 var valid = true
                 for directive in blocks[blockIndex].directives {
                     apply(directive: directive, to: &candidates, currentBlockIsValid: &valid)
