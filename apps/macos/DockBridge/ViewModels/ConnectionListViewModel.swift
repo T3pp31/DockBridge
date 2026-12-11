@@ -34,6 +34,7 @@ final class ConnectionListViewModel: ObservableObject {
     ) -> Bool?
     private let onRsaInspectionCompleted: ((Bool?) -> Void)?
     private var pendingEndpointChanges: [ProfileEndpointChange] = []
+    private var endpointWarningAfterError: ProfileEndpointChange?
     private var pendingInitialTrustProfiles: [ConnectionProfile] = []
     private var pendingNewProfileTrustProfiles: [ConnectionProfile] = []
     private var rootWarningAcknowledged = false
@@ -330,6 +331,18 @@ final class ConnectionListViewModel: ObservableObject {
             profiles = try store.delete(id: profile.id)
             deletedProfileIDs.insert(profile.id)
             transientCredentials.removeValue(forKey: profile.id)
+            pendingEndpointChanges.removeAll { $0.profileID == profile.id }
+            if pendingEndpointChange?.profileID == profile.id {
+                pendingEndpointChange = nil
+                if pendingEndpointChanges.isEmpty {
+                    showEndpointChangeWarning = false
+                } else {
+                    presentNextEndpointChangeWarning()
+                }
+            }
+            if endpointWarningAfterError?.profileID == profile.id {
+                endpointWarningAfterError = nil
+            }
             clearPendingPrompts(forDeletedProfileID: profile.id)
             let account = keychain.keychainAccount(for: profile.id, kind: "profile")
             do {
@@ -516,10 +529,12 @@ final class ConnectionListViewModel: ObservableObject {
         } catch {
             // SwiftUI already dismissed the alert when the button was tapped;
             // clear pending connect state so the profile is never stuck undeletable.
+            retainEndpointChangeForRetry(change)
             pendingEndpointChange = nil
             showEndpointChangeWarning = false
             clearPendingConnectState()
             errorMessage = error.localizedDescription
+            endpointWarningAfterError = change
         }
     }
 
@@ -538,10 +553,12 @@ final class ConnectionListViewModel: ObservableObject {
                 presentNextEndpointChangeWarning()
             }
         } catch {
+            retainEndpointChangeForRetry(change)
             pendingEndpointChange = nil
             showEndpointChangeWarning = false
             clearPendingConnectState()
             errorMessage = error.localizedDescription
+            endpointWarningAfterError = change
         }
     }
 
@@ -579,6 +596,21 @@ final class ConnectionListViewModel: ObservableObject {
         guard let next = pendingEndpointChanges.first else { return }
         pendingEndpointChange = next
         showEndpointChangeWarning = true
+    }
+
+    private func retainEndpointChangeForRetry(_ change: ProfileEndpointChange) {
+        if !pendingEndpointChanges.contains(where: { $0.profileID == change.profileID }) {
+            pendingEndpointChanges.insert(change, at: 0)
+        }
+    }
+
+    func dismissErrorMessage() {
+        errorMessage = nil
+        guard let change = endpointWarningAfterError else { return }
+        endpointWarningAfterError = nil
+        guard !deletedProfileIDs.contains(change.profileID),
+              pendingEndpointChanges.contains(where: { $0.profileID == change.profileID }) else { return }
+        presentNextEndpointChangeWarning()
     }
 
     func confirmRootConnect() {

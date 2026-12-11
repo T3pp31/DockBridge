@@ -1657,7 +1657,13 @@ func testSaveKeepsExistingPasswordWhenPasswordNil() throws {
         XCTAssertFalse(viewModel.showEndpointChangeWarning)
         XCTAssertTrue(viewModel.canDeleteProfile(tampered))
 
+        viewModel.dismissErrorMessage()
+        XCTAssertTrue(viewModel.showEndpointChangeWarning)
+        XCTAssertEqual(viewModel.pendingEndpointChange?.profileID, tampered.id)
+
         // Corrupt profiles.json so restoreTrustedEndpoint() throws and also clears pendingConnectProfile.
+        viewModel.showEndpointChangeWarning = false
+        viewModel.pendingEndpointChange = nil
         viewModel.errorMessage = nil
         viewModel.pendingConnectProfile = tampered
         viewModel.pendingEndpointChange = ProfileEndpointChange(
@@ -1676,6 +1682,35 @@ func testSaveKeepsExistingPasswordWhenPasswordNil() throws {
         XCTAssertNil(viewModel.pendingEndpointChange)
         XCTAssertFalse(viewModel.showEndpointChangeWarning)
         XCTAssertTrue(viewModel.canDeleteProfile(tampered))
+
+        viewModel.dismissErrorMessage()
+        XCTAssertTrue(viewModel.showEndpointChangeWarning)
+        XCTAssertEqual(viewModel.pendingEndpointChange?.profileID, tampered.id)
+    }
+
+    func testDeletingProfileDropsRetainedEndpointChangeAfterFailure() throws {
+        let profile = ConnectionProfile(name: "Endpoint", host: "good.example.com", username: "user")
+        try store.saveProfiles([profile])
+        try store.seedInitialTrust(for: [profile])
+        var tampered = profile
+        tampered.host = "evil.example.com"
+        try store.saveProfiles([tampered], updateTrust: false)
+        viewModel.load()
+        viewModel.pendingEndpointChange = nil
+        viewModel.showEndpointChangeWarning = false
+        viewModel.requestConnect(profile: tampered)
+        let trustURL = baseDirectory.appendingPathComponent("trusted_endpoints.json")
+        let originalTrustData = try Data(contentsOf: trustURL)
+        try Data("not-json".utf8).write(to: trustURL)
+        viewModel.acceptEndpointChange()
+        XCTAssertNotNil(viewModel.errorMessage)
+        try originalTrustData.write(to: trustURL)
+
+        viewModel.delete(profile: tampered)
+        viewModel.dismissErrorMessage()
+
+        XCTAssertFalse(viewModel.showEndpointChangeWarning)
+        XCTAssertNil(viewModel.pendingEndpointChange)
     }
 
     func testSuccessfulConnectDoesNotResurrectDeletedProfileAndReconcilesOnSaveAndLoad() async throws {
