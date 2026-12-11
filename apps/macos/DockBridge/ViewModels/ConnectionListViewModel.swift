@@ -9,13 +9,7 @@ final class ConnectionListViewModel: ObservableObject {
     @Published var confirmDeleteProfile: ConnectionProfile? = nil
     @Published var selectedProfileID: UUID?
     @Published var searchText = ""
-    @Published var errorMessage: String? {
-        didSet {
-            guard errorMessage == nil, shouldShowEndpointWarningAfterError else { return }
-            shouldShowEndpointWarningAfterError = false
-            presentNextEndpointChangeWarning()
-        }
-    }
+    @Published var errorMessage: String?
     @Published var importResultMessage: String?
     @Published var showRootWarning = false
     @Published var showRsaKeyWarning = false
@@ -40,7 +34,7 @@ final class ConnectionListViewModel: ObservableObject {
     ) -> Bool?
     private let onRsaInspectionCompleted: ((Bool?) -> Void)?
     private var pendingEndpointChanges: [ProfileEndpointChange] = []
-    private var shouldShowEndpointWarningAfterError = false
+    private var endpointWarningAfterError: ProfileEndpointChange?
     private var pendingInitialTrustProfiles: [ConnectionProfile] = []
     private var pendingNewProfileTrustProfiles: [ConnectionProfile] = []
     private var rootWarningAcknowledged = false
@@ -337,6 +331,14 @@ final class ConnectionListViewModel: ObservableObject {
             profiles = try store.delete(id: profile.id)
             deletedProfileIDs.insert(profile.id)
             transientCredentials.removeValue(forKey: profile.id)
+            pendingEndpointChanges.removeAll { $0.profileID == profile.id }
+            if pendingEndpointChange?.profileID == profile.id {
+                pendingEndpointChange = nil
+                showEndpointChangeWarning = false
+            }
+            if endpointWarningAfterError?.profileID == profile.id {
+                endpointWarningAfterError = nil
+            }
             clearPendingPrompts(forDeletedProfileID: profile.id)
             let account = keychain.keychainAccount(for: profile.id, kind: "profile")
             do {
@@ -528,6 +530,7 @@ final class ConnectionListViewModel: ObservableObject {
             showEndpointChangeWarning = false
             clearPendingConnectState()
             errorMessage = error.localizedDescription
+            endpointWarningAfterError = change
         }
     }
 
@@ -551,6 +554,7 @@ final class ConnectionListViewModel: ObservableObject {
             showEndpointChangeWarning = false
             clearPendingConnectState()
             errorMessage = error.localizedDescription
+            endpointWarningAfterError = change
         }
     }
 
@@ -591,10 +595,18 @@ final class ConnectionListViewModel: ObservableObject {
     }
 
     private func retainEndpointChangeForRetry(_ change: ProfileEndpointChange) {
-        if !pendingEndpointChanges.contains(where: { $0.id == change.id }) {
+        if !pendingEndpointChanges.contains(where: { $0.profileID == change.profileID }) {
             pendingEndpointChanges.insert(change, at: 0)
         }
-        shouldShowEndpointWarningAfterError = true
+    }
+
+    func dismissErrorMessage() {
+        errorMessage = nil
+        guard let change = endpointWarningAfterError else { return }
+        endpointWarningAfterError = nil
+        guard !deletedProfileIDs.contains(change.profileID),
+              pendingEndpointChanges.contains(where: { $0.profileID == change.profileID }) else { return }
+        presentNextEndpointChangeWarning()
     }
 
     func confirmRootConnect() {
