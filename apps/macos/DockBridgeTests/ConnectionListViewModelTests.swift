@@ -909,7 +909,7 @@ func testSaveKeepsExistingPasswordWhenPasswordNil() throws {
         )
     }
 
-    func testConfirmCredentialPromptWithoutKeychainKeepsSessionOnlyCredentials() async throws {
+    func testConfirmCredentialPromptWithoutKeychainClearsSessionOnlyCredentialsAfterAttempt() async throws {
         // Given: a view model whose connect attempts fail before network I/O
         let localViewModel = try makeBridgeFailingViewModel()
         let profile = ConnectionProfile(
@@ -928,11 +928,8 @@ func testSaveKeepsExistingPasswordWhenPasswordNil() throws {
         credential.text = "one-time"
         await confirmAndAwaitBridgeFailure(localViewModel, credential: credential, saveToKeychain: false)
 
-        // Then: the session-only value remains the lookup source
-        XCTAssertEqual(
-            try localViewModel.credentialsForConnection(profile: profile).password,
-            "session-only"
-        )
+        // Then: session-only values are discarded with the completed attempt
+        XCTAssertNil(try localViewModel.credentialsForConnection(profile: profile).password)
     }
 
     func testConfirmCredentialPromptClearsInputWithoutPendingPrompt() {
@@ -1229,6 +1226,42 @@ func testSaveKeepsExistingPasswordWhenPasswordNil() throws {
 
         XCTAssertEqual(try viewModel.credentialsForConnection(profile: profile).passphrase, "typed")
         XCTAssertEqual(try keychain.loadPassphrase(account: account), "previous")
+    }
+
+    func testSessionOnlyCredentialsAreClearedAfterConnectAttempt() async throws {
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(301),
+            initialDirectoryResult: .success("/home/user")
+        )
+        let localViewModel = try makeViewModelWithMockClient(mockClient)
+        let profile = ConnectionProfile(name: "SessionOnly", host: "session.example.com", username: "user")
+        localViewModel.save(profile, password: "session-password", passphrase: nil, saveSecrets: false)
+        XCTAssertEqual(try localViewModel.credentialsForConnection(profile: profile).password, "session-password")
+
+        await localViewModel.connect(profile: profile)
+
+        XCTAssertTrue(localViewModel.isConnected)
+        XCTAssertNil(try localViewModel.credentialsForConnection(profile: profile).password)
+        await localViewModel.disconnect()
+    }
+
+    func testDisconnectClearsSessionOnlyCredentialsAddedAfterConnect() async throws {
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(302),
+            initialDirectoryResult: .success("/home/user")
+        )
+        let localViewModel = try makeViewModelWithMockClient(mockClient)
+        let profile = ConnectionProfile(name: "DisconnectClear", host: "disconnect.example.com", username: "user")
+        localViewModel.save(profile, password: "persisted-password", passphrase: nil)
+        await localViewModel.connect(profile: profile)
+        XCTAssertTrue(localViewModel.isConnected)
+
+        localViewModel.save(profile, password: "session-password", passphrase: nil, saveSecrets: false)
+        XCTAssertEqual(try localViewModel.credentialsForConnection(profile: profile).password, "session-password")
+
+        await localViewModel.disconnect()
+
+        XCTAssertEqual(try localViewModel.credentialsForConnection(profile: profile).password, "persisted-password")
     }
 
     func testSaveRetainsEnteredCredentialsWhenAnyKeychainMutationFails() throws {
