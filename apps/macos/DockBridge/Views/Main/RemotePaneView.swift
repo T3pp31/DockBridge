@@ -106,12 +106,12 @@ struct RemotePaneView: View {
                 }
                 .layoutPriority(0)
             } else {
-                ContentUnavailableView(
-                    String(localized: "Not connected to a remote host"),
-                    systemImage: "network.slash",
-                    description: Text(String(localized: "Select a connection profile and press Connect."))
+                ContentUnavailableView {
+                    Label(String(localized: "Not connected to a remote host"), systemImage: "network.slash")
+                } description: {
+                    Text(String(localized: "Select a connection profile and press Connect."))
                         .accessibilityIdentifier(AccessibilityID.remoteDisconnectedState)
-                )
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
