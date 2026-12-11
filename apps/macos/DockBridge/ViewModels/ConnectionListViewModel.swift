@@ -23,6 +23,9 @@ final class ConnectionListViewModel: ObservableObject {
     private let keychain: any ProfileCredentialStoring
     private let bridge: RustBridgeService
     private let bookmarkService: SecurityScopedBookmarkService
+    /// Session-only form credentials. They are never serialized to a profile
+    /// and are cleared after the consuming connect attempt, on disconnect,
+    /// when the profile is deleted, and after a successful Keychain save.
     private var transientCredentials: [UUID: (password: SensitiveString?, passphrase: SensitiveString?)] = [:]
 
     private let rsaKeyInspector: @Sendable (
@@ -108,6 +111,27 @@ final class ConnectionListViewModel: ObservableObject {
         guard let credentials = transientCredentials.removeValue(forKey: profileID) else { return }
         credentials.password?.clear()
         credentials.passphrase?.clear()
+    }
+
+    private func clearTransientCredentials(
+        for profileID: UUID,
+        matching expected: (password: SensitiveString?, passphrase: SensitiveString?)
+    ) {
+        guard let current = transientCredentials[profileID],
+              isSameSecret(current.password, expected.password),
+              isSameSecret(current.passphrase, expected.passphrase) else { return }
+        clearTransientCredentials(for: profileID)
+    }
+
+    private func isSameSecret(_ lhs: SensitiveString?, _ rhs: SensitiveString?) -> Bool {
+        switch (lhs, rhs) {
+        case (.none, .none):
+            return true
+        case let (.some(left), .some(right)):
+            return left === right
+        default:
+            return false
+        }
     }
 
     var filteredProfiles: [ConnectionProfile] {
@@ -454,8 +478,9 @@ final class ConnectionListViewModel: ObservableObject {
             let inspector = rsaKeyInspector
             let keychain = keychain
             let bookmarkService = bookmarkService
-            let hasTransientCredentials = transientCredentials[profile.id] != nil
-            let transientPassphrase = transientCredentials[profile.id]?.passphrase?.text
+            let sessionCredentials = transientCredentials[profile.id]
+            let hasTransientCredentials = sessionCredentials != nil
+            let transientPassphrase = sessionCredentials?.passphrase?.text
             let usesRsa = await BlockingWork.run(priority: .userInitiated) {
                 if hasTransientCredentials {
                     return Self.inspectRsa(profile: profile, bookmarkService: bookmarkService, passphrase: transientPassphrase)
@@ -702,9 +727,12 @@ final class ConnectionListViewModel: ObservableObject {
     ) async {
         // Keep prompt credentials local to this attempt, never in a retry cache
         // shared with another profile (issue #778).
+        let consumedTransientCredentials = transientCredentials[profile.id]
         defer {
             promptCredential?.value.clear()
-            clearTransientCredentials(for: profile.id)
+            if let consumedTransientCredentials {
+                clearTransientCredentials(for: profile.id, matching: consumedTransientCredentials)
+            }
         }
         guard !deletedProfileIDs.contains(profile.id) else { return }
         beginInFlightConnect(for: profile.id)
@@ -741,6 +769,8 @@ final class ConnectionListViewModel: ObservableObject {
         }
     }
 
+    /// Returns credential snapshots for one connection attempt. Callers must
+    /// not retain the returned strings; Swift string copies cannot be zeroized.
     func credentialsForConnection(profile: ConnectionProfile) throws -> (password: String?, passphrase: String?) {
         if let credentials = transientCredentials[profile.id] {
             return (profile.authType == .password ? credentials.password?.text : nil,
