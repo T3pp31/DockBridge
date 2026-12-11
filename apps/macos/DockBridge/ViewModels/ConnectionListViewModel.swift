@@ -334,7 +334,11 @@ final class ConnectionListViewModel: ObservableObject {
             pendingEndpointChanges.removeAll { $0.profileID == profile.id }
             if pendingEndpointChange?.profileID == profile.id {
                 pendingEndpointChange = nil
-                showEndpointChangeWarning = false
+                if pendingEndpointChanges.isEmpty {
+                    showEndpointChangeWarning = false
+                } else {
+                    presentNextEndpointChangeWarning()
+                }
             }
             if endpointWarningAfterError?.profileID == profile.id {
                 endpointWarningAfterError = nil
