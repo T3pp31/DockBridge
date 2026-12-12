@@ -825,16 +825,17 @@ final class MainViewModel: ObservableObject {
         isLoadingRemote = true
     }
 
+    var filteredLocalItems: [LocalFileItem] {
+        guard !localFilter.isEmpty else { return localItems }
+        return localItems.filter { item in
+            item.name.localizedCaseInsensitiveContains(localFilter)
+        }
+    }
+
     var localTableItems: [LocalFileItem] {
-        var items = localItems
+        var items = filteredLocalItems
         if canNavigateLocalUp {
             items.insert(LocalFileItem(parentOf: localPath), at: 0)
-        }
-        if !localFilter.isEmpty {
-            items = items.filter { item in
-                item.isParentDirectory
-                    || item.name.localizedCaseInsensitiveContains(localFilter)
-            }
         }
         return items
     }

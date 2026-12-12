@@ -135,6 +135,7 @@ user_goal = "ローカルディレクトリを移動し、ファイル一覧と�
 entry_points = ["apps/macos/DockBridge/Views/Main/LocalPaneView.swift"]
 implementation = [
   "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
+  "apps/macos/DockBridge/Views/Main/FileDropModifiers.swift",
   "apps/macos/DockBridge/Models/LocalFileItem.swift",
   "apps/macos/DockBridge/Services/LocalFileOperationService.swift",
 ]
@@ -142,6 +143,7 @@ verification = ["macos"]
 test_ids = [
   "testCommitLocalMkdirCreatesDirectoryInCurrentLocalPath",
   "testCommitLocalRenameRenamesItemAndUpdatesSelection",
+  "testLocalFileTableRowsRespectFilter",
 ]
 
 [[feature]]
