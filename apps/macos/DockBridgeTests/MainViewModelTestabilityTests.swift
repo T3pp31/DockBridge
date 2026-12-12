@@ -633,6 +633,37 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertTrue(viewModel.localTableItems.first?.isParentDirectory == true)
     }
 
+    func testRemoteFileTableRowsRespectFilter() async throws {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
+        viewModel.remotePath = "/srv"
+        bridge.directoryListings["/srv"] = [
+            makeRemoteItem(name: "alpha.txt", path: "/srv/alpha.txt"),
+            makeRemoteItem(name: "beta.txt", path: "/srv/beta.txt")
+        ]
+
+        await viewModel.reloadRemote()
+
+        viewModel.remoteFilter = "alpha"
+
+        let table = RemoteFileTable(viewModel: viewModel)
+        XCTAssertEqual(table.sortedItems.map(\.name), ["alpha.txt"])
+        XCTAssertEqual(viewModel.remoteTableItems.count, 2)
+        XCTAssertTrue(viewModel.remoteTableItems.first?.isParentDirectory == true)
+        XCTAssertTrue(viewModel.remoteTableItems.contains { $0.name == "alpha.txt" })
+        XCTAssertFalse(viewModel.remoteTableItems.contains { $0.name == "beta.txt" })
+        XCTAssertEqual(viewModel.remoteItems.count, 2)
+
+        viewModel.remoteFilter = "ALPHA"
+        let uppercaseTable = RemoteFileTable(viewModel: viewModel)
+        XCTAssertEqual(uppercaseTable.sortedItems.map(\.name), ["alpha.txt"])
+
+        viewModel.remoteFilter = "no-matching-file"
+        let emptyTable = RemoteFileTable(viewModel: viewModel)
+        XCTAssertTrue(emptyTable.sortedItems.isEmpty)
+        XCTAssertEqual(viewModel.remoteTableItems.count, 1)
+        XCTAssertTrue(viewModel.remoteTableItems.first?.isParentDirectory == true)
+    }
+
     // MARK: - Hidden files
 
     func testReloadRemoteHidesDotFilesWhenSettingIsOff() async {

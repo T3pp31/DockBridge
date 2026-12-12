@@ -447,8 +447,8 @@ struct RemoteFileTable: View {
     @ObservedObject var viewModel: MainViewModel
     @State private var sortOrder = [KeyPathComparator(\RemoteFileRecord.name, order: .forward)]
 
-    private var sortedItems: [RemoteFileRecord] {
-        return viewModel.remoteItems
+    var sortedItems: [RemoteFileRecord] {
+        return viewModel.filteredRemoteItems
             .sorted(using: sortOrder)
             .enumerated()
             .sorted { lhs, rhs in

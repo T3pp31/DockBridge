@@ -840,16 +840,17 @@ final class MainViewModel: ObservableObject {
         return items
     }
 
+    var filteredRemoteItems: [RemoteFileRecord] {
+        guard !remoteFilter.isEmpty else { return remoteItems }
+        return remoteItems.filter { item in
+            item.name.localizedCaseInsensitiveContains(remoteFilter)
+        }
+    }
+
     var remoteTableItems: [RemoteFileRecord] {
-        var items = remoteItems
+        var items = filteredRemoteItems
         if canNavigateRemoteUp, let parent = RemoteFileRecord.parentEntry(for: remotePath) {
             items.insert(parent, at: 0)
-        }
-        if !remoteFilter.isEmpty {
-            items = items.filter { item in
-                item.isParentDirectory
-                    || item.name.localizedCaseInsensitiveContains(remoteFilter)
-            }
         }
         return items
     }

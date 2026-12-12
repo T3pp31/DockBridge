@@ -115,6 +115,7 @@ user_goal = "リモートディレクトリを移動し、ファイル一覧と�
 entry_points = ["apps/macos/DockBridge/Views/Main/RemotePaneView.swift"]
 implementation = [
   "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
+  "apps/macos/DockBridge/Views/Main/FileDropModifiers.swift",
   "apps/macos/DockBridge/Services/RemoteNamespaceOperationService.swift",
   "crates/core/src/sftp/client.rs",
   "crates/core/src/sftp/path.rs",
@@ -126,6 +127,7 @@ test_ids = [
   "testRemoteParentEntryRemainsVisibleWhenHiddenFilesAreOff",
   "testDeleteRemoteUsesNonRecursiveEntryDelete",
   "testDeleteRemotePropagatesEntryDeleteError",
+  "testRemoteFileTableRowsRespectFilter",
 ]
 
 [[feature]]
