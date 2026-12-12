@@ -276,9 +276,10 @@ copy it. The runtime policy is generated from `config/release.toml` into
 
 #### Optional future signed-release path
 
-The signing implementation is retained but inactive. Re-enabling it requires a paid
-Apple Developer Program membership, a product decision to require signed updates,
-and all of these repository secrets:
+The signing helper script and packaging gates are retained but inactive; the
+workflow-side signing steps were removed for unsigned releases. Re-enabling signing
+requires a paid Apple Developer Program membership, a product decision to require
+signed updates, and all of these repository secrets:
 
 | Secret | Purpose |
 |--------|---------|
@@ -290,9 +291,12 @@ and all of these repository secrets:
 
 A future signed-release policy must also set `require_signed_updates` and
 `require_notarized_updates` to `true` in `config/release.toml`, configure the
-expected team ID and certificate fingerprint, regenerate the app-update config,
-restore signing in `.github/workflows/release.yml`, and update this policy before
-publishing. With `SIGN_AND_NOTARIZE=true`,
+expected team ID and certificate fingerprint, regenerate the app-update config, and
+update this policy before publishing. It must restore the signing steps in
+`.github/workflows/release.yml` (temporary keychain creation and certificate import,
+`set-key-partition-list`, `notarytool` credential storage, cleanup, and invocation of
+the signing helper) and update the release gating tests that currently require
+unsigned packaging. With `SIGN_AND_NOTARIZE=true`,
 `scripts/package-macos-release.sh` rejects signing-enabled packaging unless both
 update requirements are enabled, and `scripts/sign-and-notarize-macos.sh`:
 

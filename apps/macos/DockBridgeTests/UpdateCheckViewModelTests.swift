@@ -194,8 +194,8 @@ final class UpdateCheckViewModelTests: XCTestCase {
 
         XCTAssertEqual(openedURLs, [URL(string: "https://github.com/T3pp31/DockBridge/releases/tag/v0.2.0")!])
         XCTAssertTrue(mockDownloadService.downloadedUpdates.isEmpty)
-        XCTAssertNotNil(disabledViewModel.downloadErrorMessage)
-        XCTAssertTrue(disabledViewModel.downloadErrorMessage?.contains("releases are unsigned") == true)
+        let expectedMessage = String(localized: "In-app installation is disabled because DockBridge releases are unsigned. Open the release page to download the DMG manually, verify its checksum and provenance, then install it.")
+        XCTAssertEqual(disabledViewModel.downloadErrorMessage, expectedMessage)
         XCTAssertFalse(disabledViewModel.isDownloadingUpdate)
     }
 

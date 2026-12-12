@@ -365,6 +365,8 @@ jobs:
 
       - name: Test release configuration reader and workflow guards
         run: python3 scripts/test-release-config.py
+      - name: Test unsigned release packaging
+        run: python3 scripts/test-package-macos-release.py -v
       - name: Test AppUpdateReleaseConfig generation
         run: python3 scripts/test-generate-app-update-config.py -v
 
