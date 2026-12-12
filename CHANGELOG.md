@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- known_hosts の UniFFI API を非同期化し、Tokio runtime 上からの呼び出しでパニックしないよう修正。ファイル変更操作は blocking スレッドで実行し、呼び出しスレッドと async worker の停滞を回避 (#1600)。
 - 初回のアップロード・ダウンロードでも決定論的な partial 名を使用し、データ転送後の普通のエラーでは partial を保持して次回転送時に保存済みオフセットから再開するよう修正。ユーザーキャンセル時は従来どおり partial を削除 (#1598)。
 - 再開できないランダム名 partial を通常エラー時に保持しないよう修正し、キャンセル競合時の削除とクリーンアップ失敗時の元エラー保持を強化。partial ファイルは owner のみ読み書きできる権限で作成 (#1598)。
 

@@ -50,10 +50,12 @@ implementation = [
   "crates/core/src/ssh/session.rs",
   "crates/core/src/ssh/session/prompt_deadline.rs",
   "crates/core/src/ssh/session/types.rs",
+  "crates/uniffi/src/lib.rs",
 ]
 verification = ["rust", "macos"]
 test_ids = [
   "accept_host_key_replaces_mismatched_fingerprint",
+  "known_hosts_methods_are_safe_on_tokio_runtime_and_preserve_operations",
   "testHostKeyPromptShowsChallengeAndAcceptReturnsTrue",
 ]
 
