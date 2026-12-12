@@ -620,9 +620,9 @@ fileprivate struct FfiConverterString: FfiConverter {
  * on the shared Tokio runtime, so progress is observed via
  * `get_transfer_queue` polling.
  *
- * The remaining synchronous known-hosts methods perform local file I/O and
- * must still be called off the main thread. Queue inspection/cancellation is
- * local bookkeeping over the shared transfer manager.
+ * Known-hosts methods are async; their file-mutating operations run on
+ * blocking threads. Queue inspection/cancellation is local bookkeeping over
+ * the shared transfer manager.
  */
 public protocol DockBridgeClientProtocol: AnyObject, Sendable {
     
@@ -657,15 +657,15 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
     
     func getTransferQueue()  -> [TransferTaskRecord]
     
-    func knownHostsEntries()  -> [KnownHostEntryRecord]
+    func knownHostsEntries() async  -> [KnownHostEntryRecord]
     
-    func knownHostsRemove(host: String, port: UInt16) throws  -> Bool
+    func knownHostsRemove(host: String, port: UInt16) async throws  -> Bool
     
-    func knownHostsRepairPermissions() throws 
+    func knownHostsRepairPermissions() async throws 
     
-    func knownHostsReset(backup: Bool) throws 
+    func knownHostsReset(backup: Bool) async throws 
     
-    func knownHostsStatus()  -> KnownHostsStatusRecord
+    func knownHostsStatus() async  -> KnownHostsStatusRecord
     
     func listDirectory(sessionId: UInt64, path: String) async throws  -> [RemoteFileRecord]
     
@@ -715,9 +715,9 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
  * on the shared Tokio runtime, so progress is observed via
  * `get_transfer_queue` polling.
  *
- * The remaining synchronous known-hosts methods perform local file I/O and
- * must still be called off the main thread. Queue inspection/cancellation is
- * local bookkeeping over the shared transfer manager.
+ * Known-hosts methods are async; their file-mutating operations run on
+ * blocking threads. Queue inspection/cancellation is local bookkeeping over
+ * the shared transfer manager.
  */
 open class DockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -953,50 +953,86 @@ open func getTransferQueue() -> [TransferTaskRecord]  {
 })
 }
     
-open func knownHostsEntries() -> [KnownHostEntryRecord]  {
-    return try!  FfiConverterSequenceTypeKnownHostEntryRecord.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_known_hosts_entries(
-            self.uniffiCloneHandle(),uniffiCallStatus
-    )
-})
+open func knownHostsEntries()async  -> [KnownHostEntryRecord]  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_known_hosts_entries(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeKnownHostEntryRecord.lift,
+            errorHandler: nil
+            
+        )
 }
     
-open func knownHostsRemove(host: String, port: UInt16)throws  -> Bool  {
-    return try  FfiConverterBool.lift(try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_known_hosts_remove(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(host),
-        FfiConverterUInt16.lower(port),uniffiCallStatus
-    )
-})
+open func knownHostsRemove(host: String, port: UInt16)async throws  -> Bool  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_known_hosts_remove(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(host),FfiConverterUInt16.lower(port)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_i8,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_i8,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_i8,
+            liftFunc: FfiConverterBool.lift,
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
-open func knownHostsRepairPermissions()throws   {try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_known_hosts_repair_permissions(
-            self.uniffiCloneHandle(),uniffiCallStatus
-    )
-}
+open func knownHostsRepairPermissions()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_known_hosts_repair_permissions(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_void,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_void,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
-open func knownHostsReset(backup: Bool)throws   {try rustCallWithError(FfiConverterTypeDockBridgeError_lift) {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_known_hosts_reset(
-            self.uniffiCloneHandle(),
-        FfiConverterBool.lower(backup),uniffiCallStatus
-    )
-}
+open func knownHostsReset(backup: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_known_hosts_reset(
+                        self.uniffiCloneHandle(),FfiConverterBool.lower(backup)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_void,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_void,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
 }
     
-open func knownHostsStatus() -> KnownHostsStatusRecord  {
-    return try!  FfiConverterTypeKnownHostsStatusRecord_lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_known_hosts_status(
-            self.uniffiCloneHandle(),uniffiCallStatus
-    )
-})
+open func knownHostsStatus()async  -> KnownHostsStatusRecord  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_known_hosts_status(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeKnownHostsStatusRecord_lift,
+            errorHandler: nil
+            
+        )
 }
     
 open func listDirectory(sessionId: UInt64, path: String)async throws  -> [RemoteFileRecord]  {
@@ -3613,19 +3649,19 @@ private let initializationResult: InitializationResult = {
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_get_transfer_queue() != 45041) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_entries() != 1250) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_entries() != 63784) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_remove() != 3509) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_remove() != 105) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_repair_permissions() != 64371) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_repair_permissions() != 15527) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_reset() != 65147) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_reset() != 44100) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_status() != 5326) {
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_known_hosts_status() != 57272) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_list_directory() != 43405) {

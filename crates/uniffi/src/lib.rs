@@ -52,9 +52,9 @@ pub use secret::SecretCredential;
 /// on the shared Tokio runtime, so progress is observed via
 /// `get_transfer_queue` polling.
 ///
-/// The remaining synchronous known-hosts methods perform local file I/O and
-/// must still be called off the main thread. Queue inspection/cancellation is
-/// local bookkeeping over the shared transfer manager.
+/// Known-hosts methods are async; their file-mutating operations run on
+/// blocking threads. Queue inspection/cancellation is local bookkeeping over
+/// the shared transfer manager.
 #[derive(uniffi::Object)]
 pub struct DockBridgeClient {
     config: AppConfig,
@@ -66,6 +66,26 @@ pub struct DockBridgeClient {
     monitors: Arc<AsyncMutex<HashMap<u64, JoinHandle<()>>>>,
     next_session_id: AtomicU64,
     transfer_manager: Arc<TransferManager>,
+}
+
+async fn run_known_hosts_io<T, E>(
+    known_hosts: Arc<AsyncMutex<KnownHostsManager>>,
+    operation: impl FnOnce(&mut KnownHostsManager) -> Result<T, E> + Send + 'static,
+) -> Result<T, DockBridgeError>
+where
+    T: Send + 'static,
+    E: std::fmt::Display + Send + 'static,
+{
+    tokio::task::spawn_blocking(move || {
+        // INVARIANT: `spawn_blocking` runs outside async worker threads, so this blocking lock cannot panic while file I/O is in progress (issue #1600).
+        let mut manager = known_hosts.blocking_lock();
+        operation(&mut manager)
+    })
+    .await
+    .map_err(|error| DockBridgeError::Other {
+        message: format!("known_hosts operation could not complete: {error}"),
+    })?
+    .map_err(map_error)
 }
 
 #[uniffi::export]
@@ -188,9 +208,9 @@ impl DockBridgeClient {
         .await
     }
 
-    fn known_hosts_status(&self) -> KnownHostsStatusRecord {
-        let known_hosts = self.known_hosts.blocking_lock();
-        match known_hosts.status() {
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn known_hosts_status(&self) -> KnownHostsStatusRecord {
+        match self.known_hosts.lock().await.status() {
             KnownHostsStatus::Available => KnownHostsStatusRecord::Available,
             KnownHostsStatus::Unavailable { reason } => {
                 KnownHostsStatusRecord::Unavailable { reason }
@@ -198,27 +218,39 @@ impl DockBridgeClient {
         }
     }
 
-    fn known_hosts_entries(&self) -> Vec<KnownHostEntryRecord> {
-        let entries = { self.known_hosts.blocking_lock().entries() };
-        entries
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn known_hosts_entries(&self) -> Vec<KnownHostEntryRecord> {
+        self.known_hosts
+            .lock()
+            .await
+            .entries()
             .into_iter()
             .map(to_known_host_entry_record)
             .collect()
     }
 
-    fn known_hosts_remove(&self, host: String, port: u16) -> Result<bool, DockBridgeError> {
-        let mut known_hosts = self.known_hosts.blocking_lock();
-        known_hosts.remove(&host, port).map_err(map_error)
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn known_hosts_remove(&self, host: String, port: u16) -> Result<bool, DockBridgeError> {
+        run_known_hosts_io(Arc::clone(&self.known_hosts), move |known_hosts| {
+            known_hosts.remove(&host, port)
+        })
+        .await
     }
 
-    fn known_hosts_reset(&self, backup: bool) -> Result<(), DockBridgeError> {
-        let mut known_hosts = self.known_hosts.blocking_lock();
-        known_hosts.reset(backup).map_err(map_error)
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn known_hosts_reset(&self, backup: bool) -> Result<(), DockBridgeError> {
+        run_known_hosts_io(Arc::clone(&self.known_hosts), move |known_hosts| {
+            known_hosts.reset(backup)
+        })
+        .await
     }
 
-    fn known_hosts_repair_permissions(&self) -> Result<(), DockBridgeError> {
-        let mut known_hosts = self.known_hosts.blocking_lock();
-        known_hosts.repair_permissions().map_err(map_error)
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn known_hosts_repair_permissions(&self) -> Result<(), DockBridgeError> {
+        run_known_hosts_io(Arc::clone(&self.known_hosts), |known_hosts| {
+            known_hosts.repair_permissions()
+        })
+        .await
     }
 
     #[uniffi::method(async_runtime = "tokio")]

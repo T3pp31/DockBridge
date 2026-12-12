@@ -35,7 +35,7 @@ use super::transfer_resume::{
 };
 use super::upload_io::upload_from_reader;
 use super::SftpClient;
-use crate::config::DEFAULT_TRANSFER_CHUNK_SIZE_BYTES;
+use crate::config::{DEFAULT_TRANSFER_CHUNK_SIZE_BYTES, MIN_TRANSFER_CHUNK_SIZE_BYTES};
 use crate::error::{AuthError, RemoteStatusCode, SftpError};
 use crate::sftp::test_server::{list_partial_paths, TestSftpServer, KEYBOARD_INTERACTIVE_SECRET};
 use crate::sftp::tree::walk_remote_directory;
@@ -990,6 +990,60 @@ async fn upload_local_read_failure_cleans_up_remote_partial() {
 }
 
 #[tokio::test]
+async fn create_remote_partial_fallback_preserves_existing_file_without_retention() {
+    let server = TestSftpServer::start().await;
+    let local = "/local/source.txt";
+    let remote = "/upload/file.txt";
+    let deterministic_remote = format!(
+        "/upload/{}",
+        partial_file_name(&resume_partial_suffix(local, remote))
+    );
+    server
+        .write_remote_file(&deterministic_remote, b"existing partial")
+        .await;
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session);
+
+    let mut partial = PartialRemoteTransfer::begin(
+        &client,
+        "/upload",
+        local,
+        remote,
+        TransferOverwritePolicy::default(),
+    )
+    .await
+    .unwrap();
+
+    let fallback_remote = partial.partial_path_for_test().to_string();
+    assert_ne!(fallback_remote, deterministic_remote);
+    let deterministic_local = server
+        .root
+        .join(deterministic_remote.trim_start_matches('/'));
+    assert_eq!(
+        tokio::fs::read(&deterministic_local).await.unwrap(),
+        b"existing partial"
+    );
+    partial.mark_keep_on_error();
+    assert!(
+        !partial.keeps_partial_on_error(),
+        "random fallback partials are not discoverable by resume and must not be retained"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let fallback_local = server.root.join(fallback_remote.trim_start_matches('/'));
+        assert_eq!(
+            std::fs::metadata(fallback_local)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+}
+
+#[tokio::test]
 async fn upload_remote_write_failure_cleans_up_remote_partial() {
     let server = TestSftpServer::start().await;
     let session = server.connect_session().await;
@@ -1010,6 +1064,54 @@ async fn upload_remote_write_failure_cleans_up_remote_partial() {
         .unwrap_err();
     assert!(matches!(err, SftpError::UploadFailed { .. }));
     assert!(server.remote_partial_paths().is_empty(), "{err:?}");
+}
+
+#[tokio::test]
+async fn upload_remote_write_failure_after_progress_keeps_deterministic_partial() {
+    let server = TestSftpServer::start().await;
+    let session = server
+        .connect_session_to_with_upload_pipeline_depth(server.addr.port(), 1)
+        .await;
+    let client = SftpClient::new(&session);
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("source.bin");
+    let payload: Vec<u8> = (0..MIN_TRANSFER_CHUNK_SIZE_BYTES * 3)
+        .map(|index| (index % 251) as u8)
+        .collect();
+    tokio::fs::write(&local_path, &payload).await.unwrap();
+    server
+        .failures
+        .fail_remote_write_after_successes
+        .store(1, Ordering::SeqCst);
+
+    let err = client
+        .upload_cancellable(
+            &local_path,
+            "/upload/file.bin",
+            MIN_TRANSFER_CHUNK_SIZE_BYTES,
+            TransferOverwritePolicy::Replace,
+            CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, SftpError::UploadFailed { .. }), "{err:?}");
+    let remote = "/upload/file.bin";
+    let expected_partial = server.root.join(format!(
+        "upload/{}",
+        partial_file_name(&resume_partial_suffix(
+            &local_path.display().to_string(),
+            remote
+        ))
+    ));
+    assert_eq!(
+        server.remote_partial_paths(),
+        vec![expected_partial.clone()]
+    );
+    let saved = tokio::fs::read(&expected_partial).await.unwrap();
+    assert_eq!(saved.len(), MIN_TRANSFER_CHUNK_SIZE_BYTES);
+    assert_eq!(saved, payload[..MIN_TRANSFER_CHUNK_SIZE_BYTES]);
 }
 
 #[tokio::test]
@@ -1686,7 +1788,7 @@ fn partial_file_name_uses_expected_prefix_and_suffix() {
 }
 
 #[tokio::test]
-async fn create_exclusive_local_partial_rejects_existing_file() {
+async fn create_exclusive_local_partial_prefers_deterministic_name() {
     let temp_dir = tempfile::tempdir().unwrap();
     let parent = temp_dir.path();
 
@@ -1699,9 +1801,58 @@ async fn create_exclusive_local_partial_rejects_existing_file() {
         partial_path,
         partial_local_path_for_suffix(parent, &resume_partial_suffix(local, remote))
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&partial_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
 
     let duplicate_err = open_exclusive_local_file(&partial_path).await.unwrap_err();
     assert_eq!(duplicate_err.kind(), ErrorKind::AlreadyExists);
+}
+
+#[tokio::test]
+async fn create_exclusive_local_partial_fallback_preserves_existing_file() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let parent = temp_dir.path();
+    let local = "/local/file.txt";
+    let remote = "/remote/file.txt";
+    let deterministic_path =
+        partial_local_path_for_suffix(parent, &resume_partial_suffix(local, remote));
+    tokio::fs::write(&deterministic_path, b"existing partial")
+        .await
+        .unwrap();
+
+    let mut partial = PartialLocalTransfer::begin(
+        parent,
+        remote,
+        local,
+        TransferOverwritePolicy::default(),
+        None,
+        Duration::from_secs(1),
+    )
+    .await
+    .unwrap();
+
+    let partial_path = partial.partial_path_for_test();
+    assert_ne!(partial_path, deterministic_path);
+    assert_eq!(
+        tokio::fs::read(&deterministic_path).await.unwrap(),
+        b"existing partial"
+    );
+    assert!(partial_path.exists());
+    partial.mark_keep_on_error();
+    assert!(
+        !partial.keeps_partial_on_error_for_test(),
+        "random fallback partials are not discoverable by resume and must not be retained"
+    );
 }
 
 #[cfg(unix)]
