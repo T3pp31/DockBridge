@@ -2145,6 +2145,7 @@ async fn walk_remote_directory_deduplicates_duplicate_entries_with_single_opendi
         result.files[0].relative_path,
         std::path::Path::new("sub/file.txt")
     );
+    assert_eq!(result.directories, vec![std::path::PathBuf::from("sub")]);
     assert_eq!(
         server.opendir_count(),
         2,
@@ -2704,6 +2705,7 @@ async fn download_entry_mirrors_empty_remote_directories() {
     let session = server.connect_session().await;
     let client = SftpClient::new(&session);
     let local_dir = tempfile::tempdir().unwrap();
+    let opendir_before = server.opendir_count();
 
     // When: the remote directory is downloaded
     client
@@ -2719,6 +2721,11 @@ async fn download_entry_mirrors_empty_remote_directories() {
     assert!(
         local_dir.path().join("emptytree/filled/file.txt").is_file(),
         "non-empty entries must still download"
+    );
+    assert_eq!(
+        server.opendir_count() - opendir_before,
+        3,
+        "root, filled, and empty directories must each be listed only once"
     );
 }
 

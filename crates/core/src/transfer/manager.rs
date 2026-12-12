@@ -8,10 +8,9 @@ use tokio_util::sync::CancellationToken;
 use crate::config::{AppConfig, DirectoryWalkLimits};
 use crate::error::{SftpError, TransferError};
 use crate::sftp::{
-    ensure_local_path_within_root, is_local_directory, join_remote_path, local_directories,
-    local_entry_name, normalize_remote_path, parent_remote_path, remote_directories,
-    walk_local_directory_with_options, walk_remote_directory_with_limits, SftpClient,
-    WalkLocalDirectoryOptions,
+    ensure_local_path_within_root, is_local_directory, join_remote_path, local_entry_name,
+    normalize_remote_path, parent_remote_path, walk_local_directory_with_options,
+    walk_remote_directory_with_limits, SftpClient, WalkLocalDirectoryOptions,
 };
 use crate::ssh::SshSession;
 use crate::transfer_overwrite::TransferOverwritePolicy;
@@ -951,30 +950,6 @@ impl TransferManager {
             let remote_root =
                 join_remote_path(&remote_directory, std::path::Path::new(&directory_name))
                     .map_err(transfer_error_from_sftp)?;
-            let mut created_dirs = Some(HashSet::new());
-            client
-                .create_directory_all_cached(&remote_root, &mut created_dirs)
-                .await
-                .map_err(transfer_error_from_sftp)?;
-
-            for relative_dir in local_directories(
-                local_path,
-                WalkLocalDirectoryOptions {
-                    limits: self.directory_walk_limits,
-                    ..Default::default()
-                },
-            )
-            .await
-            .map_err(transfer_error_from_sftp)?
-            {
-                let remote_dir = join_remote_path(&remote_root, &relative_dir)
-                    .map_err(transfer_error_from_sftp)?;
-                client
-                    .create_directory_all_cached(&remote_dir, &mut created_dirs)
-                    .await
-                    .map_err(transfer_error_from_sftp)?;
-            }
-
             let result = walk_local_directory_with_options(
                 local_path,
                 WalkLocalDirectoryOptions {
@@ -984,6 +959,21 @@ impl TransferManager {
             )
             .await
             .map_err(transfer_error_from_sftp)?;
+
+            let mut created_dirs = Some(HashSet::new());
+            client
+                .create_directory_all_cached(&remote_root, &mut created_dirs)
+                .await
+                .map_err(transfer_error_from_sftp)?;
+
+            for relative_dir in &result.directories {
+                let remote_dir = join_remote_path(&remote_root, relative_dir)
+                    .map_err(transfer_error_from_sftp)?;
+                client
+                    .create_directory_all_cached(&remote_dir, &mut created_dirs)
+                    .await
+                    .map_err(transfer_error_from_sftp)?;
+            }
 
             let tasks: Vec<TransferTask> = result
                 .files
@@ -1179,16 +1169,17 @@ impl TransferManager {
                 .filter(|name| !name.is_empty())
                 .unwrap_or("download");
             let local_root = local_directory.join(directory_name);
+            let result =
+                walk_remote_directory_with_limits(&client, &normalized, self.directory_walk_limits)
+                    .await
+                    .map_err(transfer_error_from_sftp)?;
             tokio::fs::create_dir_all(&local_root)
                 .await
                 .map_err(|err| transfer_error_from_message(err.to_string()))?;
 
             let mut created_dirs = HashSet::new();
             created_dirs.insert(local_root.clone());
-            for relative_dir in remote_directories(&client, &normalized, self.directory_walk_limits)
-                .await
-                .map_err(transfer_error_from_sftp)?
-            {
+            for relative_dir in &result.directories {
                 let local_dir = local_root.join(relative_dir);
                 ensure_local_path_within_root(&local_root, &local_dir)
                     .await
@@ -1198,11 +1189,6 @@ impl TransferManager {
                     .map_err(|err| transfer_error_from_message(err.to_string()))?;
                 created_dirs.insert(local_dir);
             }
-
-            let result =
-                walk_remote_directory_with_limits(&client, &normalized, self.directory_walk_limits)
-                    .await
-                    .map_err(transfer_error_from_sftp)?;
 
             let mut tasks = Vec::with_capacity(result.files.len());
             for entry in &result.files {
@@ -3034,6 +3020,11 @@ mod tests {
         );
         assert_eq!(batch.succeeded, 2);
         assert_eq!(batch.failed, 1);
+        assert_eq!(
+            server.opendir_count(),
+            1,
+            "directory preparation must reuse one walk for files and directories"
+        );
 
         let local_found = ["a.txt", "b.txt", "c.txt"]
             .iter()

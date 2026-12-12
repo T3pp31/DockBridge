@@ -13,9 +13,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use dockbridge_core::{
-    ensure_known_hosts_parent, expand_tilde, u64_to_usize_or_invalid, AppConfig, AuthPromptHandler,
-    HostKeyPrompt, KnownHostsManager, KnownHostsStatus, SftpClient, SshSession, TransferEndpoint,
-    TransferManager, TransferOverwritePolicy,
+    ensure_known_hosts_parent, expand_tilde, is_connection_lost_message, u64_to_usize_or_invalid,
+    AppConfig, AuthPromptHandler, BatchResult, HostKeyPrompt, KnownHostsManager, KnownHostsStatus,
+    SftpClient, SshSession, TransferEndpoint, TransferError, TransferManager,
+    TransferOverwritePolicy, TransferStatus, TransferTask,
 };
 #[cfg(test)]
 use dockbridge_core::{MAX_TRANSFER_CHUNK_SIZE_BYTES, MIN_TRANSFER_CHUNK_SIZE_BYTES};
@@ -39,7 +40,7 @@ pub(crate) use conversions::{
     to_transfer_endpoint_record, to_transfer_task_record,
 };
 pub use errors::DockBridgeError;
-pub(crate) use errors::{map_app_error, map_error};
+pub(crate) use errors::{map_app_error, map_error, map_error_string};
 pub use records::*;
 use runtime::runtime;
 pub use secret::SecretCredential;
@@ -66,6 +67,34 @@ pub struct DockBridgeClient {
     monitors: Arc<AsyncMutex<HashMap<u64, JoinHandle<()>>>>,
     next_session_id: AtomicU64,
     transfer_manager: Arc<TransferManager>,
+}
+
+fn background_transfer_result(
+    result: Result<(Vec<TransferTask>, BatchResult), TransferError>,
+) -> Result<(), DockBridgeError> {
+    let (tasks, _) = match result {
+        Ok(execution) => execution,
+        Err(error) => return Err(map_error(error)),
+    };
+    // INVARIANT: BatchResult contains only counts, so per-task statuses are the sole source of failure detail.
+    let mut first_failure = None;
+    let mut connection_failure = None;
+    for task in &tasks {
+        let TransferStatus::Failed { message } = &task.status else {
+            continue;
+        };
+        if first_failure.is_none() {
+            first_failure = Some(message.clone());
+        }
+        if is_connection_lost_message(message) {
+            connection_failure = Some(message.clone());
+            break;
+        }
+    }
+    match connection_failure.or(first_failure) {
+        Some(message) => Err(map_error_string(message)),
+        None => Ok(()),
+    }
 }
 
 async fn run_known_hosts_io<T, E>(
@@ -387,9 +416,13 @@ impl DockBridgeClient {
                 }
             })
             .await?;
+        let cleanup = self.session_cleanup();
         runtime()?.spawn(async move {
-            let _ = upload_manager
+            let result = upload_manager
                 .execute_upload_tasks(upload_session.as_ref(), prepared.tasks, overwrite_policy)
+                .await;
+            let _ = cleanup
+                .handle_session_result_async(session_id, background_transfer_result(result))
                 .await;
         });
         Ok(())
@@ -425,9 +458,13 @@ impl DockBridgeClient {
                 }
             })
             .await?;
+        let cleanup = self.session_cleanup();
         runtime()?.spawn(async move {
-            let _ = download_manager
+            let result = download_manager
                 .execute_download_tasks(download_session.as_ref(), prepared.tasks, overwrite_policy)
+                .await;
+            let _ = cleanup
+                .handle_session_result_async(session_id, background_transfer_result(result))
                 .await;
         });
         Ok(())
@@ -544,6 +581,7 @@ impl DockBridgeClient {
     #[uniffi::method(async_runtime = "tokio")]
     async fn retry_transfer(&self, session_id: u64, task_id: u64) -> Result<(), DockBridgeError> {
         let retry_manager = Arc::clone(&self.transfer_manager);
+        let cleanup = self.session_cleanup();
         // INVARIANT: Retried transfers run on the shared runtime and surface failures in the queue.
         self.with_session(session_id, move |session| {
             let retry_manager = Arc::clone(&retry_manager);
@@ -553,14 +591,20 @@ impl DockBridgeClient {
                     .map_err(map_error)?;
 
                 runtime()?.spawn(async move {
-                    if let Err(err) = retry_manager
+                    let result = retry_manager
                         .retry_transfer(session.as_ref(), session_id, task_id)
-                        .await
-                    {
+                        .await;
+                    if let Err(err) = &result {
                         eprintln!(
                             "dockbridge: background retry failed for session {session_id} task {task_id}: {err}"
                         );
                     }
+                    let _ = cleanup
+                        .handle_session_result_async(
+                            session_id,
+                            result.map(|_| ()).map_err(map_error),
+                        )
+                        .await;
                 });
                 Ok(())
             }
