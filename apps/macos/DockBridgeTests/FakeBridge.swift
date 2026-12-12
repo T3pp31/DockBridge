@@ -49,6 +49,10 @@ final class FakeBridge: RemoteBridging {
     var fetchTransferTasksError: Error?
     var onFetchTransferTasks: (() -> Void)?
     private(set) var fetchTransferTasksCallCount = 0
+    var clearCompletedTransfersError: Error?
+    var clearAllTransfersError: Error?
+    private(set) var clearCompletedTransfersCallCount = 0
+    private(set) var clearAllTransfersCallCount = 0
     /// Upload destinations recorded during `upload`.
     private(set) var uploaded: [(
         localPath: String,
@@ -214,6 +218,8 @@ final class FakeBridge: RemoteBridging {
     }
 
     func clearCompletedTransfers() async throws {
+        clearCompletedTransfersCallCount += 1
+        if let clearCompletedTransfersError { throw clearCompletedTransfersError }
         transferTasks.removeAll { task in
             switch task.status {
             case .completed, .failed, .cancelled: return true
@@ -223,6 +229,8 @@ final class FakeBridge: RemoteBridging {
     }
 
     func clearAllTransfers() async throws {
+        clearAllTransfersCallCount += 1
+        if let clearAllTransfersError { throw clearAllTransfersError }
         transferTasks = []
     }
 

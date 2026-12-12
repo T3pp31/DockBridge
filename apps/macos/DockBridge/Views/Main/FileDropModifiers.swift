@@ -334,11 +334,11 @@ struct LocalFileTable: View {
     @ObservedObject var viewModel: MainViewModel
     @State private var sortOrder = [KeyPathComparator(\LocalFileItem.name, order: .forward)]
 
-    private var sortedItems: [LocalFileItem] {
+    var sortedItems: [LocalFileItem] {
         // Apply the column sort first, then stable-sort folders to the front
         // (KeyPathComparator cannot order `Bool`, so folder-first is applied
         // as a stable secondary pass).
-        return viewModel.localItems
+        return viewModel.filteredLocalItems
             .sorted(using: sortOrder)
             .enumerated()
             .sorted { lhs, rhs in
@@ -447,8 +447,8 @@ struct RemoteFileTable: View {
     @ObservedObject var viewModel: MainViewModel
     @State private var sortOrder = [KeyPathComparator(\RemoteFileRecord.name, order: .forward)]
 
-    private var sortedItems: [RemoteFileRecord] {
-        return viewModel.remoteItems
+    var sortedItems: [RemoteFileRecord] {
+        return viewModel.filteredRemoteItems
             .sorted(using: sortOrder)
             .enumerated()
             .sorted { lhs, rhs in

@@ -278,6 +278,132 @@ final class TransferQueueSessionFilterTests: XCTestCase {
         XCTAssertEqual(bridge.fetchTransferTasksCallCount, 0)
     }
 
+    func testDisconnectedClearCompletedRemovesFinishedTasksFromVisibleSnapshot() async {
+        let bridge = FakeBridge()
+        bridge.connectionStatus = .connected(endpoint: "test:22")
+        bridge.transferTasks = [
+            makeTask(id: 1, sessionId: 10, name: "completed", status: .completed),
+            makeTask(id: 2, sessionId: 10, name: "failed", status: .failed(message: "boom")),
+            makeTask(id: 3, sessionId: 10, name: "cancelled", status: .cancelled),
+            makeTask(id: 4, sessionId: 10, name: "pending", status: .pending),
+        ]
+        let queue = TransferQueueViewModel(bridge: bridge)
+        await queue.refresh()
+        XCTAssertEqual(queue.tasks.map(\.id), [1, 2, 3, 4])
+
+        bridge.connectionStatus = .disconnected
+        let fetchCountBeforeClear = bridge.fetchTransferTasksCallCount
+        await queue.clearCompleted()
+
+        XCTAssertEqual(queue.tasks.map(\.id), [4])
+        XCTAssertFalse(queue.hasFinishedTasks)
+        XCTAssertEqual(bridge.fetchTransferTasksCallCount, fetchCountBeforeClear)
+        XCTAssertEqual(bridge.clearCompletedTransfersCallCount, 1)
+    }
+
+    func testDisconnectedClearAllEmptiesVisibleSnapshot() async {
+        let bridge = FakeBridge()
+        bridge.connectionStatus = .connected(endpoint: "test:22")
+        bridge.transferTasks = [
+            makeTask(id: 1, sessionId: 10, name: "completed", status: .completed),
+            makeTask(id: 2, sessionId: 10, name: "pending", status: .pending),
+        ]
+        let queue = TransferQueueViewModel(bridge: bridge)
+        await queue.refresh()
+        XCTAssertEqual(queue.tasks.count, 2)
+
+        bridge.connectionStatus = .disconnected
+        let fetchCountBeforeClear = bridge.fetchTransferTasksCallCount
+        await queue.clearAll()
+
+        XCTAssertTrue(queue.tasks.isEmpty)
+        XCTAssertEqual(bridge.fetchTransferTasksCallCount, fetchCountBeforeClear)
+        XCTAssertEqual(bridge.clearAllTransfersCallCount, 1)
+    }
+
+    func testConnectedClearCompletedRefreshesSnapshot() async {
+        let bridge = FakeBridge()
+        bridge.connectionStatus = .connected(endpoint: "test:22")
+        bridge.transferTasks = [
+            makeTask(id: 1, sessionId: 10, name: "completed", status: .completed),
+            makeTask(id: 2, sessionId: 10, name: "pending", status: .pending),
+        ]
+        let queue = TransferQueueViewModel(bridge: bridge)
+        await queue.refresh()
+        let fetchCountBeforeClear = bridge.fetchTransferTasksCallCount
+
+        await queue.clearCompleted()
+
+        XCTAssertEqual(bridge.clearCompletedTransfersCallCount, 1)
+        XCTAssertEqual(bridge.fetchTransferTasksCallCount, fetchCountBeforeClear + 1)
+        XCTAssertEqual(queue.tasks.map(\.id), [2])
+    }
+
+    func testConnectedClearAllRefreshesSnapshot() async {
+        let bridge = FakeBridge()
+        bridge.connectionStatus = .connected(endpoint: "test:22")
+        bridge.transferTasks = [
+            makeTask(id: 1, sessionId: 10, name: "completed", status: .completed),
+            makeTask(id: 2, sessionId: 10, name: "pending", status: .pending),
+        ]
+        let queue = TransferQueueViewModel(bridge: bridge)
+        await queue.refresh()
+        let fetchCountBeforeClear = bridge.fetchTransferTasksCallCount
+
+        await queue.clearAll()
+
+        XCTAssertEqual(bridge.clearAllTransfersCallCount, 1)
+        XCTAssertEqual(bridge.fetchTransferTasksCallCount, fetchCountBeforeClear + 1)
+        XCTAssertTrue(queue.tasks.isEmpty)
+    }
+
+    func testDisconnectedClearCompletedFailurePreservesSnapshot() async {
+        let bridge = FakeBridge()
+        bridge.connectionStatus = .connected(endpoint: "test:22")
+        bridge.transferTasks = [
+            makeTask(id: 1, sessionId: 10, name: "completed", status: .completed),
+            makeTask(id: 2, sessionId: 10, name: "pending", status: .pending),
+        ]
+        let queue = TransferQueueViewModel(bridge: bridge)
+        await queue.refresh()
+        let tasksBeforeClear = queue.tasks
+        bridge.connectionStatus = .disconnected
+        let fetchCountBeforeClear = bridge.fetchTransferTasksCallCount
+        let expectedError = DockBridgeError.Other(message: "simulated clear completed failure")
+        bridge.clearCompletedTransfersError = expectedError
+
+        await queue.clearCompleted()
+
+        XCTAssertEqual(bridge.clearCompletedTransfersCallCount, 1)
+        XCTAssertEqual(queue.tasks, tasksBeforeClear)
+        XCTAssertTrue(queue.hasFinishedTasks)
+        XCTAssertEqual(queue.errorMessage, expectedError.dockBridgeUserMessage)
+        XCTAssertEqual(bridge.fetchTransferTasksCallCount, fetchCountBeforeClear)
+    }
+
+    func testDisconnectedClearAllFailurePreservesSnapshot() async {
+        let bridge = FakeBridge()
+        bridge.connectionStatus = .connected(endpoint: "test:22")
+        bridge.transferTasks = [
+            makeTask(id: 1, sessionId: 10, name: "completed", status: .completed),
+            makeTask(id: 2, sessionId: 10, name: "pending", status: .pending),
+        ]
+        let queue = TransferQueueViewModel(bridge: bridge)
+        await queue.refresh()
+        let tasksBeforeClear = queue.tasks
+        bridge.connectionStatus = .disconnected
+        let fetchCountBeforeClear = bridge.fetchTransferTasksCallCount
+        let expectedError = DockBridgeError.Other(message: "simulated clear all failure")
+        bridge.clearAllTransfersError = expectedError
+
+        await queue.clearAll()
+
+        XCTAssertEqual(bridge.clearAllTransfersCallCount, 1)
+        XCTAssertEqual(queue.tasks, tasksBeforeClear)
+        XCTAssertEqual(queue.errorMessage, expectedError.dockBridgeUserMessage)
+        XCTAssertEqual(bridge.fetchTransferTasksCallCount, fetchCountBeforeClear)
+    }
+
     private func makeTask(
         id: UInt64,
         sessionId: UInt64,

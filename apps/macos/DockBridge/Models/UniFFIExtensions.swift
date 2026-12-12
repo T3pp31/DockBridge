@@ -30,7 +30,17 @@ extension RemoteFileRecord: Identifiable {
     }
 }
 
-extension TransferTaskRecord: Identifiable {}
+extension TransferTaskRecord: Identifiable {
+    /// Matches the terminal statuses removed by the transfer manager's clear-completed operation.
+    var isFinished: Bool {
+        switch status {
+        case .completed, .failed, .cancelled:
+            return true
+        case .pending, .inProgress:
+            return false
+        }
+    }
+}
 
 extension DockBridgeError {
     var userFriendlyMessage: String {

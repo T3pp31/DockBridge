@@ -115,6 +115,7 @@ user_goal = "リモートディレクトリを移動し、ファイル一覧と�
 entry_points = ["apps/macos/DockBridge/Views/Main/RemotePaneView.swift"]
 implementation = [
   "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
+  "apps/macos/DockBridge/Views/Main/FileDropModifiers.swift",
   "apps/macos/DockBridge/Services/RemoteNamespaceOperationService.swift",
   "crates/core/src/sftp/client.rs",
   "crates/core/src/sftp/path.rs",
@@ -124,6 +125,9 @@ verification = ["rust", "macos"]
 test_ids = [
   "testReloadRemoteShowsDotFilesWhenSettingIsOn",
   "testRemoteParentEntryRemainsVisibleWhenHiddenFilesAreOff",
+  "testDeleteRemoteUsesNonRecursiveEntryDelete",
+  "testDeleteRemotePropagatesEntryDeleteError",
+  "testRemoteFileTableRowsRespectFilter",
 ]
 
 [[feature]]
@@ -133,6 +137,7 @@ user_goal = "ローカルディレクトリを移動し、ファイル一覧と�
 entry_points = ["apps/macos/DockBridge/Views/Main/LocalPaneView.swift"]
 implementation = [
   "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
+  "apps/macos/DockBridge/Views/Main/FileDropModifiers.swift",
   "apps/macos/DockBridge/Models/LocalFileItem.swift",
   "apps/macos/DockBridge/Services/LocalFileOperationService.swift",
 ]
@@ -140,6 +145,7 @@ verification = ["macos"]
 test_ids = [
   "testCommitLocalMkdirCreatesDirectoryInCurrentLocalPath",
   "testCommitLocalRenameRenamesItemAndUpdatesSelection",
+  "testLocalFileTableRowsRespectFilter",
 ]
 
 [[feature]]
@@ -173,6 +179,7 @@ user_goal = "転送の進捗を確認し、必要に応じてキャンセルや�
 entry_points = ["apps/macos/DockBridge/Views/Transfer/TransferQueueView.swift"]
 implementation = [
   "apps/macos/DockBridge/ViewModels/TransferQueueViewModel.swift",
+  "apps/macos/DockBridge/Models/UniFFIExtensions.swift",
   "crates/core/src/transfer/manager.rs",
   "crates/core/src/transfer/manager/retry.rs",
 ]
@@ -180,6 +187,12 @@ verification = ["rust", "macos"]
 test_ids = [
   "testCancelInProgressLargeFileUpload",
   "testCanRetryRequiresConnectionEndpointMatchAndTerminalFailure",
+  "testDisconnectedClearCompletedRemovesFinishedTasksFromVisibleSnapshot",
+  "testDisconnectedClearAllEmptiesVisibleSnapshot",
+  "testConnectedClearCompletedRefreshesSnapshot",
+  "testConnectedClearAllRefreshesSnapshot",
+  "testDisconnectedClearCompletedFailurePreservesSnapshot",
+  "testDisconnectedClearAllFailurePreservesSnapshot",
   "testConnectStoresAuthoritativeEndpointReturnedByRust",
   "testFilteredTasksIgnoresActiveEndpointWhenSessionScopeIsSet",
   "testFilteredTasksUsesStableEndpointAcrossReconnectSessionIds",
@@ -287,4 +300,22 @@ verification = ["macos"]
 test_ids = [
   "testCheckOnLaunchPresentsWithoutHostKeyPrompt",
   "testDownloadVerifyAndRevealRejectsChecksumMismatch",
+]
+
+[[feature]]
+id = "main-window-layout"
+name = "メインウィンドウレイアウト"
+user_goal = "2ペイン画面をウィンドウサイズへ追従させ、狭すぎる幅への縮小を防ぐ"
+entry_points = ["apps/macos/DockBridge/Views/Main/MainView.swift"]
+implementation = [
+  "apps/macos/DockBridge/UI/WindowLayout.swift",
+  "apps/macos/DockBridge/UI/WindowMinSizeModifier.swift",
+]
+verification = ["macos"]
+test_ids = [
+  "testWindowMinSizeContributesMinimumContentWidth",
+  "testWindowMinSizePropagatesContentMinimumWidthToWindow",
+  "testWindowMinSizeDoesNotApplyHeightAsContentConstraint",
+  "testWindowMinSizeHostsWindowModifierWithRequestedSize",
+  "testWindowMinSizeModifierAppliesRequestedWindowMinimum",
 ]
