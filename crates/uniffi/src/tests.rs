@@ -599,7 +599,7 @@ async fn retry_connection_lost_removes_session_after_non_connection_failure_keep
     server
         .failures
         .fail_remote_write_remaining
-        .store(10, Ordering::SeqCst);
+        .store(2, Ordering::SeqCst);
     let handler = Arc::new(RecordingDisconnectHandler::default());
     let client = client_with_session(server.connect_session().await, handler.clone());
     let local = tempfile::tempdir().unwrap();
@@ -619,18 +619,35 @@ async fn retry_connection_lost_removes_session_after_non_connection_failure_keep
     assert!(client.sessions.lock().await.contains_key(&1));
     assert!(handler.events.lock().unwrap().is_empty());
 
-    server
-        .failures
-        .fail_remote_write_remaining
-        .store(0, Ordering::SeqCst);
+    client
+        .retry_transfer(1, failed_task_id)
+        .await
+        .expect("non-connection retry registration must succeed");
+    let non_connection_retry_id = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let replacement = client.get_transfer_queue().into_iter().find(|task| {
+                task.id != failed_task_id
+                    && matches!(task.status, TransferStatusRecord::Failed { .. })
+            });
+            if let Some(task) = replacement {
+                break task.id;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("non-connection retry failure must be observed");
+    assert!(client.sessions.lock().await.contains_key(&1));
+    assert!(handler.events.lock().unwrap().is_empty());
+
     server
         .failures
         .fail_remote_write_connection_lost
         .store(true, Ordering::SeqCst);
     client
-        .retry_transfer(1, failed_task_id)
+        .retry_transfer(1, non_connection_retry_id)
         .await
-        .expect("retry registration must succeed");
+        .expect("connection-loss retry registration must succeed");
 
     let events = wait_for_disconnect_events(&handler).await;
     assert_eq!(events.len(), 1);
@@ -1060,6 +1077,44 @@ fn task(status: TransferStatus) -> TransferTask {
         status,
         bytes_transferred: 0,
         total_bytes: 100,
+    }
+}
+
+#[test]
+fn background_transfer_result_prioritizes_connection_failure() {
+    let first = task(TransferStatus::Failed {
+        message: "permission denied".to_string(),
+    });
+    let mut second = task(TransferStatus::Failed {
+        message: "write failed: connection lost".to_string(),
+    });
+    second.id = 2;
+
+    let error = background_transfer_result(Ok((vec![first, second], BatchResult::default())))
+        .expect_err("failed transfer tasks must become an error");
+
+    match error {
+        DockBridgeError::Other { message } => {
+            assert!(message.contains("connection lost"), "{message}");
+            assert!(!message.contains("permission denied"), "{message}");
+        }
+        other => panic!("expected Other error, got {other:?}"),
+    }
+}
+
+#[test]
+fn background_transfer_result_preserves_outer_transfer_error() {
+    let error = background_transfer_result(Err(TransferError::RetriesExhausted {
+        attempts: 1,
+        message: "connection lost".to_string(),
+    }))
+    .expect_err("the outer transfer error must be preserved");
+
+    match error {
+        DockBridgeError::Other { message } => {
+            assert!(message.contains("connection lost"), "{message}")
+        }
+        other => panic!("expected Other error, got {other:?}"),
     }
 }
 

@@ -76,6 +76,7 @@ fn background_transfer_result(
         Ok(execution) => execution,
         Err(error) => return Err(map_error(error)),
     };
+    // INVARIANT: BatchResult contains only counts, so per-task statuses are the sole source of failure detail.
     let mut first_failure = None;
     let mut connection_failure = None;
     for task in &tasks {
