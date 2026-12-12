@@ -125,6 +125,7 @@ test_ids = [
   "testReloadRemoteShowsDotFilesWhenSettingIsOn",
   "testRemoteParentEntryRemainsVisibleWhenHiddenFilesAreOff",
   "testDeleteRemoteUsesNonRecursiveEntryDelete",
+  "testDeleteRemotePropagatesEntryDeleteError",
 ]
 
 [[feature]]

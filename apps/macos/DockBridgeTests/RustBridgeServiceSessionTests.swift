@@ -230,6 +230,29 @@ final class RustBridgeServiceSessionTests: XCTestCase {
         XCTAssertFalse(call.recursive)
     }
 
+    func testDeleteRemotePropagatesEntryDeleteError() async throws {
+        let expectedError = DockBridgeError.Other(message: "directory is not empty")
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(1),
+            initialDirectoryResult: .success("/"),
+            deleteEntryError: expectedError
+        )
+        let bridge = try makeBridgeWithMockClient(mockClient)
+        try bridge.prepareClient()
+        _ = try addConnectedSession(to: bridge, sessionID: 11)
+
+        do {
+            try await bridge.deleteRemote(path: "/non-empty-directory")
+            XCTFail("Expected deleteEntry error")
+        } catch let error as DockBridgeError {
+            XCTAssertEqual(error, expectedError)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        XCTAssertEqual(mockClient.entryDeleteCalls.count, 1)
+    }
+
     private func addConnectedSession(to bridge: RustBridgeService, sessionID: UInt64) throws -> RemoteSession {
         bridge.applyConnectionStateForTesting(
             status: .connected(endpoint: "test@example.com"),
@@ -593,6 +616,7 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
     private let initialDirectoryResult: Result<String, Error>
     private let disconnectError: Error?
     private let cancelTransferError: Error?
+    private let deleteEntryError: Error?
     private let endpointOverride: TransferEndpointRecord?
     private var _disconnectedSessionIDs: [UInt64] = []
     private var _transferQueueMainThreadFlags: [Bool] = []
@@ -650,6 +674,7 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
         initialDirectoryResult: Result<String, Error>,
         disconnectError: Error? = nil,
         cancelTransferError: Error? = nil,
+        deleteEntryError: Error? = nil,
         endpointOverride: TransferEndpointRecord? = nil,
         statResults: [String: RemoteFileRecord] = [:],
         connectDelay: Duration? = nil,
@@ -660,6 +685,7 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
         self.initialDirectoryResult = initialDirectoryResult
         self.disconnectError = disconnectError
         self.cancelTransferError = cancelTransferError
+        self.deleteEntryError = deleteEntryError
         self.endpointOverride = endpointOverride
         self.statResults = statResults
         self.connectDelay = connectDelay
@@ -723,6 +749,9 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
 
     func deleteEntry(sessionId: UInt64, remotePath: String, recursive: Bool) async throws -> UInt64 {
         lock.withLock { _entryDeleteCalls.append((sessionId, remotePath, recursive)) }
+        if let deleteEntryError {
+            throw deleteEntryError
+        }
         return 1
     }
     func download(sessionId: UInt64, remotePath: String, localPath: String, overwritePolicy: TransferOverwritePolicyRecord) async throws {}
