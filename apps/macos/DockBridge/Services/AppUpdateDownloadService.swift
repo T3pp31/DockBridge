@@ -98,7 +98,7 @@ enum AppUpdateDownloadError: Error, Equatable {
     case revealFailed
     case appBundleNotFound
     case signatureVerificationFailed(ReleaseCodeSignatureVerifierError)
-    /// The signed bundle's version does not match the release version the app
+    /// The verified bundle's version does not match the release version the app
     /// offered, so installing it could downgrade to an older release (issue #1372).
     case versionMismatch(expected: String, actual: String)
     case bundleVersionUnreadable
@@ -218,10 +218,6 @@ final class AppUpdateDownloadService: AppUpdateDownloading, @unchecked Sendable 
             throw AppUpdateDownloadError.signatureVerificationFailed(.unsignedBundle)
         }
 
-        // A signature only proves the bundle is an authentic DockBridge build,
-        // not that it is the release the app offered. Without this check a
-        // validly signed older release could be served under the expected
-        // asset names and downgrade the installation (issue #1372).
         let bundleVersion = try readBundleShortVersion(at: appBundleURL)
         guard VersionComparator.compare(bundleVersion, update.version) == .orderedSame else {
             throw AppUpdateDownloadError.versionMismatch(

@@ -107,8 +107,9 @@ enum AppUpdateConfig {
     static let requireNotarizedUpdates = AppUpdateReleaseConfig.requireNotarizedUpdates
 
     /// In-app update installation (download → verify → mount DMG) is only allowed when
-    /// the required signature policy is complete. Until the signing identity values
-    /// are configured, keep the release-page fallback and fail closed.
+    /// a signed or notarized update policy is complete. Unsigned policies keep the
+    /// release-page fallback because checksum and bundle metadata alone do not prove
+    /// vendor authenticity independently of the release channel.
     static var inAppUpdateInstallationEnabled: Bool {
         isInAppUpdateInstallationEnabled(for: ReleaseVerificationPolicy.current)
     }

@@ -41,7 +41,7 @@ struct UpdateAvailableView: View {
                 )
             } else {
                 DialogFootnote(
-                    text: String(localized: "In-app installation is disabled until signed and notarized releases are available. Open the release page to download the DMG manually and verify it before installing.")
+                    text: String(localized: "In-app installation is disabled because DockBridge releases are unsigned. Open the release page to download the DMG manually, verify its checksum and provenance, then install it.")
                 )
             }
 

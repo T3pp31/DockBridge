@@ -195,8 +195,14 @@ final class UpdateCheckViewModelTests: XCTestCase {
         XCTAssertEqual(openedURLs, [URL(string: "https://github.com/T3pp31/DockBridge/releases/tag/v0.2.0")!])
         XCTAssertTrue(mockDownloadService.downloadedUpdates.isEmpty)
         XCTAssertNotNil(disabledViewModel.downloadErrorMessage)
-        XCTAssertTrue(disabledViewModel.downloadErrorMessage?.contains("In-app installation is disabled") == true)
+        XCTAssertTrue(disabledViewModel.downloadErrorMessage?.contains("releases are unsigned") == true)
         XCTAssertFalse(disabledViewModel.isDownloadingUpdate)
+    }
+
+    func testCurrentUnsignedReleasePolicyDisablesInAppInstallation() {
+        XCTAssertFalse(AppUpdateConfig.requireSignedUpdates)
+        XCTAssertFalse(AppUpdateConfig.requireNotarizedUpdates)
+        XCTAssertFalse(AppUpdateConfig.inAppUpdateInstallationEnabled)
     }
 
     func testInAppInstallationRequiresCompleteSignaturePolicy() {

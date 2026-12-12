@@ -1,5 +1,5 @@
 [release]
-version = "1.1.2"
+version = "1.1.3"
 app_name = "DockBridge"
 min_macos = "15.0"
 github_repo = "T3pp31/DockBridge"
@@ -9,11 +9,12 @@ asset_name_template = "{app_name}-{version}-macOS.dmg"
 # Supported placeholders: {app_name}, {version}; any other fails the release.
 cli_name_template = "dockbridge-{version}-macOS"
 bundle_identifier = "com.dockbridge.app"
-# Set when SIGN_AND_NOTARIZE=true in the release workflow.
+# Public releases are unsigned and unnotarized. The optional signing identity
+# fields remain empty unless a future release policy re-enables SIGN_AND_NOTARIZE=true.
 team_id = ""
 signing_certificate_fingerprint_sha256 = ""
-require_signed_updates = true
-require_notarized_updates = true
+require_signed_updates = false
+require_notarized_updates = false
 # SBOM (CycloneDX JSON, source SBOM from Cargo.lock via cargo-cyclonedx)
 sbom_name_template = "{app_name}-{version}.cdx.json"
 sbom_manifest_path = "crates/uniffi/Cargo.toml"

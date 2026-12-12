@@ -288,8 +288,8 @@ test_ids = [
 
 [[feature]]
 id = "app-updates"
-name = "アプリ更新確認とインストール"
-user_goal = "新しいリリースを確認し、検証済みの更新をインストールする"
+name = "アプリ更新確認とリリース案内"
+user_goal = "新しいリリースを確認し、検証手順つきのリリースページへ案内する"
 entry_points = ["apps/macos/DockBridge/Views/Update/UpdateAvailableView.swift"]
 implementation = [
   "apps/macos/DockBridge/ViewModels/UpdateCheckViewModel.swift",
