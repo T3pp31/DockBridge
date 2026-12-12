@@ -108,7 +108,8 @@ pub(super) async fn create_exclusive_local_partial(
         remote: remote.to_string(),
         local: local.to_string(),
         message: format!(
-            "failed to create exclusive partial file after {MAX_PARTIAL_CREATE_ATTEMPTS} attempts"
+            "failed to create exclusive partial file after {} attempts",
+            MAX_PARTIAL_CREATE_ATTEMPTS + 1
         ),
     })
 }
@@ -118,7 +119,7 @@ pub(super) async fn open_exclusive_local_file(path: &Path) -> std::io::Result<to
     options.create_new(true).write(true);
     #[cfg(unix)]
     {
-        options.custom_flags(libc::O_NOFOLLOW);
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
     options.open(path).await
 }
@@ -241,6 +242,8 @@ pub(super) struct PartialLocalTransfer {
     /// When `true`, an error path must NOT delete the partial: a later attempt
     /// can resume it (issue #313). Cancellation always deletes.
     keep_on_error: bool,
+    /// Only deterministic partials are discoverable by later resume attempts.
+    resumable: bool,
 }
 
 impl PartialLocalTransfer {
@@ -254,6 +257,8 @@ impl PartialLocalTransfer {
     ) -> Result<Self, SftpError> {
         let (partial_path, local_file) =
             create_exclusive_local_partial(parent, local, remote).await?;
+        let resumable = partial_path
+            == partial_local_path_for_suffix(parent, &resume_partial_suffix(local, remote));
         Ok(Self {
             partial_path,
             local_file: Some(local_file),
@@ -264,6 +269,7 @@ impl PartialLocalTransfer {
             overwrite_policy,
             remote_metadata,
             keep_on_error: false,
+            resumable,
         })
     }
 
@@ -303,6 +309,7 @@ impl PartialLocalTransfer {
             overwrite_policy,
             remote_metadata,
             keep_on_error: true,
+            resumable: true,
         }))
     }
 
@@ -316,6 +323,11 @@ impl PartialLocalTransfer {
         self.local_file
             .as_mut()
             .expect("partial local file handle missing")
+    }
+
+    #[cfg(test)]
+    pub(super) fn keeps_partial_on_error_for_test(&self) -> bool {
+        self.keep_on_error
     }
 
     pub(super) async fn open_local_partial_for_append(
@@ -342,10 +354,12 @@ impl PartialLocalTransfer {
         Ok(file)
     }
 
-    /// Marks the partial to survive ordinary error paths so a later attempt
-    /// can resume from it. Strict aborts (cancellation) still delete it.
+    /// Marks a deterministic partial to survive ordinary error paths so a
+    /// later attempt can resume it. Strict aborts (cancellation) still delete it.
     pub(super) fn mark_keep_on_error(&mut self) {
-        self.keep_on_error = true;
+        if self.resumable {
+            self.keep_on_error = true;
+        }
     }
 
     /// Applies the captured remote mtime (and Unix permission bits) to the
