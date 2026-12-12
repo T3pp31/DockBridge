@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- バックグラウンドのアップロード・ダウンロード・転送再試行が接続断で失敗した場合、セッションを即座に破棄して切断通知を一度だけ送信するよう修正。接続断ではない転送失敗ではセッションを維持 (#1599)。
+
 ## [1.1.3] - 2026-12-13
 
 ### Changed
