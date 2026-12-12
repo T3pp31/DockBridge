@@ -156,8 +156,11 @@ entry_points = ["apps/macos/DockBridge/Views/Main/MainViewCommands.swift"]
 implementation = [
   "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
   "crates/core/src/sftp/client.rs",
+  "crates/core/src/sftp/client/partial_local.rs",
+  "crates/core/src/sftp/client/partial_remote.rs",
   "crates/core/src/sftp/client/pipeline.rs",
   "crates/core/src/sftp/client/transfers.rs",
+  "crates/core/src/sftp/client/upload_io.rs",
   "crates/core/src/sftp/path.rs",
   "crates/core/src/sftp/tree.rs",
   "crates/core/src/transfer/manager.rs",
@@ -168,9 +171,13 @@ test_ids = [
   "pipelined_download_depth1_completes_without_deadlock",
   "pipelinable_writer_resumes_at_initial_offset",
   "pipelinable_writer_reports_progress_after_bytes_are_visible",
+  "create_exclusive_local_partial_fallback_preserves_existing_file",
+  "create_exclusive_local_partial_prefers_deterministic_name",
+  "create_remote_partial_fallback_preserves_existing_file_without_retention",
   "download_cancellable_resumes_existing_partial_to_final_file",
   "download_initial_failure_uses_deterministic_partial_and_retry_resumes",
   "upload_initial_failure_uses_deterministic_partial_and_retry_resumes",
+  "upload_remote_write_failure_after_progress_keeps_deterministic_partial",
   "download_local_flush_failure_cleans_up_local_partial",
 ]
 

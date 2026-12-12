@@ -41,6 +41,9 @@ pub struct FailureConfig {
     pub fail_remote_write: AtomicBool,
     /// Number of consecutive WRITEs to fail with `SSH_FX_FAILURE` (F34).
     pub fail_remote_write_remaining: AtomicU64,
+    /// Fail the first WRITE attempted after this many successful WRITEs; zero disables it.
+    pub fail_remote_write_after_successes: AtomicU64,
+    pub successful_write_count: AtomicU64,
     /// Total WRITE requests handled by the test server (F34).
     pub write_count: AtomicU64,
     /// Recorded `(offset, len)` of every successful WRITE request (F44).
@@ -609,7 +612,7 @@ impl russh_sftp::server::Handler for SftpHandler {
         id: u32,
         filename: String,
         pflags: OpenFlags,
-        _attrs: FileAttributes,
+        attrs: FileAttributes,
     ) -> Result<Handle, Self::Error> {
         let local = self.resolve(&filename);
         if !self.is_within_root(&local) {
@@ -639,6 +642,12 @@ impl russh_sftp::server::Handler for SftpHandler {
         }
         if pflags.contains(OpenFlags::APPEND) {
             options.append(true);
+        }
+        #[cfg(unix)]
+        if pflags.contains(OpenFlags::CREATE) {
+            if let Some(mode) = attrs.permissions {
+                options.mode(mode & 0o7777);
+            }
         }
 
         let file = options.open(&local).await.map_err(|err| {
@@ -758,6 +767,20 @@ impl russh_sftp::server::Handler for SftpHandler {
         {
             return Ok(Self::err_status(id, StatusCode::Failure, "write failed"));
         }
+        let fail_after = self
+            .failures
+            .fail_remote_write_after_successes
+            .load(Ordering::SeqCst);
+        if fail_after != 0
+            && self.failures.successful_write_count.load(Ordering::SeqCst) >= fail_after
+            && self
+                .failures
+                .fail_remote_write_after_successes
+                .compare_exchange(fail_after, 0, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+        {
+            return Ok(Self::err_status(id, StatusCode::Failure, "write failed"));
+        }
 
         // Simulate a server that stalls on a WRITE ack (issue #306): block
         // this handler until `write_unhang` is notified. The client must time
@@ -781,6 +804,9 @@ impl russh_sftp::server::Handler for SftpHandler {
             .write_all(&data)
             .await
             .map_err(|_| StatusCode::Failure)?;
+        self.failures
+            .successful_write_count
+            .fetch_add(1, Ordering::SeqCst);
         self.failures
             .write_requests
             .lock()

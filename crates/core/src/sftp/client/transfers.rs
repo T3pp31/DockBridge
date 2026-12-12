@@ -358,26 +358,24 @@ impl<'a> SftpClient<'a> {
         drop(writer);
 
         if let Err(err) = result {
-            let cancelled = matches!(err, DownloadFlowError::Cancelled);
-            if !cancelled && written_bytes > 0 {
+            let cancelled =
+                matches!(err, DownloadFlowError::Cancelled) || cancellation.is_cancelled();
+            if cancelled {
+                let _ = partial.abort(true, &mut remote_file).await;
+                return Err(SftpError::Cancelled);
+            }
+            if written_bytes > 0 {
                 // INVARIANT: Bytes already written are an ordered prefix of the remote file, so the deterministic partial is resumable (issue #1598).
                 partial.mark_keep_on_error();
             }
-            let cleanup_err = if cancelled {
-                match partial.abort(true, &mut remote_file).await {
-                    Ok(note) => note,
-                    Err(e) => Some(e),
-                }
-            } else {
-                // Best-effort remote close + local partial delete. `abort(false)`
-                // never fails hard on remote shutdown (already closed handles are
-                // logged and ignored) so cleanup of the local partial can proceed.
-                // A cleanup failure must not mask the original transfer error
-                // (issue #792); record it and keep the original `err` as primary.
-                match partial.abort(false, &mut remote_file).await {
-                    Ok(note) => note,
-                    Err(e) => Some(e),
-                }
+            // Best-effort remote close + local partial delete. `abort(false)`
+            // never fails hard on remote shutdown (already closed handles are
+            // logged and ignored) so cleanup of the local partial can proceed.
+            // A cleanup failure must not mask the original transfer error
+            // (issue #792); record it and keep the original `err` as primary.
+            let cleanup_err = match partial.abort(false, &mut remote_file).await {
+                Ok(note) => note,
+                Err(e) => Some(e),
             };
             return Err(match err {
                 DownloadFlowError::Cancelled => SftpError::Cancelled,
