@@ -8,10 +8,11 @@ This crate exists so bssh can ship faster bulk SFTP transfers independently, whi
 
 ### Client: pipelined file I/O (`src/client/fs/file.rs`)
 
-Two helpers on `client::fs::File` keep many SFTP requests in flight at once, hiding per-request round-trip latency (mirroring how OpenSSH's `sftp` client keeps ~64 requests outstanding):
+Pipelined helpers on `client::fs::File` keep many SFTP requests in flight at once, hiding per-request round-trip latency (mirroring how OpenSSH's `sftp` client keeps ~64 requests outstanding):
 
 - `File::write_all_pipelined(reader, max_inflight)` streams a reader to the remote file with up to `max_inflight` concurrent `SSH_FXP_WRITE`s.
 - `File::read_to_writer_pipelined(writer, max_inflight)` streams the remote file to a writer with up to `max_inflight` concurrent `SSH_FXP_READ`s, reassembling chunks in offset order so the output matches a sequential read.
+- `File::read_to_owned_chunk_writer_pipelined(writer, max_inflight)` provides the same ordered stream through owned `Vec<u8>` chunks so positional local writers can avoid copying each chunk.
 
 Re-applied on sync from `patches/pipelined-file-io.patch`.
 
