@@ -773,7 +773,7 @@ dependencies = [
 
 [[package]]
 name = "dockbridge-cli"
-version = "0.1.6"
+version = "1.1.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -791,7 +791,7 @@ dependencies = [
 
 [[package]]
 name = "dockbridge-core"
-version = "0.1.6"
+version = "1.1.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -819,7 +819,7 @@ dependencies = [
 
 [[package]]
 name = "dockbridge-uniffi"
-version = "0.1.6"
+version = "1.1.2"
 dependencies = [
  "async-trait",
  "dockbridge-core",
@@ -3322,7 +3322,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.6"
+version = "1.1.2"
 dependencies = [
  "clap",
  "serde",

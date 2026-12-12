@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-13
+
 ### Changed
 
 - Upgrade `russh` to 0.66.1 and `ssh-key` to 0.7.0-rc.13 so the SSH dependency
@@ -280,6 +282,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Early releases are unsigned; see the download site for Gatekeeper instructions
 - Developer ID signing and Apple Notarization are planned for v1.0
 
+[1.1.2]: https://github.com/T3pp31/DockBridge/releases/tag/v1.1.2
 [v1.1.1]: https://github.com/T3pp31/DockBridge/releases/tag/v1.1.1
 [v1.1.0]: https://github.com/T3pp31/DockBridge/releases/tag/v1.1.0
 [v1.0.7]: https://github.com/T3pp31/DockBridge/releases/tag/v1.0.7
