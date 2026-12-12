@@ -36,6 +36,21 @@ PACKAGE_APP_ONLY="${PACKAGE_APP_ONLY:-false}"
 PREBUILT_APP_PATH="${PREBUILT_APP_PATH:-}"
 APP_ARCHIVE_PATH="${APP_ARCHIVE_PATH:-}"
 
+require_signed_updates="$(read_release_value --bool require_signed_updates)"
+require_notarized_updates="$(read_release_value --bool require_notarized_updates)"
+
+if [[ "$PACKAGE_APP_ONLY" != "true" ]]; then
+  if [[ "$SIGN_AND_NOTARIZE" == "true" ]]; then
+    if [[ "$require_signed_updates" != "true" || "$require_notarized_updates" != "true" ]]; then
+      echo "error: SIGN_AND_NOTARIZE=true requires require_signed_updates and require_notarized_updates=true in config/release.toml" >&2
+      exit 1
+    fi
+  elif [[ "$require_signed_updates" == "true" || "$require_notarized_updates" == "true" ]]; then
+    echo "error: SIGN_AND_NOTARIZE=false cannot package a release while require_signed_updates or require_notarized_updates=true in config/release.toml" >&2
+    exit 1
+  fi
+fi
+
 if [[ "$PACKAGE_APP_ONLY" == "true" && "$SIGN_AND_NOTARIZE" == "true" ]]; then
   echo "error: PACKAGE_APP_ONLY=true cannot be combined with SIGN_AND_NOTARIZE=true" >&2
   exit 1
@@ -122,15 +137,6 @@ else
       echo "Unsigned app bundle ready: ${APP_PATH}"
     fi
     exit 0
-  fi
-fi
-
-if [[ "$SIGN_AND_NOTARIZE" == "true" ]]; then
-  require_signed_updates="$(read_release_value --bool require_signed_updates)"
-  require_notarized_updates="$(read_release_value --bool require_notarized_updates)"
-  if [[ "$require_signed_updates" != "true" || "$require_notarized_updates" != "true" ]]; then
-    echo "error: SIGN_AND_NOTARIZE=true requires require_signed_updates and require_notarized_updates=true in config/release.toml" >&2
-    exit 1
   fi
 fi
 

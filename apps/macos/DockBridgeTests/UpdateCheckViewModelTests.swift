@@ -194,8 +194,7 @@ final class UpdateCheckViewModelTests: XCTestCase {
 
         XCTAssertEqual(openedURLs, [URL(string: "https://github.com/T3pp31/DockBridge/releases/tag/v0.2.0")!])
         XCTAssertTrue(mockDownloadService.downloadedUpdates.isEmpty)
-        XCTAssertNotNil(disabledViewModel.downloadErrorMessage)
-        XCTAssertTrue(disabledViewModel.downloadErrorMessage?.contains("releases are unsigned") == true)
+        XCTAssertEqual(disabledViewModel.downloadErrorMessage, AppUpdateConfig.unsignedReleaseInstallDisabledMessage)
         XCTAssertFalse(disabledViewModel.isDownloadingUpdate)
     }
 

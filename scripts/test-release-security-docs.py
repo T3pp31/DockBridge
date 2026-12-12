@@ -32,6 +32,31 @@ class ReleaseSecurityDocsTests(unittest.TestCase):
                 text = (ROOT / name).read_text(encoding="utf-8")
                 self.assertRegex(section(text, headings[0]), rf"\[[^\]]+\]\({re.escape(POLICY)}\)")
 
+    def test_canonical_unsigned_policy_and_verification_requirements(self):
+        canonical = " ".join((ROOT / "docs/security.md").read_text(encoding="utf-8").split())
+        for required in [
+            "Current public releases are unsigned and are not notarized.",
+            "SHA-256 checksum",
+            "gh attestation verify",
+            "Open Anyway",
+            "Do not use `xattr`, remove quarantine attributes, or use Terminal workarounds.",
+            "In-app update installation",
+            "remains disabled for unsigned releases",
+            "restore the signing steps in",
+            "set-key-partition-list",
+            "notarytool",
+            "update the release gating tests",
+        ]:
+            with self.subTest(required=required):
+                self.assertIn(required, canonical)
+
+        roadmap = " ".join((ROOT / "docs/roadmap.md").read_text(encoding="utf-8").split())
+        self.assertIn("workflow-side signing steps were removed", roadmap)
+
+        readme_download = section((ROOT / "README.md").read_text(encoding="utf-8"), "Download")
+        self.assertIn("first-launch approval steps", readme_download)
+        self.assertIn("Never use `xattr`", readme_download)
+
     def test_summaries_do_not_duplicate_signing_or_notarization_status(self):
         # Both affirmative and negative status claims belong only in the policy.
         # This catches the old "unsigned / not notarized" and "signed and

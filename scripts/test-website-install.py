@@ -154,9 +154,22 @@ class WebsiteInstallTests(unittest.TestCase):
         ]
         self.assertEqual(positions, sorted(positions))
 
+        open_anyway_steps = [step for step in self.steps if "Open Anyway" in step]
+        self.assertEqual(len(open_anyway_steps), 1)
+        self.assertIn("Only if both verification checks succeeded", open_anyway_steps[0])
+
         lowered = self.page_text.lower()
-        for forbidden in ["right-click", "control-click", "xattr -"]:
+        for forbidden in [
+            "right-click", "control-click", "xattr -", "run xattr", "spctl", "master-disable",
+            "allow anyway", "disable gatekeeper", "override gatekeeper",
+        ]:
             self.assertNotIn(forbidden, lowered)
+
+        plain_text = self.page_text.replace("`", "")
+        xattr_sentences = re.findall(r"[^.!?]*\bxattr\b[^.!?]*[.!?]", plain_text, flags=re.IGNORECASE)
+        self.assertGreaterEqual(len(xattr_sentences), 1)
+        for sentence in xattr_sentences:
+            self.assertRegex(sentence.lower(), r"\bnever\s+use\s+xattr\b")
 
 
 if __name__ == "__main__":
