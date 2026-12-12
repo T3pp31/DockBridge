@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- 初回のアップロード・ダウンロードでも決定論的な partial 名を使用し、データ転送後の普通のエラーでは partial を保持して次回転送時に保存済みオフセットから再開するよう修正。ユーザーキャンセル時は従来どおり partial を削除 (#1598)。
+
 ## [1.1.3] - 2026-12-13
 
 ### Changed
