@@ -106,6 +106,10 @@ enum AppUpdateConfig {
     static let requireSignedUpdates = AppUpdateReleaseConfig.requireSignedUpdates
     static let requireNotarizedUpdates = AppUpdateReleaseConfig.requireNotarizedUpdates
 
+    static var unsignedReleaseInstallDisabledMessage: String {
+        String(localized: "In-app installation is disabled because DockBridge releases are unsigned. Open the release page to download the DMG manually, verify its checksum and provenance, then install it.")
+    }
+
     /// In-app update installation (download → verify → mount DMG) is only allowed when
     /// a signed or notarized update policy is complete. Unsigned policies keep the
     /// release-page fallback because checksum and bundle metadata alone do not prove

@@ -3,10 +3,12 @@
 import os
 import pathlib
 import platform
+import plistlib
 import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PACKAGE_SCRIPT = ROOT / "scripts" / "package-macos-release.sh"
@@ -31,8 +33,14 @@ class PackageMacOSReleaseTests(unittest.TestCase):
 
     def write_config(self, require_signed="false", require_notarized="false"):
         text = RELEASE_CONFIG.read_text(encoding="utf-8")
-        text = text.replace("require_signed_updates = false", f"require_signed_updates = {require_signed}")
-        text = text.replace("require_notarized_updates = false", f"require_notarized_updates = {require_notarized}")
+        replacements = {
+            "require_signed_updates = false": f"require_signed_updates = {require_signed}",
+            "require_notarized_updates = false": f"require_notarized_updates = {require_notarized}",
+        }
+        for original, replacement in replacements.items():
+            self.assertIn(original, text, "update the fixture rewrite for the current release.toml shape")
+            text = text.replace(original, replacement, 1)
+            self.assertIn(replacement, text)
         (self.root / "config" / RELEASE_CONFIG.name).write_text(text, encoding="utf-8")
 
     def run_packaging(self, **env_overrides):
@@ -53,18 +61,115 @@ class PackageMacOSReleaseTests(unittest.TestCase):
             timeout=30,
         )
 
-    def test_unsigned_packaging_rejects_signed_update_policy(self):
-        self.write_config(require_signed="true")
-        result = self.run_packaging()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("SIGN_AND_NOTARIZE=false cannot package", result.stderr)
-        self.assertFalse(self.dist.exists())
+    def release_value(self, *args):
+        return subprocess.run(
+            ["bash", str(self.root / "scripts" / CONFIG_SCRIPT.name), *args],
+            cwd=self.root,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        ).stdout.strip()
 
-    def test_signed_packaging_requires_signed_update_policy(self):
-        result = self.run_packaging(SIGN_AND_NOTARIZE="true")
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("SIGN_AND_NOTARIZE=true requires", result.stderr)
-        self.assertFalse(self.dist.exists())
+    def test_unsigned_packaging_rejects_any_signed_update_requirement(self):
+        for require_signed, require_notarized in [
+            ("true", "false"),
+            ("false", "true"),
+            ("true", "true"),
+        ]:
+            with self.subTest(require_signed=require_signed, require_notarized=require_notarized):
+                self.write_config(require_signed=require_signed, require_notarized=require_notarized)
+                result = self.run_packaging()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("SIGN_AND_NOTARIZE=false cannot package", result.stderr)
+                self.assertFalse(self.dist.exists())
+
+    def test_signed_packaging_requires_both_update_requirements(self):
+        for require_signed, require_notarized in [
+            ("false", "false"),
+            ("true", "false"),
+            ("false", "true"),
+        ]:
+            with self.subTest(require_signed=require_signed, require_notarized=require_notarized):
+                self.write_config(require_signed=require_signed, require_notarized=require_notarized)
+                result = self.run_packaging(SIGN_AND_NOTARIZE="true")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("SIGN_AND_NOTARIZE=true requires", result.stderr)
+                self.assertFalse(self.dist.exists())
+
+    def write_executable(self, path, content):
+        path.write_text(content, encoding="utf-8")
+        path.chmod(0o755)
+
+    def prepare_app_only_build_stubs(self):
+        resources = self.root / "apps" / "macos" / "DockBridge" / "Resources"
+        resources.mkdir(parents=True)
+        with (resources / "Info.plist").open("wb") as plist:
+            plistlib.dump({"CFBundleShortVersionString": "0", "CFBundleVersion": "0"}, plist)
+
+        self.write_executable(self.root / "scripts" / "build-rust.sh", """#!/usr/bin/env bash
+set -euo pipefail
+target="$1"
+output="${CARGO_TARGET_DIR}/${target}/release/libdockbridge_uniffi.a"
+mkdir -p "$(dirname "$output")"
+printf 'rust library' > "$output"
+""")
+        self.write_executable(self.root / "scripts" / "generate-uniffi.sh", """#!/usr/bin/env bash
+exit 0
+""")
+
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        self.write_executable(bin_dir / "lipo", """#!/usr/bin/env bash
+set -euo pipefail
+output=""
+while [[ $# -gt 0 ]]; do
+  if [[ "$1" == "-output" ]]; then
+    output="$2"
+    shift 2
+  else
+    shift
+  fi
+done
+[[ -n "$output" ]]
+mkdir -p "$(dirname "$output")"
+printf 'universal library' > "$output"
+""")
+        self.write_executable(bin_dir / "xcodebuild", """#!/usr/bin/env bash
+set -euo pipefail
+derived=""
+while [[ $# -gt 0 ]]; do
+  if [[ "$1" == "-derivedDataPath" ]]; then
+    derived="$2"
+    shift 2
+  else
+    shift
+  fi
+done
+[[ -n "$derived" ]]
+app="${derived}/Build/Products/Release/DockBridge.app"
+mkdir -p "${app}/Contents/MacOS"
+printf 'app binary' > "${app}/Contents/MacOS/DockBridge"
+chmod +x "${app}/Contents/MacOS/DockBridge"
+""")
+        return bin_dir
+
+    @unittest.skipUnless(platform.system() == "Darwin", "requires macOS plist and ditto tools")
+    def test_package_app_only_allows_intermediate_unsigned_archive_for_later_signing(self):
+        self.write_config(require_signed="true")
+        bin_dir = self.prepare_app_only_build_stubs()
+        archive = self.root / "unsigned-app.zip"
+        result = self.run_packaging(
+            PREBUILT_APP_PATH="",
+            PACKAGE_APP_ONLY="true",
+            APP_ARCHIVE_PATH=str(archive),
+            PATH=f"{bin_dir}:{os.environ.get('PATH', '')}",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(archive.is_file())
+        self.assertGreater(archive.stat().st_size, 0)
+        with zipfile.ZipFile(archive) as zipped:
+            self.assertIn("DockBridge.app/Contents/MacOS/DockBridge", zipped.namelist())
 
     @unittest.skipUnless(
         platform.system() == "Darwin" and shutil.which("hdiutil") and shutil.which("ditto"),
@@ -74,20 +179,10 @@ class PackageMacOSReleaseTests(unittest.TestCase):
         result = self.run_packaging()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-        def release_value(*args):
-            return subprocess.run(
-                ["bash", str(self.root / "scripts" / CONFIG_SCRIPT.name), *args],
-                cwd=self.root,
-                check=True,
-                capture_output=True,
-                text=True,
-                timeout=5,
-            ).stdout.strip()
-
-        asset = release_value(
+        asset = self.release_value(
             "--expand", "asset_name_template",
-            "--version", release_value("version"),
-            "--app-name", release_value("app_name"),
+            "--version", self.release_value("version"),
+            "--app-name", self.release_value("app_name"),
         )
         dmg = self.dist / asset
         checksum = self.dist / f"{asset}.sha256"
@@ -103,6 +198,26 @@ class PackageMacOSReleaseTests(unittest.TestCase):
         )
         self.assertEqual(verification.returncode, 0, verification.stdout + verification.stderr)
         self.assertIn("OK", verification.stdout)
+
+        mount = self.root / "mnt"
+        mount.mkdir()
+        attach = subprocess.run(
+            ["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", str(mount), str(dmg)],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(attach.returncode, 0, attach.stdout + attach.stderr)
+        try:
+            self.assertTrue((mount / "DockBridge.app" / "Contents" / "MacOS" / "DockBridge").is_file())
+        finally:
+            detach = subprocess.run(
+                ["hdiutil", "detach", str(mount)],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(detach.returncode, 0, detach.stdout + detach.stderr)
 
 
 if __name__ == "__main__":

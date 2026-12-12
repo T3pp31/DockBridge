@@ -42,9 +42,16 @@ class ReleaseSecurityDocsTests(unittest.TestCase):
             "Do not use `xattr`, remove quarantine attributes, or use Terminal workarounds.",
             "In-app update installation",
             "remains disabled for unsigned releases",
+            "restore the signing steps in",
+            "set-key-partition-list",
+            "notarytool",
+            "update the release gating tests",
         ]:
             with self.subTest(required=required):
                 self.assertIn(required, canonical)
+
+        roadmap = " ".join((ROOT / "docs/roadmap.md").read_text(encoding="utf-8").split())
+        self.assertIn("workflow-side signing steps were removed", roadmap)
 
         readme_download = section((ROOT / "README.md").read_text(encoding="utf-8"), "Download")
         self.assertIn("first-launch approval steps", readme_download)

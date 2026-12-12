@@ -160,11 +160,16 @@ class WebsiteInstallTests(unittest.TestCase):
 
         lowered = self.page_text.lower()
         for forbidden in [
-            "right-click", "control-click", "xattr -", "spctl", "master-disable",
+            "right-click", "control-click", "xattr -", "run xattr", "spctl", "master-disable",
             "allow anyway", "disable gatekeeper", "override gatekeeper",
         ]:
             self.assertNotIn(forbidden, lowered)
-        self.assertEqual(lowered.count("xattr"), 1)
+
+        plain_text = self.page_text.replace("`", "")
+        xattr_sentences = re.findall(r"[^.!?]*\bxattr\b[^.!?]*[.!?]", plain_text, flags=re.IGNORECASE)
+        self.assertGreaterEqual(len(xattr_sentences), 1)
+        for sentence in xattr_sentences:
+            self.assertRegex(sentence.lower(), r"\bnever\s+use\s+xattr\b")
 
 
 if __name__ == "__main__":
