@@ -647,6 +647,20 @@ final class MainViewModelTestabilityTests: XCTestCase {
 
         let table = RemoteFileTable(viewModel: viewModel)
         XCTAssertEqual(table.sortedItems.map(\.name), ["alpha.txt"])
+        XCTAssertEqual(viewModel.remoteTableItems.count, 2)
+        XCTAssertTrue(viewModel.remoteTableItems.first?.isParentDirectory == true)
+        XCTAssertTrue(viewModel.remoteTableItems.contains { $0.name == "alpha.txt" })
+        XCTAssertFalse(viewModel.remoteTableItems.contains { $0.name == "beta.txt" })
+        XCTAssertEqual(viewModel.remoteItems.count, 2)
+
+        viewModel.remoteFilter = "ALPHA"
+        let uppercaseTable = RemoteFileTable(viewModel: viewModel)
+        XCTAssertEqual(uppercaseTable.sortedItems.map(\.name), ["alpha.txt"])
+
+        viewModel.remoteFilter = "no-matching-file"
+        let emptyTable = RemoteFileTable(viewModel: viewModel)
+        XCTAssertTrue(emptyTable.sortedItems.isEmpty)
+        XCTAssertEqual(viewModel.remoteTableItems.count, 1)
         XCTAssertTrue(viewModel.remoteTableItems.first?.isParentDirectory == true)
     }
 
