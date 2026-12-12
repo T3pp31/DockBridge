@@ -3020,6 +3020,11 @@ mod tests {
         );
         assert_eq!(batch.succeeded, 2);
         assert_eq!(batch.failed, 1);
+        assert_eq!(
+            server.opendir_count(),
+            1,
+            "directory preparation must reuse one walk for files and directories"
+        );
 
         let local_found = ["a.txt", "b.txt", "c.txt"]
             .iter()
