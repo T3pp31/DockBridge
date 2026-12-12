@@ -27,6 +27,8 @@ shasum -a 256 -c "DockBridge-${VERSION}-macOS.dmg.sha256" &&
 
 The checksum must report `OK`, and attestation verification must succeed before you open the DMG. If either check fails, stop; do not bypass Gatekeeper to work around a verification failure. Older releases may not have attestations; a missing attestation is not a successful verification.
 
+If macOS blocks first launch after both checks succeed, follow the first-launch approval steps in the release security policy. Never use `xattr`, remove quarantine attributes, or use Terminal workarounds.
+
 SHA-256 checks file integrity against the published checksum; GitHub attestation checks build provenance for this repository. See [release security policy](docs/security.md#code-signing-and-distribution) for the complete policy and [supply chain provenance](docs/security.md#supply-chain-provenance-attestation) for CLI and SBOM verification examples.
 
 ## Requirements

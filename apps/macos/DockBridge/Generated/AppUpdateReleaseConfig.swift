@@ -8,6 +8,6 @@ enum AppUpdateReleaseConfig {
     static let bundleIdentifier = "com.dockbridge.app"
     static let expectedTeamIdentifier = ""
     static let signingCertificateFingerprintSHA256 = ""
-    static let requireSignedUpdates = true
-    static let requireNotarizedUpdates = true
+    static let requireSignedUpdates = false
+    static let requireNotarizedUpdates = false
 }

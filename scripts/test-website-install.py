@@ -138,16 +138,25 @@ class WebsiteInstallTests(unittest.TestCase):
         self.assertEqual(len(examples), 1, "Keep one canonical README verification example")
         self.assertEqual(self.pre_blocks, [example.strip() for example in examples])
 
-    def test_no_gatekeeper_bypass_or_quarantine_removal_instructions(self):
-        lowered = self.page_text.lower()
-        for forbidden in [
-            "open anyway", "privacy & security", "right-click", "control-click", "xattr",
-            "quarantine",
+    def test_unsigned_launch_requires_explicit_settings_approval_after_verification(self):
+        for required in [
+            "unsigned and not notarized", "Only if both verification checks succeeded",
+            "System Settings → Privacy & Security → Open Anyway",
+            "Never use xattr", "remove quarantine attributes", "delete the download instead",
         ]:
+            self.assertIn(required, self.install_text)
+
+        positions = [
+            self.instructions.index("shasum -a 256 -c"),
+            self.instructions.index('gh attestation verify "'),
+            self.instructions.index("Open DockBridge from Applications"),
+            self.instructions.index("Open Anyway"),
+        ]
+        self.assertEqual(positions, sorted(positions))
+
+        lowered = self.page_text.lower()
+        for forbidden in ["right-click", "control-click", "xattr -"]:
             self.assertNotIn(forbidden, lowered)
-        self.assertIn("do not override Gatekeeper", self.install_text)
-        self.assertIn("report the unexpected launch block on GitHub", self.install_text)
-        self.assertNotIn("report the mismatch", self.install_text)
 
 
 if __name__ == "__main__":

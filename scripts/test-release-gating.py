@@ -182,7 +182,7 @@ class ReleaseGatingTests(unittest.TestCase):
         self.assertIn("${{ steps.xcode-version.outputs.version }}", expected_pin)
         self.assertNotIn("XCODE_VERSION", (WORKFLOWS / "release.yml").read_text())
         self.assertNotIn("xcode-version: '16.4'", (WORKFLOWS / "ci.yml").read_text())
-        for job in ("test", "build", "release"):
+        for job in ("test", "build"):
             with self.subTest(job=job):
                 self.assertEqual(step(self.release[job], "Resolve Xcode version"), expected_resolve)
                 self.assertEqual(step(self.release[job], "Pin Xcode"), expected_pin)
@@ -199,13 +199,15 @@ class ReleaseGatingTests(unittest.TestCase):
             with self.subTest(job=job):
                 self.assertEqual(permissions(self.release[job]), expected_permissions)
 
-    def test_attestation_is_isolated_from_signing_and_publishing(self):
-        # Issue #1462: the signing script must not run in a job that can mint
+    def test_attestation_is_isolated_from_packaging_and_publishing(self):
+        # Issue #1462: the packaging script must not run in a job that can mint
         # OIDC tokens, and publishing must wait for the separate attestation job.
         release_job = self.release["release"]
         self.assertNotIn("actions/attest-build-provenance", release_job)
         self.assertNotIn("softprops/action-gh-release", release_job)
-        self.assertIn("name: signed-release-artifacts", release_job)
+        self.assertIn("name: unsigned-release-artifacts", release_job)
+        self.assertNotRegex(release_job, r"\$\{\{\s*secrets\.")
+        self.assertIn('SIGN_AND_NOTARIZE: "false"', release_job)
 
         attest_job = self.release["attest"]
         for dependency in ("release", "build"):
@@ -244,7 +246,7 @@ class ReleaseGatingTests(unittest.TestCase):
             ["dist/release-notes.md", *published],
         )
 
-        # The download jobs unpack signed-release-artifacts into dist/. The
+        # The download jobs unpack unsigned-release-artifacts into dist/. The
         # upload paths therefore must all stay under dist/ through the build
         # outputs that produce them.
         for output in ("dmg", "sha256", "cli", "cli_sha256", "sbom", "sbom_sha256"):
@@ -253,8 +255,8 @@ class ReleaseGatingTests(unittest.TestCase):
 
     def test_build_job_isolates_cargo_and_xcode_from_release_secrets(self):
         # Issue #1227: Rust/Cargo/Xcode builds must run on a separate runner
-        # without signing secrets, and the signing/publishing job must never
-        # invoke Cargo or Xcode builds.
+        # without release credentials, and the packaging/publishing jobs must
+        # never invoke Cargo or Xcode builds.
         self.assertIn("build", self.release)
         self.assertRegex(self.release["release"], r"(?m)^    needs: \[.*\bbuild\b.*\]$")
         self.assertNotIn("secrets.", self.release["test"])

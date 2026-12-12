@@ -4339,19 +4339,19 @@
         }
       }
     },
-    "In-app installation is disabled until signed and notarized releases are available. Open the release page to download the DMG manually and verify it before installing.": {
+    "In-app installation is disabled because DockBridge releases are unsigned. Open the release page to download the DMG manually, verify its checksum and provenance, then install it.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "In-app installation is disabled until signed and notarized releases are available. Open the release page to download the DMG manually and verify it before installing."
+            "value": "In-app installation is disabled because DockBridge releases are unsigned. Open the release page to download the DMG manually, verify its checksum and provenance, then install it."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "署名および公証済みリリースが利用可能になるまで、アプリ内インストールは無効です。リリースページを開いて DMG を手動でダウンロードし、検証してからインストールしてください。"
+            "value": "DockBridge のリリースは署名されていないため、アプリ内インストールは無効です。リリースページを開いて DMG を手動でダウンロードし、チェックサムとビルドプロビナンスを検証してからインストールしてください。"
           }
         }
       }

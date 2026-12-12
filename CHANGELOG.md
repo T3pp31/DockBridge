@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-13
+
+### Changed
+
+- Publish unsigned, unnotarized macOS releases without requiring Apple Developer Program signing secrets; build/test/attestation/publish job separation and GitHub provenance attestations remain in place.
+- Keep in-app update installation disabled for unsigned releases and direct update prompts to the release page for explicit checksum and provenance verification.
+- Update download instructions for macOS unsigned-app approval, requiring SHA-256 and GitHub attestation verification before approving first launch.
+
 ## [1.1.2] - 2026-12-13
 
 ### Changed
@@ -282,6 +290,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Early releases are unsigned; see the download site for Gatekeeper instructions
 - Developer ID signing and Apple Notarization are planned for v1.0
 
+[1.1.3]: https://github.com/T3pp31/DockBridge/releases/tag/v1.1.3
 [1.1.2]: https://github.com/T3pp31/DockBridge/releases/tag/v1.1.2
 [v1.1.1]: https://github.com/T3pp31/DockBridge/releases/tag/v1.1.1
 [v1.1.0]: https://github.com/T3pp31/DockBridge/releases/tag/v1.1.0

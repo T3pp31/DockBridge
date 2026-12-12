@@ -139,8 +139,8 @@ jobs:
   build:
     # Build all Rust binaries, unsigned macOS app, and SBOM in an isolated job
     # with zero release secrets (issue #1227). Running every Cargo/build.rs/Xcode
-    # step here prevents dependency build scripts from ever executing on a runner
-    # that holds signing certificates or notarization credentials.
+    # step here prevents dependency build scripts from executing on packaging,
+    # attestation, or publishing runners.
     name: Build unsigned release artifacts
     needs: test
     runs-on: macos-15
@@ -320,14 +320,15 @@ jobs:
           retention-days: 1
 
   release:
-    # Sign, notarize, package the DMG, and stage signed artifacts on a clean
-    # runner that never executes Cargo, dependency build scripts, or Xcode
-    # builds (issue #1227). This job deliberately has no OIDC or release-write
-    # permission because it executes the packaging script (issue #1462).
-    name: Sign, notarize, and stage release
+    # Package the prebuilt unsigned app on a clean runner that never executes
+    # Cargo, dependency build scripts, or Xcode builds (issue #1227). This job
+    # deliberately has no OIDC or release-write permission because it executes
+    # the packaging script (issue #1462). Public releases are unsigned, so it
+    # also must not read Apple signing or notarization secrets.
+    name: Package unsigned DMG and stage release
     needs: [test, build]
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -335,17 +336,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Resolve Xcode version
-        id: xcode-version
-        run: |
-          version="$(bash scripts/release-config.sh xcode_version)"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-
-      - name: Pin Xcode
-        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90  # v1.7.0
-        with:
-          xcode-version: ${{ steps.xcode-version.outputs.version }}
 
       - name: Download unsigned release build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
@@ -359,71 +349,18 @@ jobs:
           ditto -x -k dist/unsigned-app.zip "${RUNNER_TEMP}/prebuilt-app"
           chmod +x "${{ needs.build.outputs.cli }}"
 
-      - name: Import signing certificate and notary profile
-        env:
-          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          for required in APPLE_CERTIFICATE_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
-            if [[ -z "${!required}" ]]; then
-              echo "error: missing release secret: ${required}" >&2
-              exit 1
-            fi
-          done
-
-          KEYCHAIN_PATH="${RUNNER_TEMP}/dockbridge-signing.keychain-db"
-          CERT_PATH="${RUNNER_TEMP}/certificate.p12"
-          KEYCHAIN_PASSWORD_PATH="${RUNNER_TEMP}/dockbridge-keychain-password"
-          IMPORT_COMPLETED=false
-
-          cleanup() {
-            rm -f "$CERT_PATH" "$KEYCHAIN_PASSWORD_PATH"
-            if [[ "$IMPORT_COMPLETED" != "true" ]]; then
-              security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
-            fi
-          }
-          trap cleanup EXIT
-
-          echo -n "$APPLE_CERTIFICATE_BASE64" | base64 --decode -o "$CERT_PATH"
-
-          openssl rand -hex 32 > "$KEYCHAIN_PASSWORD_PATH"
-          KEYCHAIN_PASSWORD="$(cat "$KEYCHAIN_PASSWORD_PATH")"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security import "$CERT_PATH" \
-            -P "$APPLE_CERTIFICATE_PASSWORD" \
-            -A -t cert -f pkcs12 \
-            -k "$KEYCHAIN_PATH"
-          security set-key-partition-list \
-            -S apple-tool:,apple: \
-            -k "$KEYCHAIN_PASSWORD" \
-            "$KEYCHAIN_PATH"
-          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
-
-          xcrun notarytool store-credentials AC_NOTARY \
-            --apple-id "$APPLE_ID" \
-            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
-            --team-id "$APPLE_TEAM_ID"
-
-          rm -f "$CERT_PATH" "$KEYCHAIN_PASSWORD_PATH"
-          IMPORT_COMPLETED=true
-
-      - name: Sign, notarize, and package macOS app
+      - name: Package unsigned macOS app
         env:
           VERSION: ${{ needs.build.outputs.version }}
           APP_NAME: ${{ needs.build.outputs.app_name }}
           PREBUILT_APP_PATH: ${{ runner.temp }}/prebuilt-app/${{ needs.build.outputs.app_name }}.app
-          SIGN_AND_NOTARIZE: "true"
+          SIGN_AND_NOTARIZE: "false"
         run: ./scripts/package-macos-release.sh
 
-      - name: Upload signed release artifacts
+      - name: Upload unsigned release artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: signed-release-artifacts
+          name: unsigned-release-artifacts
           path: |
             dist/release-notes.md
             ${{ needs.build.outputs.dmg }}
@@ -437,8 +374,8 @@ jobs:
 
   attest:
     # Only this small, script-free job can mint OIDC tokens and write
-    # attestations. It handles the signed artifacts as data and never runs the
-    # signing or packaging scripts (issue #1462).
+    # attestations. It handles unsigned release artifacts as data and never
+    # runs the packaging script (issue #1462).
     name: Attest release artifacts
     needs: [release, build]
     runs-on: ubuntu-latest
@@ -447,10 +384,10 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - name: Download signed release artifacts
+      - name: Download unsigned release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: signed-release-artifacts
+          name: unsigned-release-artifacts
           path: dist
 
       - name: Attest build provenance
@@ -462,7 +399,7 @@ jobs:
             ${{ needs.build.outputs.sbom }}
 
   publish:
-    # Publishing is separate from signing so the packaging script never has
+    # Publishing is separate from packaging so the packaging script never has
     # access to a repository-write token. This job only downloads staged files
     # and calls the release API after attestation succeeds (issue #1462).
     name: Publish GitHub release
@@ -472,10 +409,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download signed release artifacts
+      - name: Download unsigned release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: signed-release-artifacts
+          name: unsigned-release-artifacts
           path: dist
 
       - name: Create GitHub Release

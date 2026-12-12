@@ -248,21 +248,37 @@ Entitlements not granted include `network.server`, `temporary-exception.files.ab
 This section is the single source of truth for release signing and distribution policy.
 The pipeline requirements below do not establish the signing or notarization status
 of already-published downloads. Check the specific release and artifact rather than
-assuming that all public DMGs have the same status. Verify downloads with the
-published SHA-256 checksum and [GitHub provenance attestation](#supply-chain-provenance-attestation);
-neither replaces Apple code-signature or notarization verification. Do not disable
-Gatekeeper checks for downloads from untrusted sources.
+assuming that all public DMGs have the same status.
 
-- Hardened Runtime enabled in the Xcode project; it takes effect once release builds are signed
-- GitHub Release workflow (`.github/workflows/release.yml`) imports a Developer ID certificate, creates a `notarytool` profile, and sets `SIGN_AND_NOTARIZE=true` (`CODE_SIGNING_ALLOWED=NO` only during the initial Xcode build, before the release signing step)
-- Public release packaging requires Developer ID signing, Apple Notarization, and Gatekeeper verification of the `.app`; release secrets must be configured before a release can publish. `scripts/package-macos-release.sh` also rejects signing-enabled packaging unless both `require_signed_updates` and `require_notarized_updates` in `config/release.toml` are `true`.
-- **In-app update installation** (`Download update` in the app) is gated at runtime by `AppUpdateConfig.swift` (`requireSignedUpdates` / `requireNotarizedUpdates`), which reads values generated from `config/release.toml` into `apps/macos/DockBridge/Generated/AppUpdateReleaseConfig.swift` by `scripts/generate-app-update-config.sh` (verified in CI and pre-release gates). Until the required signing identity values are configured, the app opens the GitHub release page only and does not download or mount the DMG (intentional fail-closed fallback). When verification is disabled, `ReleaseCodeSignatureVerifier` checks only `CFBundleIdentifier`, which is **not** sufficient to prove authenticity — an attacker could ship a DMG with a matching bundle ID. Enabling either flag requires a non-empty `expectedTeamIdentifier`, and both policies verify the signer's team against that value: notarization alone does not identify the expected vendor. `requireSignedUpdates` additionally requires a non-empty `signingCertificateFingerprintSHA256` and verifies the Developer ID signature and certificate pin. Missing required values are rejected as a misconfigured policy (those checks are not silently skipped).
+**Current public releases are unsigned and are not notarized.** DockBridge does not
+currently use a paid Apple Developer Program membership, so the release workflow
+cannot use Developer ID signing or Apple Notarization. This is a deliberate
+distribution limitation, not a successful Apple identity verification. macOS may
+still warn or block first launch even after the GitHub verification checks below
+succeed.
 
-#### Release signing pipeline
+Current release verification requirements:
 
-The signing pipeline is implemented, but publication also requires release configuration: packaging with `SIGN_AND_NOTARIZE=true` rejects disabled `require_signed_updates` or `require_notarized_updates` policies in `config/release.toml`. Configure those policies and the expected team ID / certificate fingerprint in `config/release.toml`, then run `./scripts/generate-app-update-config.sh` to update `AppUpdateReleaseConfig.swift` before publishing; do not disable signing to bypass this gate. Distribution documentation is tracked in [#393](https://github.com/T3pp31/DockBridge/issues/393) (duplicate: [#463](https://github.com/T3pp31/DockBridge/issues/463)).
+- Verify the published SHA-256 checksum before opening a DMG. The checksum detects corruption and binds the downloaded bytes to the digest published for that release, but it does not independently prove publisher identity when the checksum and binary are served from the same release page.
+- Verify the GitHub build-provenance attestation with `gh attestation verify`. This binds the artifact digest to the DockBridge repository's release workflow. It is the strongest release verification available for unsigned builds, but it is not an Apple code-signature or notarization check.
+- Open the app only after both checks succeed. On macOS 15, approval of an unsigned app requires an explicit user action in System Settings → Privacy & Security → Open Anyway after the first launch attempt. Do not use `xattr`, remove quarantine attributes, or use Terminal workarounds.
+- If either verification is missing or fails, delete the download and do not open or approve it.
 
-The public release workflow requires these repository secrets:
+**In-app update installation** (`Download update` in the app) remains disabled for
+unsigned releases. The update dialog opens the GitHub release page instead so the
+user can verify the checksum and provenance explicitly before installing. This is a
+conservative boundary: when Apple signing verification is disabled,
+`ReleaseCodeSignatureVerifier` can check `CFBundleIdentifier`, but a matching bundle
+ID is not proof of authenticity because an attacker-controlled unsigned bundle can
+copy it. The runtime policy is generated from `config/release.toml` into
+`apps/macos/DockBridge/Generated/AppUpdateReleaseConfig.swift` by
+`scripts/generate-app-update-config.sh` (verified in CI and pre-release gates).
+
+#### Optional future signed-release path
+
+The signing implementation is retained but inactive. Re-enabling it requires a paid
+Apple Developer Program membership, a product decision to require signed updates,
+and all of these repository secrets:
 
 | Secret | Purpose |
 |--------|---------|
@@ -272,7 +288,13 @@ The public release workflow requires these repository secrets:
 | `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password for `notarytool` |
 | `APPLE_TEAM_ID` | Apple Developer Team ID |
 
-With `SIGN_AND_NOTARIZE=true`, release packaging runs `scripts/sign-and-notarize-macos.sh`, which:
+A future signed-release policy must also set `require_signed_updates` and
+`require_notarized_updates` to `true` in `config/release.toml`, configure the
+expected team ID and certificate fingerprint, regenerate the app-update config,
+restore signing in `.github/workflows/release.yml`, and update this policy before
+publishing. With `SIGN_AND_NOTARIZE=true`,
+`scripts/package-macos-release.sh` rejects signing-enabled packaging unless both
+update requirements are enabled, and `scripts/sign-and-notarize-macos.sh`:
 
 1. Signs the Release `.app` with a Developer ID Application certificate. The signature includes a **secure timestamp** (`--timestamp`) and Hardened Runtime (`--options runtime`). `--deep` is **not** used (deprecated by Apple); if nested code (frameworks / XPC helpers) is added later, it must be signed from the inside out.
 2. Submits the build to Apple's Notary Service (`notarytool submit --wait`).
@@ -284,15 +306,15 @@ The packaging script currently invokes this helper for the `.app` before creatin
 the DMG; it does not pass `DMG_PATH` for a separate DMG signing/notarization step.
 A signed app bundle and a signed DMG are distinct guarantees.
 
-If signing or notarization fails, the release workflow must stop before publishing assets.
-
-Local unsigned builds for development only:
+Local unsigned builds for development and public packaging:
 
 ```bash
 SIGN_AND_NOTARIZE=false ./scripts/package-macos-release.sh
 ```
 
-Do not remove Gatekeeper quarantine on public release DMGs. The dev-only helper `scripts/dev-install-unsigned.command` removes quarantine attributes and must not be shipped in release DMGs.
+Do not remove Gatekeeper quarantine on public release DMGs. The dev-only helper
+`scripts/dev-install-unsigned.command` removes quarantine attributes and must not
+be shipped in release DMGs.
 
 ## Dependency vulnerability management
 
@@ -320,15 +342,14 @@ follows:
 
 - Dependency updates arrive through Dependabot pull requests and are reviewed
   as code before merge; `Cargo.lock` pins the exact versions that run.
-- The release workflow splits compilation and signing into separate jobs on
+- The release workflow splits compilation and packaging into separate jobs on
   separate runners: the `build` job compiles the CLI, both
   `libdockbridge_uniffi.a` targets, `uniffi-bindgen`, the unsigned Release
   `DockBridge.app`, and the CycloneDX SBOM with `contents: read` permissions
   and **zero** release secrets. The downstream `release` job runs on a clean
   runner without installing Rust or running `cargo`/`xcodebuild`, downloads the
-  prebuilt artifacts, imports signing/notarization credentials, signs and
-  notarizes the `.app`, creates the DMG, and stages the signed artifacts with
-  only `contents: read` permission. A separate script-free `attest` job is the
+  prebuilt unsigned artifacts, packages the unsigned DMG, and stages the
+  release artifacts with only `contents: read` permission. A separate script-free `attest` job is the
   only job with OIDC/attestation write permissions, and a separate `publish`
   job is the only job with `contents: write`; publishing starts only after
   attestation succeeds (issue #1462).

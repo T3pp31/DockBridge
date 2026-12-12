@@ -119,10 +119,16 @@ shasum -a 256 -c "DockBridge-${VERSION}-macOS.dmg.sha256" &amp;&amp;
               <li>Double-click the verified DMG file to mount it.</li>
               <li>Drag <code>DockBridge.app</code> into the <code>Applications</code> folder shortcut.</li>
               <li>
-                Open DockBridge from Applications. If macOS blocks the launch after both
-                verification checks succeeded, do not override Gatekeeper or use a workaround:
-                stop and report the unexpected launch block on GitHub with the verification
-                output instead of opening the app.
+                Open DockBridge from Applications. Because current releases are unsigned and
+                not notarized, macOS may block first launch even after both verification
+                checks succeed.
+              </li>
+              <li>
+                Only if both verification checks succeeded, approve the launch explicitly in
+                System Settings → Privacy &amp; Security → Open Anyway after the first launch
+                attempt. Never use <code>xattr</code>, remove quarantine attributes, or use
+                Terminal workarounds. If verification is missing or fails, delete the download
+                instead.
               </li>
             </ol>
           </div>

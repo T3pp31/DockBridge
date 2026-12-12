@@ -192,10 +192,7 @@ final class UpdateCheckViewModel: ObservableObject {
             )
             openURL(pendingUpdate.releasePageURL)
             if !inAppUpdateInstallationEnabled {
-                downloadErrorMessage = """
-                In-app installation is disabled until release builds are signed and notarized. \
-                Download the update manually from the release page and verify it before installing.
-                """
+                downloadErrorMessage = String(localized: "In-app installation is disabled because DockBridge releases are unsigned. Open the release page to download the DMG manually, verify its checksum and provenance, then install it.")
             }
             return
         }
