@@ -597,6 +597,42 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertEqual(viewModel.localPath.path, baseDirectory.path)
     }
 
+    // MARK: - File table filtering
+
+    func testLocalFileTableRowsRespectFilter() async throws {
+        let directory = baseDirectory.appendingPathComponent("local-filter", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try "alpha".write(to: directory.appendingPathComponent("alpha.txt"), atomically: true, encoding: .utf8)
+        try "beta".write(to: directory.appendingPathComponent("beta.txt"), atomically: true, encoding: .utf8)
+        viewModel.localPath = directory
+
+        let loaded = expectation(description: "Local items loaded")
+        let subscription = viewModel.$localItems.dropFirst().sink { _ in loaded.fulfill() }
+        viewModel.reloadLocal()
+        await fulfillment(of: [loaded], timeout: 5)
+        subscription.cancel()
+
+        viewModel.localFilter = "alpha"
+
+        let table = LocalFileTable(viewModel: viewModel)
+        XCTAssertEqual(table.sortedItems.map(\.name), ["alpha.txt"])
+        XCTAssertEqual(viewModel.localTableItems.count, 2)
+        XCTAssertTrue(viewModel.localTableItems.first?.isParentDirectory == true)
+        XCTAssertTrue(viewModel.localTableItems.contains { $0.name == "alpha.txt" })
+        XCTAssertFalse(viewModel.localTableItems.contains { $0.name == "beta.txt" })
+        XCTAssertEqual(viewModel.localItems.count, 2)
+
+        viewModel.localFilter = "ALPHA"
+        let uppercaseTable = LocalFileTable(viewModel: viewModel)
+        XCTAssertEqual(uppercaseTable.sortedItems.map(\.name), ["alpha.txt"])
+
+        viewModel.localFilter = "no-matching-file"
+        let emptyTable = LocalFileTable(viewModel: viewModel)
+        XCTAssertTrue(emptyTable.sortedItems.isEmpty)
+        XCTAssertEqual(viewModel.localTableItems.count, 1)
+        XCTAssertTrue(viewModel.localTableItems.first?.isParentDirectory == true)
+    }
+
     // MARK: - Hidden files
 
     func testReloadRemoteHidesDotFilesWhenSettingIsOff() async {
