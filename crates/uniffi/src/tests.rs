@@ -51,6 +51,18 @@ fn client_with_session(
     session: SshSession,
     handler: Arc<dyn ConnectionEventHandler>,
 ) -> Arc<DockBridgeClient> {
+    client_with_session_and_known_hosts(
+        session,
+        handler,
+        std::path::PathBuf::from("/tmp/nonexistent"),
+    )
+}
+
+fn client_with_session_and_known_hosts(
+    session: SshSession,
+    handler: Arc<dyn ConnectionEventHandler>,
+    known_hosts_path: std::path::PathBuf,
+) -> Arc<DockBridgeClient> {
     Arc::new(DockBridgeClient {
         config: AppConfig {
             session_health_check_interval_secs: 1,
@@ -58,7 +70,7 @@ fn client_with_session(
             ..AppConfig::default()
         },
         known_hosts: Arc::new(AsyncMutex::new(KnownHostsManager::load_or_empty(
-            std::path::PathBuf::from("/tmp/nonexistent"),
+            known_hosts_path,
         ))),
         host_key_handler: Arc::new(NoopHostKeyHandler),
         auth_prompt_handler: Arc::new(NoopAuthPromptHandler),
@@ -72,6 +84,47 @@ fn client_with_session(
             ..AppConfig::default()
         })),
     })
+}
+
+#[tokio::test]
+async fn known_hosts_methods_are_safe_on_tokio_runtime_and_preserve_operations() {
+    let server = TestSftpServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let known_hosts_path = directory.path().join("known_hosts.json");
+    std::fs::write(
+        &known_hosts_path,
+        r#"{"entries":[{"host":"example.com","port":22,"fingerprint_sha256":"fingerprint","algorithm":"ssh-ed25519"}],"hashed_entries":[]}"#,
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&known_hosts_path, std::fs::Permissions::from_mode(0o600))
+            .unwrap();
+    }
+    let client = client_with_session_and_known_hosts(
+        server.connect_session().await,
+        Arc::new(RecordingDisconnectHandler::default()),
+        known_hosts_path.clone(),
+    );
+
+    assert!(matches!(
+        client.known_hosts_status().await,
+        KnownHostsStatusRecord::Available
+    ));
+    assert_eq!(client.known_hosts_entries().await.len(), 1);
+    assert!(client
+        .known_hosts_remove("example.com".to_string(), 22)
+        .await
+        .unwrap());
+    assert!(client.known_hosts_entries().await.is_empty());
+    client.known_hosts_reset(true).await.unwrap();
+    client.known_hosts_repair_permissions().await.unwrap();
+    assert!(matches!(
+        client.known_hosts_status().await,
+        KnownHostsStatusRecord::Available
+    ));
+    assert!(known_hosts_path.exists());
 }
 
 #[tokio::test]
