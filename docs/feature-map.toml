@@ -312,4 +312,10 @@ implementation = [
   "apps/macos/DockBridge/UI/WindowMinSizeModifier.swift",
 ]
 verification = ["macos"]
-test_ids = ["testWindowMinSizeContributesMinimumContentWidth"]
+test_ids = [
+  "testWindowMinSizeContributesMinimumContentWidth",
+  "testWindowMinSizePropagatesContentMinimumWidthToWindow",
+  "testWindowMinSizeDoesNotApplyHeightAsContentConstraint",
+  "testWindowMinSizeHostsWindowModifierWithRequestedSize",
+  "testWindowMinSizeModifierAppliesRequestedWindowMinimum",
+]

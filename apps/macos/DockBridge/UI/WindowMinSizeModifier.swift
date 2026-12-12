@@ -36,7 +36,7 @@ struct WindowMinSizeModifier: NSViewRepresentable {
 }
 
 extension View {
-    /// SwiftUI scene の最小幅をコンテンツ幅として強制する。
+    /// ウィンドウルートのコンテンツにのみ適用し、SwiftUI scene の最小幅をコンテンツ幅として強制する。
     /// 高さを同じ方法で適用すると window chrome 分だけ実効 frame が高くなるため、高さは NSWindow 側へだけ渡す。
     func windowMinSize(width: CGFloat, height: CGFloat) -> some View {
         frame(minWidth: width)

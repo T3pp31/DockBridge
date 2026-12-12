@@ -72,10 +72,73 @@ final class RemotePaneSheetsTests: XCTestCase {
 @MainActor
 final class WindowMinSizeModifierTests: XCTestCase {
     func testWindowMinSizeContributesMinimumContentWidth() {
+        for width in [320, 480] as [CGFloat] {
+            let host = NSHostingView(rootView: Color.clear.windowMinSize(width: width, height: 240))
+            host.layoutSubtreeIfNeeded()
+
+            XCTAssertEqual(host.fittingSize.width, width)
+        }
+    }
+
+    func testWindowMinSizePropagatesContentMinimumWidthToWindow() {
+        let host = NSHostingView(rootView: Color.clear.windowMinSize(width: 320, height: 240))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+
+        host.layoutSubtreeIfNeeded()
+        window.layoutIfNeeded()
+
+        XCTAssertEqual(window.contentMinSize.width, 320)
+    }
+
+    func testWindowMinSizeDoesNotApplyHeightAsContentConstraint() {
         let host = NSHostingView(rootView: Color.clear.windowMinSize(width: 320, height: 240))
         host.layoutSubtreeIfNeeded()
 
-        XCTAssertGreaterThanOrEqual(host.fittingSize.width, 320)
+        XCTAssertLessThan(host.fittingSize.height, 240)
+    }
+
+    func testWindowMinSizeHostsWindowModifierWithRequestedSize() {
+        let host = NSHostingView(rootView: Color.clear.windowMinSize(width: 320, height: 240))
+        host.layoutSubtreeIfNeeded()
+
+        let modifierView = firstMinSizeView(in: host)
+        XCTAssertNotNil(modifierView)
+        XCTAssertEqual(modifierView?.minWidth, 320)
+        XCTAssertEqual(modifierView?.minHeight, 240)
+    }
+
+    func testWindowMinSizeModifierAppliesRequestedWindowMinimum() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let modifierView = WindowMinSizeModifier.MinSizeView()
+        modifierView.minWidth = 320
+        modifierView.minHeight = 240
+        window.contentView = modifierView
+
+        modifierView.applyMinSize()
+
+        XCTAssertEqual(window.minSize, NSSize(width: 320, height: 240))
+    }
+
+    private func firstMinSizeView(in view: NSView) -> WindowMinSizeModifier.MinSizeView? {
+        if let modifierView = view as? WindowMinSizeModifier.MinSizeView {
+            return modifierView
+        }
+        return view.subviews.lazy.compactMap(firstMinSizeView(in:)).first
     }
 }
 
