@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// NSWindow の minSize を設定し、SwiftUI ルートの frame 制約によるレイアウト固定を避ける。
+/// NSWindow 側の最小サイズ設定を補助する。
 struct WindowMinSizeModifier: NSViewRepresentable {
     let minWidth: CGFloat
     let minHeight: CGFloat
@@ -36,7 +36,10 @@ struct WindowMinSizeModifier: NSViewRepresentable {
 }
 
 extension View {
+    /// ウィンドウルートのコンテンツにのみ適用し、SwiftUI scene の最小幅をコンテンツ幅として強制する。
+    /// 高さを同じ方法で適用すると window chrome 分だけ実効 frame が高くなるため、高さは NSWindow 側へだけ渡す。
     func windowMinSize(width: CGFloat, height: CGFloat) -> some View {
-        background(WindowMinSizeModifier(minWidth: width, minHeight: height))
+        frame(minWidth: width)
+            .background(WindowMinSizeModifier(minWidth: width, minHeight: height))
     }
 }

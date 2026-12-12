@@ -301,3 +301,21 @@ test_ids = [
   "testCheckOnLaunchPresentsWithoutHostKeyPrompt",
   "testDownloadVerifyAndRevealRejectsChecksumMismatch",
 ]
+
+[[feature]]
+id = "main-window-layout"
+name = "メインウィンドウレイアウト"
+user_goal = "2ペイン画面をウィンドウサイズへ追従させ、狭すぎる幅への縮小を防ぐ"
+entry_points = ["apps/macos/DockBridge/Views/Main/MainView.swift"]
+implementation = [
+  "apps/macos/DockBridge/UI/WindowLayout.swift",
+  "apps/macos/DockBridge/UI/WindowMinSizeModifier.swift",
+]
+verification = ["macos"]
+test_ids = [
+  "testWindowMinSizeContributesMinimumContentWidth",
+  "testWindowMinSizePropagatesContentMinimumWidthToWindow",
+  "testWindowMinSizeDoesNotApplyHeightAsContentConstraint",
+  "testWindowMinSizeHostsWindowModifierWithRequestedSize",
+  "testWindowMinSizeModifierAppliesRequestedWindowMinimum",
+]
