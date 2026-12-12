@@ -2,7 +2,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::{future::Future, io};
 
-use russh_sftp::client::fs::File as RemoteFileHandle;
+use russh_sftp::client::fs::{File as RemoteFileHandle, OwnedChunkWriter};
 use tokio::io::AsyncWrite;
 use tokio_util::sync::CancellationToken;
 
@@ -42,9 +42,9 @@ impl std::fmt::Display for DownloadFlowError {
 /// buffers are split into sub-buffer pieces.
 const MAX_WRITE_SIZE: usize = 8 * 1024 * 1024; // 8 MiB
 
-/// Result of an in-flight local write: always returns the file handle so the
-/// writer can restore it even when the write fails (avoids FD leaks).
-type PendingWriteOutput = (tokio::fs::File, io::Result<()>);
+/// Result of an in-flight local write. INVARIANT: the file handle is `None`
+/// only if the blocking worker itself panicked before ownership could be returned.
+type PendingWriteOutput = (Option<tokio::fs::File>, Vec<u8>, io::Result<()>);
 
 /// Scales `pipeline_depth` so peak buffered memory stays near
 /// `pipeline_depth × chunk_size`.
@@ -62,10 +62,38 @@ pub(super) fn pipeline_depth_for_chunk_budget(pipeline_depth: usize, chunk_size:
     clamp_transfer_download_pipeline_depth(adjusted.min(depth))
 }
 
-/// Adapter that presents a cloned local partial file handle as an
-/// `AsyncWrite` sink while forwarding progress callbacks and cancellation
-/// checks on every written chunk. Used to bridge `read_to_writer_pipelined`
-/// (which streams into an `AsyncWrite`) with DockBridge's
+fn write_at_offset(file: &mut std::fs::File, data: &[u8], offset: u64) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileExt;
+
+        let mut written = 0_usize;
+        while written < data.len() {
+            let len = (data.len() - written).min(MAX_WRITE_SIZE);
+            file.write_all_at(&data[written..written + len], offset + written as u64)?;
+            written += len;
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        use std::io::{Seek, Write};
+
+        file.seek(io::SeekFrom::Start(offset))?;
+        let mut remaining = data;
+        while !remaining.is_empty() {
+            let len = remaining.len().min(MAX_WRITE_SIZE);
+            file.write_all(&remaining[..len])?;
+            remaining = &remaining[len..];
+        }
+        Ok(())
+    }
+}
+
+/// Adapter that presents a cloned local partial file handle as an owned-chunk
+/// and `AsyncWrite` sink while forwarding progress callbacks and cancellation
+/// checks on every written chunk. Used to bridge
+/// `read_to_owned_chunk_writer_pipelined` with DockBridge's
 /// progress/cancellation plumbing.
 ///
 /// The file handle is taken from the struct while a chunk write is pending
@@ -85,6 +113,8 @@ pub(super) struct PipelinableTransferWriter<'a> {
     /// Byte length of the in-flight `pending_write`, so `poll_flush` can
     /// advance `write_pos` / progress if it completes the write.
     pending_len: Option<usize>,
+    /// Reused backing allocation for chunks handed to the blocking writer.
+    write_buffer: Vec<u8>,
     /// Set when this writer surfaces a cancellation error.
     cancelled: bool,
     #[cfg(test)]
@@ -121,6 +151,7 @@ impl<'a> PipelinableTransferWriter<'a> {
             initial_write_pos,
             pending_write: None,
             pending_len: None,
+            write_buffer: Vec::new(),
             cancelled: false,
             #[cfg(test)]
             fail_next_write: false,
@@ -166,6 +197,11 @@ impl<'a> PipelinableTransferWriter<'a> {
         self.transferred_bytes()
     }
 
+    #[cfg(test)]
+    pub(super) fn write_buffer_capacity_for_test(&self) -> usize {
+        self.write_buffer.capacity()
+    }
+
     fn record_successful_write(&mut self, len: usize) {
         self.write_pos += len as u64;
         let transferred = self.write_pos - self.initial_write_pos;
@@ -173,11 +209,18 @@ impl<'a> PipelinableTransferWriter<'a> {
     }
 
     fn start_pending_write(&mut self, buf: &[u8]) -> Result<(), io::Error> {
-        // `file` is guaranteed to be present by the `AsyncWrite` contract:
-        // `poll_write` only calls this when idle, and every completed poll
-        // restores the handle via `poll_pending`. Still, tolerate a missing
-        // handle as an I/O error instead of panicking on an index invariant.
-        let mut file = self.file.take().ok_or_else(|| {
+        let mut data = std::mem::take(&mut self.write_buffer);
+        data.clear();
+        data.extend_from_slice(buf);
+        self.start_pending_owned_write(data)
+    }
+
+    fn start_pending_owned_write(&mut self, data: Vec<u8>) -> Result<(), io::Error> {
+        // `file` is guaranteed to be present because both write entry points
+        // reject nested writes, and every completed poll restores the handle
+        // via `poll_pending`. Still, tolerate a missing handle as an I/O error
+        // instead of panicking on an internal invariant.
+        let file = self.file.take().ok_or_else(|| {
             io::Error::other(
                 DownloadFlowError::Write(
                     "partial file handle missing before local write".to_string(),
@@ -186,43 +229,40 @@ impl<'a> PipelinableTransferWriter<'a> {
             )
         })?;
         let offset = self.write_pos;
-        let data = buf.to_vec();
         #[cfg(test)]
         let fail_next_flush = std::mem::take(&mut self.fail_next_flush);
-        self.pending_len = Some(buf.len());
+        self.pending_len = Some(data.len());
         self.pending_write = Some(Box::pin(async move {
-            use tokio::io::{AsyncSeekExt, AsyncWriteExt};
-            let result = async {
-                file.seek(io::SeekFrom::Start(offset)).await?;
-                // Split oversized buffers: a single write above ~2 GiB fails on
-                // macOS (EINVAL). Pipelined reads stay ≤ ~256 KiB in practice.
-                let mut remaining = data.as_slice();
-                while !remaining.is_empty() {
-                    let n = remaining.len().min(MAX_WRITE_SIZE);
-                    file.write_all(&remaining[..n]).await?;
-                    remaining = &remaining[n..];
-                }
-                // INVARIANT: flush because tokio::fs::File may acknowledge writes before its blocking task finishes.
-                let flush_result = {
-                    #[cfg(test)]
-                    {
-                        if fail_next_flush {
-                            Err(io::Error::other("simulated local flush failure"))
-                        } else {
-                            file.flush().await
-                        }
+            let std_file = match file.try_into_std() {
+                Ok(std_file) => std_file,
+                Err(file) => file.into_std().await,
+            };
+            let write_output = tokio::task::spawn_blocking(move || {
+                let mut std_file = std_file;
+                let result = write_at_offset(&mut std_file, &data, offset);
+                #[cfg(test)]
+                let result = result.and_then(|_| {
+                    if fail_next_flush {
+                        Err(io::Error::other("simulated local flush failure"))
+                    } else {
+                        Ok(())
                     }
-                    #[cfg(not(test))]
-                    {
-                        file.flush().await
-                    }
-                };
-                flush_result?;
-                Ok(())
-            }
+                });
+                (std_file, data, result)
+            })
             .await;
-            // Always return the handle so the writer can restore it on error.
-            (file, result)
+            match write_output {
+                Ok((std_file, data, result)) => {
+                    (Some(tokio::fs::File::from_std(std_file)), data, result)
+                }
+                Err(err) => (
+                    None,
+                    Vec::new(),
+                    Err(io::Error::other(format!(
+                        "local write worker failed: {err}"
+                    ))),
+                ),
+            }
         }));
         Ok(())
     }
@@ -238,20 +278,55 @@ impl<'a> PipelinableTransferWriter<'a> {
         };
         match pending_write.as_mut().poll(cx) {
             Poll::Pending => Poll::Pending,
-            Poll::Ready((file, Ok(()))) => {
+            Poll::Ready((file, data, Ok(()))) => {
                 let len = self.pending_len.take().unwrap_or(0);
-                self.file = Some(file);
+                self.file = file;
+                self.write_buffer = data;
                 self.pending_write = None;
                 self.record_successful_write(len);
                 Poll::Ready(Ok(len))
             }
-            Poll::Ready((file, Err(err))) => {
-                self.file = Some(file);
+            Poll::Ready((file, data, Err(err))) => {
+                self.file = file;
+                self.write_buffer = data;
                 self.pending_write = None;
                 self.pending_len = None;
                 Poll::Ready(Err(DownloadFlowError::err_from_io(err)))
             }
         }
+    }
+
+    pub(super) async fn write_owned_chunk(&mut self, data: Vec<u8>) -> io::Result<()> {
+        if self.pending_write.is_some() {
+            return Err(io::Error::other(
+                DownloadFlowError::Write(
+                    "owned chunk write started while another write is pending".to_string(),
+                )
+                .to_string(),
+            ));
+        }
+        if self.cancellation.is_cancelled() {
+            self.cancelled = true;
+            return Err(io::Error::other(DownloadFlowError::Cancelled.to_string()));
+        }
+        #[cfg(test)]
+        if self.fail_next_write {
+            self.fail_next_write = false;
+            return Err(io::Error::other(
+                DownloadFlowError::Write("simulated local write failure".to_string()).to_string(),
+            ));
+        }
+
+        self.start_pending_owned_write(data)?;
+        std::future::poll_fn(|cx| {
+            let mut pinned = Pin::new(&mut *self);
+            match pinned.poll_pending(cx) {
+                Poll::Pending => Poll::Pending,
+                Poll::Ready(Ok(_)) => Poll::Ready(Ok(())),
+                Poll::Ready(Err(err)) => Poll::Ready(Err(err)),
+            }
+        })
+        .await
     }
 
     /// Marks this writer as cancelled and rejects a *new* write buffer.
@@ -264,6 +339,12 @@ impl<'a> PipelinableTransferWriter<'a> {
         Poll::Ready(Err(io::Error::other(
             DownloadFlowError::Cancelled.to_string(),
         )))
+    }
+}
+
+impl OwnedChunkWriter for PipelinableTransferWriter<'_> {
+    fn write_chunk(&mut self, chunk: Vec<u8>) -> impl Future<Output = io::Result<()>> + Send + '_ {
+        self.write_owned_chunk(chunk)
     }
 }
 
@@ -337,7 +418,7 @@ pub(super) async fn download_pipelined_to_writer(
     pipeline_depth: usize,
 ) -> Result<(), DownloadFlowError> {
     match remote_file
-        .read_to_writer_pipelined(writer, pipeline_depth)
+        .read_to_owned_chunk_writer_pipelined(writer, pipeline_depth)
         .await
     {
         Ok(_) => Ok(()),

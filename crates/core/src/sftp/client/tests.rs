@@ -41,6 +41,7 @@ use crate::sftp::test_server::{list_partial_paths, TestSftpServer, KEYBOARD_INTE
 use crate::sftp::tree::walk_remote_directory;
 use crate::transfer_overwrite::TransferOverwritePolicy;
 use russh_sftp::client::error::Error as SftpClientError;
+use russh_sftp::client::fs::OwnedChunkWriter;
 
 struct AcceptAllPromptProxy;
 #[async_trait::async_trait]
@@ -236,6 +237,46 @@ async fn pipelinable_writer_reports_progress_after_bytes_are_visible() {
     writer.write_all(&payload).await.unwrap();
 
     assert_eq!(progress_calls.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn pipelinable_writer_reuses_write_buffer_allocation() {
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("writer-buffer-reuse");
+    let writer_file = tokio::fs::File::create(&local_path).await.unwrap();
+    let mut noop_progress = |_| {};
+    let mut writer =
+        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut noop_progress);
+    let first = vec![0x41; 16 * 1024];
+
+    writer.write_all(&first).await.unwrap();
+    let capacity = writer.write_buffer_capacity_for_test();
+    writer.write_all(b"second").await.unwrap();
+
+    assert!(capacity >= first.len());
+    assert_eq!(writer.write_buffer_capacity_for_test(), capacity);
+    assert_eq!(
+        tokio::fs::read(&local_path).await.unwrap().len(),
+        first.len() + b"second".len()
+    );
+}
+
+#[tokio::test]
+async fn pipelinable_writer_owned_chunk_avoids_copying_into_new_allocation() {
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("writer-owned-chunk");
+    let writer_file = tokio::fs::File::create(&local_path).await.unwrap();
+    let mut noop_progress = |_| {};
+    let mut writer =
+        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut noop_progress);
+    let chunk_capacity = 4093;
+    let mut chunk = Vec::with_capacity(chunk_capacity);
+    chunk.extend_from_slice(&[0x42; 1024]);
+
+    writer.write_chunk(chunk).await.unwrap();
+
+    assert_eq!(writer.write_buffer_capacity_for_test(), chunk_capacity);
+    assert_eq!(tokio::fs::read(&local_path).await.unwrap(), [0x42; 1024]);
 }
 
 #[tokio::test]

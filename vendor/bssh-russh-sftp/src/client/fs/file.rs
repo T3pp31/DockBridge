@@ -24,6 +24,37 @@ const READ_OVERHEAD_LENGTH: u32 = 9;
 // write packet overhead excluding handle: type(1) + id(4) + handle_len(4) + offset(8) + data_len(4)
 const WRITE_OVERHEAD_LENGTH: u32 = 21;
 
+/// Receives ordered file chunks as owned buffers.
+///
+/// Unlike [`AsyncWrite`], this trait transfers ownership of each chunk to the
+/// sink. Sinks that write to positional or blocking file handles can therefore
+/// move the received allocation into the write operation instead of copying it
+/// into a separate buffer first.
+pub trait OwnedChunkWriter {
+    /// Writes one ordered chunk.
+    fn write_chunk(&mut self, chunk: Vec<u8>)
+        -> impl Future<Output = io::Result<()>> + Send + '_;
+}
+
+struct AsyncWriteOwnedChunkWriter<'a, W> {
+    writer: &'a mut W,
+}
+
+impl<W> OwnedChunkWriter for AsyncWriteOwnedChunkWriter<'_, W>
+where
+    W: AsyncWrite + Unpin + Send,
+{
+    fn write_chunk(
+        &mut self,
+        chunk: Vec<u8>,
+    ) -> impl Future<Output = io::Result<()>> + Send + '_ {
+        async move {
+            self.writer.write_all(&chunk).await?;
+            Ok(())
+        }
+    }
+}
+
 struct FileState {
     f_read: StateFn<Option<Vec<u8>>>,
     f_seek: StateFn<u64>,
@@ -237,11 +268,27 @@ impl File {
         max_inflight: usize,
     ) -> SftpResult<u64>
     where
-        W: tokio::io::AsyncWrite + Unpin,
+        W: tokio::io::AsyncWrite + Unpin + Send,
+    {
+        let mut writer = AsyncWriteOwnedChunkWriter { writer };
+        self.read_to_owned_chunk_writer_pipelined(&mut writer, max_inflight)
+            .await
+    }
+
+    /// Streams the remote file from the current position to an owned-chunk
+    /// writer, preserving the pipelining behavior of
+    /// [`Self::read_to_writer_pipelined`] while avoiding the copy otherwise
+    /// required to write through a borrowed `AsyncWrite` slice.
+    pub async fn read_to_owned_chunk_writer_pipelined<W>(
+        &mut self,
+        writer: &mut W,
+        max_inflight: usize,
+    ) -> SftpResult<u64>
+    where
+        W: OwnedChunkWriter,
     {
         use futures::stream::{FuturesUnordered, StreamExt};
         use std::collections::BTreeMap;
-        use tokio::io::AsyncWriteExt;
 
         if max_inflight == 0 {
             return Err(Error::UnexpectedBehavior(
@@ -343,7 +390,7 @@ impl File {
 
             while let Some(chunk) = pending.remove(&next_to_write) {
                 let n = chunk.len() as u64;
-                writer.write_all(&chunk).await?;
+                writer.write_chunk(chunk).await?;
                 next_to_write += n;
                 total += n;
             }
