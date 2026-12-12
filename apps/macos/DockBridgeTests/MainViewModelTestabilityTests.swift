@@ -633,6 +633,23 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertTrue(viewModel.localTableItems.first?.isParentDirectory == true)
     }
 
+    func testRemoteFileTableRowsRespectFilter() async throws {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
+        viewModel.remotePath = "/srv"
+        bridge.directoryListings["/srv"] = [
+            makeRemoteItem(name: "alpha.txt", path: "/srv/alpha.txt"),
+            makeRemoteItem(name: "beta.txt", path: "/srv/beta.txt")
+        ]
+
+        await viewModel.reloadRemote()
+
+        viewModel.remoteFilter = "alpha"
+
+        let table = RemoteFileTable(viewModel: viewModel)
+        XCTAssertEqual(table.sortedItems.map(\.name), ["alpha.txt"])
+        XCTAssertTrue(viewModel.remoteTableItems.first?.isParentDirectory == true)
+    }
+
     // MARK: - Hidden files
 
     func testReloadRemoteHidesDotFilesWhenSettingIsOff() async {
