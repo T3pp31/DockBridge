@@ -278,6 +278,47 @@ final class TransferQueueSessionFilterTests: XCTestCase {
         XCTAssertEqual(bridge.fetchTransferTasksCallCount, 0)
     }
 
+    func testDisconnectedClearCompletedRemovesFinishedTasksFromVisibleSnapshot() async {
+        let bridge = FakeBridge()
+        bridge.connectionStatus = .connected(endpoint: "test:22")
+        bridge.transferTasks = [
+            makeTask(id: 1, sessionId: 10, name: "completed", status: .completed),
+            makeTask(id: 2, sessionId: 10, name: "failed", status: .failed(message: "boom")),
+            makeTask(id: 3, sessionId: 10, name: "cancelled", status: .cancelled),
+            makeTask(id: 4, sessionId: 10, name: "pending", status: .pending),
+        ]
+        let queue = TransferQueueViewModel(bridge: bridge)
+        await queue.refresh()
+        XCTAssertEqual(queue.tasks.map(\.id), [1, 2, 3, 4])
+
+        bridge.connectionStatus = .disconnected
+        let fetchCountBeforeClear = bridge.fetchTransferTasksCallCount
+        await queue.clearCompleted()
+
+        XCTAssertEqual(queue.tasks.map(\.id), [4])
+        XCTAssertFalse(queue.hasFinishedTasks)
+        XCTAssertEqual(bridge.fetchTransferTasksCallCount, fetchCountBeforeClear)
+    }
+
+    func testDisconnectedClearAllEmptiesVisibleSnapshot() async {
+        let bridge = FakeBridge()
+        bridge.connectionStatus = .connected(endpoint: "test:22")
+        bridge.transferTasks = [
+            makeTask(id: 1, sessionId: 10, name: "completed", status: .completed),
+            makeTask(id: 2, sessionId: 10, name: "pending", status: .pending),
+        ]
+        let queue = TransferQueueViewModel(bridge: bridge)
+        await queue.refresh()
+        XCTAssertEqual(queue.tasks.count, 2)
+
+        bridge.connectionStatus = .disconnected
+        let fetchCountBeforeClear = bridge.fetchTransferTasksCallCount
+        await queue.clearAll()
+
+        XCTAssertTrue(queue.tasks.isEmpty)
+        XCTAssertEqual(bridge.fetchTransferTasksCallCount, fetchCountBeforeClear)
+    }
+
     private func makeTask(
         id: UInt64,
         sessionId: UInt64,

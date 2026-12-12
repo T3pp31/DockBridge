@@ -186,6 +186,8 @@ verification = ["rust", "macos"]
 test_ids = [
   "testCancelInProgressLargeFileUpload",
   "testCanRetryRequiresConnectionEndpointMatchAndTerminalFailure",
+  "testDisconnectedClearCompletedRemovesFinishedTasksFromVisibleSnapshot",
+  "testDisconnectedClearAllEmptiesVisibleSnapshot",
   "testConnectStoresAuthoritativeEndpointReturnedByRust",
   "testFilteredTasksIgnoresActiveEndpointWhenSessionScopeIsSet",
   "testFilteredTasksUsesStableEndpointAcrossReconnectSessionIds",

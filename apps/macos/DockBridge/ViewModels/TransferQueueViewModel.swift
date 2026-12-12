@@ -192,6 +192,26 @@ final class TransferQueueViewModel: ObservableObject {
         }
     }
 
+    private func removeFinishedTasksFromSnapshot() {
+        func isFinished(_ task: TransferTaskRecord) -> Bool {
+            switch task.status {
+            case .completed, .failed, .cancelled:
+                return true
+            case .pending, .inProgress:
+                return false
+            }
+        }
+
+        let remainingTasks = tasks.filter { !isFinished($0) }
+        if remainingTasks != tasks {
+            tasks = remainingTasks
+        }
+        previousTasks = previousTasks?.filter { !isFinished($0) }
+        progressSamples.removeAll()
+        transferSpeeds.removeAll()
+        updateDockBadge(tasks: [])
+    }
+
     func cancel(task: TransferTaskRecord) async {
         do {
             try await bridge.cancelTransfer(taskId: task.id)
@@ -204,7 +224,11 @@ final class TransferQueueViewModel: ObservableObject {
     func clearCompleted() async {
         do {
             try await bridge.clearCompletedTransfers()
-            await refresh()
+            if bridge.isConnected {
+                await refresh()
+            } else {
+                removeFinishedTasksFromSnapshot()
+            }
         } catch {
             errorMessage = error.dockBridgeUserMessage
         }
@@ -213,7 +237,15 @@ final class TransferQueueViewModel: ObservableObject {
     func clearAll() async {
         do {
             try await bridge.clearAllTransfers()
-            await refresh()
+            if bridge.isConnected {
+                await refresh()
+            } else {
+                tasks = []
+                previousTasks = []
+                progressSamples.removeAll()
+                transferSpeeds.removeAll()
+                updateDockBadge(tasks: [])
+            }
         } catch {
             errorMessage = error.dockBridgeUserMessage
         }
