@@ -179,6 +179,7 @@ user_goal = "転送の進捗を確認し、必要に応じてキャンセルや�
 entry_points = ["apps/macos/DockBridge/Views/Transfer/TransferQueueView.swift"]
 implementation = [
   "apps/macos/DockBridge/ViewModels/TransferQueueViewModel.swift",
+  "apps/macos/DockBridge/Models/UniFFIExtensions.swift",
   "crates/core/src/transfer/manager.rs",
   "crates/core/src/transfer/manager/retry.rs",
 ]
@@ -186,6 +187,12 @@ verification = ["rust", "macos"]
 test_ids = [
   "testCancelInProgressLargeFileUpload",
   "testCanRetryRequiresConnectionEndpointMatchAndTerminalFailure",
+  "testDisconnectedClearCompletedRemovesFinishedTasksFromVisibleSnapshot",
+  "testDisconnectedClearAllEmptiesVisibleSnapshot",
+  "testConnectedClearCompletedRefreshesSnapshot",
+  "testConnectedClearAllRefreshesSnapshot",
+  "testDisconnectedClearCompletedFailurePreservesSnapshot",
+  "testDisconnectedClearAllFailurePreservesSnapshot",
   "testConnectStoresAuthoritativeEndpointReturnedByRust",
   "testFilteredTasksIgnoresActiveEndpointWhenSessionScopeIsSet",
   "testFilteredTasksUsesStableEndpointAcrossReconnectSessionIds",
