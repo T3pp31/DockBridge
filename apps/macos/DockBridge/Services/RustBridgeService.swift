@@ -236,7 +236,7 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
 
     func deleteRemote(path: String) async throws {
         try await runOnBridgeAsync { client, sessionId in
-            try await client.delete(sessionId: sessionId, remotePath: path)
+            _ = try await client.deleteEntry(sessionId: sessionId, remotePath: path, recursive: false)
         }
     }
 

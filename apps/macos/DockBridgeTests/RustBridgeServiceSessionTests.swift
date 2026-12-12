@@ -211,6 +211,25 @@ final class RustBridgeServiceSessionTests: XCTestCase {
         XCTAssertEqual(mockClient.cancelTransferMainThreadFlags, [false])
     }
 
+    func testDeleteRemoteUsesNonRecursiveEntryDelete() async throws {
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(1),
+            initialDirectoryResult: .success("/")
+        )
+        let bridge = try makeBridgeWithMockClient(mockClient)
+        try bridge.prepareClient()
+        _ = try addConnectedSession(to: bridge, sessionID: 11)
+
+        try await bridge.deleteRemote(path: "/empty-directory")
+
+        XCTAssertTrue(mockClient.fileDeletePaths.isEmpty)
+        XCTAssertEqual(mockClient.entryDeleteCalls.count, 1)
+        let call = try XCTUnwrap(mockClient.entryDeleteCalls.first)
+        XCTAssertEqual(call.sessionId, 11)
+        XCTAssertEqual(call.remotePath, "/empty-directory")
+        XCTAssertFalse(call.recursive)
+    }
+
     private func addConnectedSession(to bridge: RustBridgeService, sessionID: UInt64) throws -> RemoteSession {
         bridge.applyConnectionStateForTesting(
             status: .connected(endpoint: "test@example.com"),
@@ -580,6 +599,8 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
     private var _cancelTransferMainThreadFlags: [Bool] = []
     private var _statPaths: [String] = []
     private var _statFollowSymlinks: [Bool] = []
+    private var _fileDeletePaths: [String] = []
+    private var _entryDeleteCalls: [(sessionId: UInt64, remotePath: String, recursive: Bool)] = []
     private var _connectCallCount = 0
     private var _connectProfiles: [ConnectionProfileRecord] = []
     private var _connectedProfiles: [UInt64: ConnectionProfileRecord] = [:]
@@ -606,6 +627,14 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
 
     var statFollowSymlinks: [Bool] {
         lock.withLock { _statFollowSymlinks }
+    }
+
+    var fileDeletePaths: [String] {
+        lock.withLock { _fileDeletePaths }
+    }
+
+    var entryDeleteCalls: [(sessionId: UInt64, remotePath: String, recursive: Bool)] {
+        lock.withLock { _entryDeleteCalls }
     }
 
     var connectCallCount: Int {
@@ -688,8 +717,14 @@ final class MockDockBridgeClient: DockBridgeClientProtocol, @unchecked Sendable 
     func clearAllTransfers() throws {}
     func clearCompletedTransfers() {}
     func createDirectory(sessionId: UInt64, remotePath: String) async throws {}
-    func delete(sessionId: UInt64, remotePath: String) async throws {}
-    func deleteEntry(sessionId: UInt64, remotePath: String, recursive: Bool) async throws -> UInt64 { 0 }
+    func delete(sessionId: UInt64, remotePath: String) async throws {
+        lock.withLock { _fileDeletePaths.append(remotePath) }
+    }
+
+    func deleteEntry(sessionId: UInt64, remotePath: String, recursive: Bool) async throws -> UInt64 {
+        lock.withLock { _entryDeleteCalls.append((sessionId, remotePath, recursive)) }
+        return 1
+    }
     func download(sessionId: UInt64, remotePath: String, localPath: String, overwritePolicy: TransferOverwritePolicyRecord) async throws {}
     func downloadEntry(sessionId: UInt64, remotePath: String, localDirectory: String, overwritePolicy: TransferOverwritePolicyRecord) async throws {}
     func getTransferQueue() -> [TransferTaskRecord] {

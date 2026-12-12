@@ -124,6 +124,7 @@ verification = ["rust", "macos"]
 test_ids = [
   "testReloadRemoteShowsDotFilesWhenSettingIsOn",
   "testRemoteParentEntryRemainsVisibleWhenHiddenFilesAreOff",
+  "testDeleteRemoteUsesNonRecursiveEntryDelete",
 ]
 
 [[feature]]
