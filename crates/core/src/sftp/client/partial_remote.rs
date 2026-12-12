@@ -56,6 +56,9 @@ async fn create_exclusive_remote_partial(
         parent,
         Path::new(&partial_file_name(&resume_partial_suffix(local, remote))),
     )?;
+    let mut partial_attrs = FileAttributes::empty();
+    // SECURITY: Partials may be sensitive; request owner-only permissions at creation.
+    partial_attrs.permissions = Some(0o600);
     for attempt in 0..=MAX_PARTIAL_CREATE_ATTEMPTS {
         let partial_path = if attempt == 0 {
             deterministic_path.clone()
@@ -67,9 +70,10 @@ async fn create_exclusive_remote_partial(
 
         match client
             .sftp()
-            .open_with_flags(
+            .open_with_flags_and_attributes(
                 &partial_path,
                 OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
+                partial_attrs.clone(),
             )
             .await
         {
@@ -101,7 +105,8 @@ async fn create_exclusive_remote_partial(
         local: local.to_string(),
         remote: remote.to_string(),
         message: format!(
-            "failed to create exclusive partial file after {MAX_PARTIAL_CREATE_ATTEMPTS} attempts"
+            "failed to create exclusive partial file after {} attempts",
+            MAX_PARTIAL_CREATE_ATTEMPTS + 1
         ),
     })
 }
@@ -176,6 +181,8 @@ pub(super) struct PartialRemoteTransfer<'a> {
     /// When `true`, an error path must NOT delete the partial: a later attempt
     /// can resume it (issue #313). Cancellation always deletes.
     keep_on_error: bool,
+    /// Only deterministic partials are discoverable by later resume attempts.
+    resumable: bool,
 }
 
 impl<'a> PartialRemoteTransfer<'a> {
@@ -188,6 +195,11 @@ impl<'a> PartialRemoteTransfer<'a> {
     ) -> Result<Self, SftpError> {
         let (partial_path, remote_file) =
             create_exclusive_remote_partial(client, parent, local, remote).await?;
+        let deterministic_path = join_remote_path(
+            parent,
+            Path::new(&partial_file_name(&resume_partial_suffix(local, remote))),
+        )?;
+        let resumable = partial_path == deterministic_path;
         Ok(Self {
             client,
             partial_path,
@@ -197,6 +209,7 @@ impl<'a> PartialRemoteTransfer<'a> {
             remote: remote.to_string(),
             overwrite_policy,
             keep_on_error: false,
+            resumable,
         })
     }
 
@@ -276,6 +289,7 @@ impl<'a> PartialRemoteTransfer<'a> {
             remote: remote.to_string(),
             overwrite_policy,
             keep_on_error: true,
+            resumable: true,
         }))
     }
 
@@ -289,11 +303,13 @@ impl<'a> PartialRemoteTransfer<'a> {
             })
     }
 
-    /// Marks the partial to survive ordinary error paths so a later attempt
-    /// can resume from it (issue #313). Strict aborts (cancellation) still
-    /// delete.
+    /// Marks a deterministic partial to survive ordinary error paths so a
+    /// later attempt can resume it (issue #313). Strict aborts (cancellation)
+    /// still delete.
     pub(super) fn mark_keep_on_error(&mut self) {
-        self.keep_on_error = true;
+        if self.resumable {
+            self.keep_on_error = true;
+        }
     }
 
     pub(super) fn client_timeout(&self) -> Duration {

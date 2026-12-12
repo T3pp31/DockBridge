@@ -38,7 +38,10 @@ pub(super) async fn upload_from_reader(
                 if transferred > 0 {
                     partial.mark_keep_on_error();
                 }
-                let cleanup_err = partial.abort(false).await?;
+                let cleanup_err = match partial.abort(false).await {
+                    Ok(note) => note,
+                    Err(err) => Some(err),
+                };
                 return Err(SftpError::UploadFailed {
                     local: local.to_string(),
                     remote: remote.to_string(),
@@ -102,7 +105,10 @@ pub(super) async fn upload_from_reader(
                     if transferred > 0 {
                         partial.mark_keep_on_error();
                     }
-                    let cleanup_err = partial.abort(false).await?;
+                    let cleanup_err = match partial.abort(false).await {
+                        Ok(note) => note,
+                        Err(err) => Some(err),
+                    };
                     return Err(SftpError::UploadFailed {
                         local: local.to_string(),
                         remote: remote.to_string(),
@@ -136,7 +142,10 @@ pub(super) async fn upload_from_reader(
         return Err(SftpError::Cancelled);
     };
     if let Err(err) = shutdown_result {
-        let cleanup_err = partial.abort(false).await?;
+        let cleanup_err = match partial.abort(false).await {
+            Ok(note) => note,
+            Err(err) => Some(err),
+        };
         return Err(SftpError::UploadFailed {
             local: local.to_string(),
             remote: remote.to_string(),
