@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- ディレクトリ転送時のツリー走査を1回に統合し、空ディレクトリ再現用の一覧取得とファイル一覧取得の重複を削減 (#1582)。
+
 ### Fixed
 
 - 初回のアップロード・ダウンロードでも決定論的な partial 名を使用し、データ転送後の普通のエラーでは partial を保持して次回転送時に保存済みオフセットから再開するよう修正。ユーザーキャンセル時は従来どおり partial を削除 (#1598)。

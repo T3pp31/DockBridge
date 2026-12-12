@@ -169,6 +169,8 @@ test_ids = [
   "pipelinable_writer_resumes_at_initial_offset",
   "pipelinable_writer_reports_progress_after_bytes_are_visible",
   "download_cancellable_resumes_existing_partial_to_final_file",
+  "download_entry_mirrors_empty_remote_directories",
+  "walk_remote_directory_deduplicates_duplicate_entries_with_single_opendir",
   "download_initial_failure_uses_deterministic_partial_and_retry_resumes",
   "upload_initial_failure_uses_deterministic_partial_and_retry_resumes",
   "download_local_flush_failure_cleans_up_local_partial",

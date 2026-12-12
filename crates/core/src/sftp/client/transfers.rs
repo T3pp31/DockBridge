@@ -7,9 +7,8 @@ use crate::config::{clamp_transfer_chunk_size, DEFAULT_TRANSFER_DOWNLOAD_PIPELIN
 use crate::error::SftpError;
 use crate::sftp::path::{ensure_local_path_within_root, join_remote_path, normalize_remote_path};
 use crate::sftp::tree::{
-    is_local_directory, local_directories, local_entry_name, remote_directories,
-    walk_local_directory_with_options, walk_remote_directory_with_limits, RemoteFileEntry,
-    WalkLocalDirectoryOptions,
+    is_local_directory, local_entry_name, walk_local_directory_with_options,
+    walk_remote_directory_with_limits, RemoteFileEntry, WalkLocalDirectoryOptions,
 };
 use crate::transfer_overwrite::TransferOverwritePolicy;
 
@@ -428,28 +427,6 @@ impl<'a> SftpClient<'a> {
         if is_local_directory(local_path).await? {
             let directory_name = local_entry_name(local_path);
             let remote_root = join_remote_path(remote_directory, Path::new(&directory_name))?;
-            // Create the whole remote directory tree exactly once (parents
-            // first), including EMPTY directories, before uploading any files
-            // — no per-file `create_directory_all` from "/" (issue #312).
-            if created.is_none() {
-                *created = Some(HashSet::new());
-            }
-            self.create_directory_all_cached(&remote_root, created)
-                .await?;
-            for relative_dir in local_directories(
-                local_path,
-                WalkLocalDirectoryOptions {
-                    limits: self.directory_walk_limits,
-                    ..Default::default()
-                },
-            )
-            .await?
-            {
-                let remote_dir = join_remote_path(&remote_root, &relative_dir)?;
-                self.create_directory_all_cached(&remote_dir, created)
-                    .await?;
-            }
-
             let result = walk_local_directory_with_options(
                 local_path,
                 WalkLocalDirectoryOptions {
@@ -458,7 +435,22 @@ impl<'a> SftpClient<'a> {
                 },
             )
             .await?;
-            for entry in result.files {
+
+            // Create the whole remote directory tree exactly once (parents
+            // first), including EMPTY directories, before uploading any files
+            // — no per-file `create_directory_all` from "/" (issue #312).
+            if created.is_none() {
+                *created = Some(HashSet::new());
+            }
+            self.create_directory_all_cached(&remote_root, created)
+                .await?;
+            for relative_dir in &result.directories {
+                let remote_dir = join_remote_path(&remote_root, relative_dir)?;
+                self.create_directory_all_cached(&remote_dir, created)
+                    .await?;
+            }
+
+            for entry in &result.files {
                 let remote_path = join_remote_path(&remote_root, &entry.relative_path)?;
                 self.upload(&entry.local_path, &remote_path).await?;
                 on_file_completed(&remote_path);
@@ -505,6 +497,9 @@ impl<'a> SftpClient<'a> {
                 .filter(|name| !name.is_empty())
                 .unwrap_or("download");
             let local_root = local_directory.join(directory_name);
+            let result =
+                walk_remote_directory_with_limits(self, &normalized, self.directory_walk_limits)
+                    .await?;
             tokio::fs::create_dir_all(&local_root)
                 .await
                 .map_err(|err| SftpError::DownloadFailed {
@@ -517,10 +512,8 @@ impl<'a> SftpClient<'a> {
             // including EMPTY directories, before downloading any files.
             let mut created_dirs = HashSet::new();
             created_dirs.insert(local_root.clone());
-            for relative_dir in
-                remote_directories(self, &normalized, self.directory_walk_limits).await?
-            {
-                let local_dir = local_root.join(&relative_dir);
+            for relative_dir in &result.directories {
+                let local_dir = local_root.join(relative_dir);
                 ensure_local_path_within_root(&local_root, &local_dir).await?;
                 tokio::fs::create_dir_all(&local_dir).await.map_err(|err| {
                     SftpError::DownloadFailed {
@@ -532,11 +525,7 @@ impl<'a> SftpClient<'a> {
                 created_dirs.insert(local_dir);
             }
 
-            let result =
-                walk_remote_directory_with_limits(self, &normalized, self.directory_walk_limits)
-                    .await?;
-
-            for entry in result.files {
+            for entry in &result.files {
                 let local_path = local_root.join(&entry.relative_path);
                 ensure_local_path_within_root(&local_root, &local_path).await?;
                 if let Some(parent) = local_path.parent() {
