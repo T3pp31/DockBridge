@@ -21,14 +21,7 @@ final class TransferQueueViewModel: ObservableObject {
     }
 
     var hasFinishedTasks: Bool {
-        tasks.contains { task in
-            switch task.status {
-            case .completed, .failed, .cancelled:
-                return true
-            case .pending, .inProgress:
-                return false
-            }
-        }
+        tasks.contains(where: \.isFinished)
     }
 
     private let bridge: any RemoteBridging
@@ -101,10 +94,8 @@ final class TransferQueueViewModel: ObservableObject {
         tasks = []
         previousTasks = nil
         notifiedTaskIDs.removeAll()
-        progressSamples.removeAll()
-        transferSpeeds.removeAll()
         refreshGeneration &+= 1
-        updateDockBadge(tasks: [])
+        resetTransientProgressState()
     }
 
     func canRetry(task: TransferTaskRecord) -> Bool {
@@ -145,9 +136,7 @@ final class TransferQueueViewModel: ObservableObject {
         // and retry failed transfers after reconnecting. Progress speeds are
         // stale once disconnected and are reset.
         guard bridge.isConnected else {
-            progressSamples.removeAll()
-            transferSpeeds.removeAll()
-            updateDockBadge(tasks: [])
+            resetTransientProgressState()
             return
         }
         refreshGeneration &+= 1
@@ -159,9 +148,7 @@ final class TransferQueueViewModel: ObservableObject {
             // applied (issue #781).
             guard generation == refreshGeneration else { return }
             guard bridge.isConnected else {
-                progressSamples.removeAll()
-                transferSpeeds.removeAll()
-                updateDockBadge(tasks: [])
+                resetTransientProgressState()
                 return
             }
             let sessionTasks = filteredTasks(from: fetched)
@@ -192,24 +179,19 @@ final class TransferQueueViewModel: ObservableObject {
         }
     }
 
-    private func removeFinishedTasksFromSnapshot() {
-        func isFinished(_ task: TransferTaskRecord) -> Bool {
-            switch task.status {
-            case .completed, .failed, .cancelled:
-                return true
-            case .pending, .inProgress:
-                return false
-            }
-        }
-
-        let remainingTasks = tasks.filter { !isFinished($0) }
-        if remainingTasks != tasks {
-            tasks = remainingTasks
-        }
-        previousTasks = previousTasks?.filter { !isFinished($0) }
+    private func resetTransientProgressState() {
         progressSamples.removeAll()
         transferSpeeds.removeAll()
         updateDockBadge(tasks: [])
+    }
+
+    private func removeFinishedTasksFromSnapshot() {
+        let remainingTasks = tasks.filter { !$0.isFinished }
+        if remainingTasks != tasks {
+            tasks = remainingTasks
+        }
+        previousTasks = previousTasks?.filter { !$0.isFinished }
+        resetTransientProgressState()
     }
 
     func cancel(task: TransferTaskRecord) async {
@@ -242,9 +224,7 @@ final class TransferQueueViewModel: ObservableObject {
             } else {
                 tasks = []
                 previousTasks = []
-                progressSamples.removeAll()
-                transferSpeeds.removeAll()
-                updateDockBadge(tasks: [])
+                resetTransientProgressState()
             }
         } catch {
             errorMessage = error.dockBridgeUserMessage
