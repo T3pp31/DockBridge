@@ -70,7 +70,24 @@ pub(super) fn apply_downloaded_metadata(final_path: &Path, metadata: &FileAttrib
 
 pub(super) async fn create_exclusive_local_partial(
     parent: &Path,
+    local: &str,
+    remote: &str,
 ) -> Result<(PathBuf, tokio::fs::File), SftpError> {
+    let deterministic_path =
+        partial_local_path_for_suffix(parent, &resume_partial_suffix(local, remote));
+    match open_exclusive_local_file(&deterministic_path).await {
+        Ok(file) => return Ok((deterministic_path, file)),
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(err) => {
+            return Err(SftpError::DownloadFailed {
+                remote: remote.to_string(),
+                local: local.to_string(),
+                message: err.to_string(),
+            });
+        }
+    }
+
+    // INVARIANT: Never overwrite a concurrent or currently unreusable deterministic partial; use a collision-resistant fallback only for this attempt (issue #1598).
     for _ in 0..MAX_PARTIAL_CREATE_ATTEMPTS {
         let suffix = random_partial_suffix()?;
         let partial_path = partial_local_path_for_suffix(parent, &suffix);
@@ -79,8 +96,8 @@ pub(super) async fn create_exclusive_local_partial(
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(err) => {
                 return Err(SftpError::DownloadFailed {
-                    remote: String::new(),
-                    local: parent.display().to_string(),
+                    remote: remote.to_string(),
+                    local: local.to_string(),
                     message: err.to_string(),
                 });
             }
@@ -88,8 +105,8 @@ pub(super) async fn create_exclusive_local_partial(
     }
 
     Err(SftpError::DownloadFailed {
-        remote: String::new(),
-        local: parent.display().to_string(),
+        remote: remote.to_string(),
+        local: local.to_string(),
         message: format!(
             "failed to create exclusive partial file after {MAX_PARTIAL_CREATE_ATTEMPTS} attempts"
         ),
@@ -235,7 +252,8 @@ impl PartialLocalTransfer {
         remote_metadata: Option<FileAttributes>,
         request_timeout: Duration,
     ) -> Result<Self, SftpError> {
-        let (partial_path, local_file) = create_exclusive_local_partial(parent).await?;
+        let (partial_path, local_file) =
+            create_exclusive_local_partial(parent, local, remote).await?;
         Ok(Self {
             partial_path,
             local_file: Some(local_file),
@@ -322,6 +340,12 @@ impl PartialLocalTransfer {
             ));
         }
         Ok(file)
+    }
+
+    /// Marks the partial to survive ordinary error paths so a later attempt
+    /// can resume from it. Strict aborts (cancellation) still delete it.
+    pub(super) fn mark_keep_on_error(&mut self) {
+        self.keep_on_error = true;
     }
 
     /// Applies the captured remote mtime (and Unix permission bits) to the
