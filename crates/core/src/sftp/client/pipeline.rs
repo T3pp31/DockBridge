@@ -157,9 +157,13 @@ impl<'a> PipelinableTransferWriter<'a> {
         self.cancelled
     }
 
+    pub(super) fn transferred_bytes(&self) -> u64 {
+        self.write_pos - self.initial_write_pos
+    }
+
     #[cfg(test)]
     pub(super) fn transferred_for_test(&self) -> u64 {
-        self.write_pos - self.initial_write_pos
+        self.transferred_bytes()
     }
 
     fn record_successful_write(&mut self, len: usize) {

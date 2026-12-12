@@ -54,6 +54,9 @@ pub struct FailureConfig {
     pub fail_remote_read: AtomicBool,
     /// When set, one READ terminates the SFTP handler with a connection-lost error.
     pub fail_remote_read_connection_lost: AtomicBool,
+    /// Fail the first READ attempted after this many successful READs; zero disables it.
+    pub fail_remote_read_after_successes: AtomicU64,
+    pub successful_read_count: AtomicU64,
     pub fail_remote_close: AtomicBool,
     pub fail_remote_remove: AtomicBool,
     pub fail_remote_rename: AtomicBool,
@@ -692,6 +695,20 @@ impl russh_sftp::server::Handler for SftpHandler {
         if self.failures.fail_remote_read.swap(false, Ordering::SeqCst) {
             return Err(StatusCode::Failure);
         }
+        let fail_after = self
+            .failures
+            .fail_remote_read_after_successes
+            .load(Ordering::SeqCst);
+        if fail_after != 0
+            && self.failures.successful_read_count.load(Ordering::SeqCst) >= fail_after
+            && self
+                .failures
+                .fail_remote_read_after_successes
+                .compare_exchange(fail_after, 0, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+        {
+            return Err(StatusCode::Failure);
+        }
 
         #[cfg(test)]
         self.failures.read_started.notify_one();
@@ -719,6 +736,9 @@ impl russh_sftp::server::Handler for SftpHandler {
             .await
             .map_err(|_| StatusCode::Failure)?;
         buffer.truncate(bytes_read);
+        self.failures
+            .successful_read_count
+            .fetch_add(1, Ordering::SeqCst);
         self.failures
             .read_requests
             .lock()

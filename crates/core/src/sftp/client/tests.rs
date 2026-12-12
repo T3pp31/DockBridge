@@ -1690,7 +1690,15 @@ async fn create_exclusive_local_partial_rejects_existing_file() {
     let temp_dir = tempfile::tempdir().unwrap();
     let parent = temp_dir.path();
 
-    let (partial_path, _file) = create_exclusive_local_partial(parent).await.unwrap();
+    let local = "/local/file.txt";
+    let remote = "/remote/file.txt";
+    let (partial_path, _file) = create_exclusive_local_partial(parent, local, remote)
+        .await
+        .unwrap();
+    assert_eq!(
+        partial_path,
+        partial_local_path_for_suffix(parent, &resume_partial_suffix(local, remote))
+    );
 
     let duplicate_err = open_exclusive_local_file(&partial_path).await.unwrap_err();
     assert_eq!(duplicate_err.kind(), ErrorKind::AlreadyExists);
@@ -4405,6 +4413,74 @@ async fn upload_resumes_from_leftover_partial() {
     assert!(server.remote_partial_paths().is_empty());
 }
 
+#[tokio::test]
+async fn upload_initial_failure_uses_deterministic_partial_and_retry_resumes() {
+    let server = TestSftpServer::start().await;
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session);
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("file.bin");
+    let payload = b"partial-chunkTAILEND";
+    tokio::fs::write(&local_path, payload).await.unwrap();
+    let local = local_path.display().to_string();
+    let remote = "/upload/file.bin";
+    let expected_partial_path = format!(
+        "/upload/.dockbridge-{}.partial",
+        resume_partial_suffix(&local, remote)
+    );
+
+    let mut initial_partial = PartialRemoteTransfer::begin(
+        &client,
+        "/upload",
+        &local,
+        remote,
+        TransferOverwritePolicy::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        initial_partial.partial_path_for_test(),
+        expected_partial_path
+    );
+    let mut reader = FailOnRead::new(1);
+    let err = upload_from_reader(
+        &mut reader,
+        &mut initial_partial,
+        4_096,
+        &CancellationToken::new(),
+        &mut |_| {},
+        &local,
+        remote,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, SftpError::UploadFailed { .. }), "{err:?}");
+    assert_eq!(
+        tokio::fs::read(
+            server
+                .root
+                .join(expected_partial_path.trim_start_matches('/'))
+        )
+        .await
+        .unwrap(),
+        b"partial-chunk"
+    );
+
+    server.failures.write_requests.lock().unwrap().clear();
+    client.upload(&local_path, remote).await.unwrap();
+
+    let writes = server.failures.write_requests.lock().unwrap().clone();
+    assert_eq!(writes.first().map(|(offset, _)| *offset), Some(13));
+    assert_eq!(writes.iter().map(|(_, len)| *len).sum::<usize>(), 7);
+    assert_eq!(
+        tokio::fs::read(server.root.join("upload/file.bin"))
+            .await
+            .unwrap(),
+        payload
+    );
+    assert!(server.remote_partial_paths().is_empty());
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn upload_restarts_without_following_partial_symlink() {
@@ -5023,6 +5099,71 @@ async fn download_resumes_from_leftover_local_partial() {
         "expected resume READ at offset 4 for 8 bytes, got {reads:?}"
     );
     assert_eq!(tokio::fs::read(&local_path).await.unwrap(), b"AAAABBBBCCCC");
+    assert!(list_partial_paths(local_dir.path()).is_empty());
+}
+
+#[tokio::test]
+async fn download_initial_failure_uses_deterministic_partial_and_retry_resumes() {
+    let server = TestSftpServer::start().await;
+    let remote = "/download/file.bin";
+    let payload: Vec<u8> = (0..300_000).map(|index| (index % 251) as u8).collect();
+    server.write_remote_file(remote, &payload).await;
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session);
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("file.bin");
+    let local = local_path.display().to_string();
+    let partial_path =
+        partial_local_path_for_suffix(local_dir.path(), &resume_partial_suffix(&local, remote));
+    server
+        .failures
+        .fail_remote_read_after_successes
+        .store(1, Ordering::SeqCst);
+
+    let err = client
+        .download_cancellable(
+            remote,
+            &local_path,
+            DEFAULT_TRANSFER_CHUNK_SIZE_BYTES,
+            1,
+            TransferOverwritePolicy::Replace,
+            CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, SftpError::DownloadFailed { .. }), "{err:?}");
+    assert_eq!(
+        list_partial_paths(local_dir.path()),
+        vec![partial_path.clone()]
+    );
+    let saved = tokio::fs::read(&partial_path).await.unwrap();
+    let first_read_len = server.failures.read_requests.lock().unwrap()[0].1;
+    assert_eq!(saved.len(), first_read_len);
+    assert!(saved.len() < payload.len());
+    assert_eq!(saved, payload[..saved.len()]);
+
+    server.failures.read_requests.lock().unwrap().clear();
+    client
+        .download_cancellable(
+            remote,
+            &local_path,
+            DEFAULT_TRANSFER_CHUNK_SIZE_BYTES,
+            1,
+            TransferOverwritePolicy::Replace,
+            CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+
+    let saved_len = saved.len() as u64;
+    let reads = server.failures.read_requests.lock().unwrap().clone();
+    assert!(
+        reads.iter().any(|(offset, _)| *offset == saved_len),
+        "expected resume READ at offset {saved_len}, got {reads:?}"
+    );
+    assert_eq!(tokio::fs::read(&local_path).await.unwrap(), payload);
     assert!(list_partial_paths(local_dir.path()).is_empty());
 }
 

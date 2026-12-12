@@ -35,6 +35,9 @@ pub(super) async fn upload_from_reader(
         let bytes_read = match reader.read(&mut buffer).await {
             Ok(bytes_read) => bytes_read,
             Err(err) => {
+                if transferred > 0 {
+                    partial.mark_keep_on_error();
+                }
                 let cleanup_err = partial.abort(false).await?;
                 return Err(SftpError::UploadFailed {
                     local: local.to_string(),
@@ -65,7 +68,7 @@ pub(super) async fn upload_from_reader(
         let result = tokio::select! {
             biased;
             () = cancellation.cancelled() => {
-                let _ = partial.abort(false).await;
+                let _ = partial.abort(true).await;
                 return Err(SftpError::Cancelled);
             }
             timed_write = &mut write_outcome => match timed_write {
@@ -76,7 +79,7 @@ pub(super) async fn upload_from_reader(
         // A cancellation racing the request timeout must still be classified
         // as Cancelled (issue #654).
         if cancellation.is_cancelled() {
-            let _ = partial.abort(false).await;
+            let _ = partial.abort(true).await;
             return Err(SftpError::Cancelled);
         }
         if let Err(failure) = result {
@@ -96,6 +99,9 @@ pub(super) async fn upload_from_reader(
                     });
                 }
                 WriteFailure::Io(err) => {
+                    if transferred > 0 {
+                        partial.mark_keep_on_error();
+                    }
                     let cleanup_err = partial.abort(false).await?;
                     return Err(SftpError::UploadFailed {
                         local: local.to_string(),
@@ -126,7 +132,7 @@ pub(super) async fn upload_from_reader(
         }
     };
     let Some(shutdown_result) = shutdown_result else {
-        let _ = partial.abort(false).await;
+        let _ = partial.abort(true).await;
         return Err(SftpError::Cancelled);
     };
     if let Err(err) = shutdown_result {
