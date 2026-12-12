@@ -616,6 +616,20 @@ final class MainViewModelTestabilityTests: XCTestCase {
 
         let table = LocalFileTable(viewModel: viewModel)
         XCTAssertEqual(table.sortedItems.map(\.name), ["alpha.txt"])
+        XCTAssertEqual(viewModel.localTableItems.count, 2)
+        XCTAssertTrue(viewModel.localTableItems.first?.isParentDirectory == true)
+        XCTAssertTrue(viewModel.localTableItems.contains { $0.name == "alpha.txt" })
+        XCTAssertFalse(viewModel.localTableItems.contains { $0.name == "beta.txt" })
+        XCTAssertEqual(viewModel.localItems.count, 2)
+
+        viewModel.localFilter = "ALPHA"
+        let uppercaseTable = LocalFileTable(viewModel: viewModel)
+        XCTAssertEqual(uppercaseTable.sortedItems.map(\.name), ["alpha.txt"])
+
+        viewModel.localFilter = "no-matching-file"
+        let emptyTable = LocalFileTable(viewModel: viewModel)
+        XCTAssertTrue(emptyTable.sortedItems.isEmpty)
+        XCTAssertEqual(viewModel.localTableItems.count, 1)
         XCTAssertTrue(viewModel.localTableItems.first?.isParentDirectory == true)
     }
 
