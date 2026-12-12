@@ -70,6 +70,16 @@ final class RemotePaneSheetsTests: XCTestCase {
 }
 
 @MainActor
+final class WindowMinSizeModifierTests: XCTestCase {
+    func testWindowMinSizeContributesMinimumContentWidth() {
+        let host = NSHostingView(rootView: Color.clear.windowMinSize(width: 320, height: 240))
+        host.layoutSubtreeIfNeeded()
+
+        XCTAssertGreaterThanOrEqual(host.fittingSize.width, 320)
+    }
+}
+
+@MainActor
 final class ExpandingFrameTests: XCTestCase {
     func testVerticalScrollContentCanGrowAndShrinkAfterMeasurement() {
         let probe = ExpandingFrameProbe()
