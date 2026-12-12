@@ -180,7 +180,7 @@ async fn pipelinable_writer_missing_file_returns_error() {
     writer.discard_file_for_test();
 
     let err = writer
-        .write_all(b"payload")
+        .write_chunk(b"payload".to_vec())
         .await
         .expect_err("a missing partial handle must fail instead of hanging");
 
@@ -210,7 +210,7 @@ async fn pipelinable_writer_resumes_at_initial_offset() {
         4,
     );
 
-    writer.write_all(b"BBBB").await.unwrap();
+    writer.write_chunk(b"BBBB".to_vec()).await.unwrap();
 
     assert_eq!(transferred.load(Ordering::Relaxed), 4);
     assert_eq!(tokio::fs::read(&local_path).await.unwrap(), b"AAAABBBB");
@@ -234,48 +234,21 @@ async fn pipelinable_writer_reports_progress_after_bytes_are_visible() {
     let mut writer =
         PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut on_progress);
 
-    writer.write_all(&payload).await.unwrap();
+    writer.write_chunk(payload).await.unwrap();
 
     assert_eq!(progress_calls.load(Ordering::Relaxed), 1);
 }
 
 #[tokio::test]
-async fn pipelinable_writer_reuses_write_buffer_allocation() {
-    let local_dir = tempfile::tempdir().unwrap();
-    let local_path = local_dir.path().join("writer-buffer-reuse");
-    let writer_file = tokio::fs::File::create(&local_path).await.unwrap();
-    let mut noop_progress = |_| {};
-    let mut writer =
-        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut noop_progress);
-    let first = vec![0x41; 16 * 1024];
-
-    writer.write_all(&first).await.unwrap();
-    let capacity = writer.write_buffer_capacity_for_test();
-    writer.write_all(b"second").await.unwrap();
-
-    assert!(capacity >= first.len());
-    assert_eq!(writer.write_buffer_capacity_for_test(), capacity);
-    assert_eq!(
-        tokio::fs::read(&local_path).await.unwrap().len(),
-        first.len() + b"second".len()
-    );
-}
-
-#[tokio::test]
-async fn pipelinable_writer_owned_chunk_avoids_copying_into_new_allocation() {
+async fn pipelinable_writer_accepts_owned_chunks() {
     let local_dir = tempfile::tempdir().unwrap();
     let local_path = local_dir.path().join("writer-owned-chunk");
     let writer_file = tokio::fs::File::create(&local_path).await.unwrap();
     let mut noop_progress = |_| {};
     let mut writer =
         PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut noop_progress);
-    let chunk_capacity = 4093;
-    let mut chunk = Vec::with_capacity(chunk_capacity);
-    chunk.extend_from_slice(&[0x42; 1024]);
+    writer.write_chunk(vec![0x42; 1024]).await.unwrap();
 
-    writer.write_chunk(chunk).await.unwrap();
-
-    assert_eq!(writer.write_buffer_capacity_for_test(), chunk_capacity);
     assert_eq!(tokio::fs::read(&local_path).await.unwrap(), [0x42; 1024]);
 }
 
@@ -295,7 +268,7 @@ async fn pipelinable_writer_rejects_new_write_after_cancellation() {
     cancellation.cancel();
 
     let err = writer
-        .write_all(b"payload")
+        .write_chunk(b"payload".to_vec())
         .await
         .expect_err("a cancelled writer must reject new write buffers");
 
@@ -383,7 +356,6 @@ async fn russh_sftp_dependency_contract_rejects_zero_pipeline_depth() {
         "depth 0 should be rejected by low-level dependency API: {result:?}"
     );
 
-    writer.discard_pending_write_for_test();
     writer.discard_file_for_test();
     let _ = partial.abort(false, &mut remote_file).await;
     assert!(list_partial_paths(local_dir.path()).is_empty());

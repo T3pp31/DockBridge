@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ダウンロード受信チャンクを所有権付きでローカル書き込みへ渡し、チャンクごとのヒープコピーを除去。位置指定書き込みを1回の blocking 実行へ集約し、seek/write/flush のブロッキング往復を削減 (#1585)。
 - ディレクトリ転送時のツリー走査を1回に統合し、空ディレクトリ再現用の一覧取得とファイル一覧取得の重複を削減 (#1582)。
 
 ### Fixed

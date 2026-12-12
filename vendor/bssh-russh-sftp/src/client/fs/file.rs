@@ -33,7 +33,7 @@ const WRITE_OVERHEAD_LENGTH: u32 = 21;
 pub trait OwnedChunkWriter {
     /// Writes one ordered chunk.
     fn write_chunk(&mut self, chunk: Vec<u8>)
-        -> impl Future<Output = io::Result<()>> + Send + '_;
+        -> impl Future<Output = io::Result<()>> + '_;
 }
 
 struct AsyncWriteOwnedChunkWriter<'a, W> {
@@ -42,12 +42,12 @@ struct AsyncWriteOwnedChunkWriter<'a, W> {
 
 impl<W> OwnedChunkWriter for AsyncWriteOwnedChunkWriter<'_, W>
 where
-    W: AsyncWrite + Unpin + Send,
+    W: AsyncWrite + Unpin,
 {
     fn write_chunk(
         &mut self,
         chunk: Vec<u8>,
-    ) -> impl Future<Output = io::Result<()>> + Send + '_ {
+    ) -> impl Future<Output = io::Result<()>> + '_ {
         async move {
             self.writer.write_all(&chunk).await?;
             Ok(())
@@ -268,7 +268,7 @@ impl File {
         max_inflight: usize,
     ) -> SftpResult<u64>
     where
-        W: tokio::io::AsyncWrite + Unpin + Send,
+        W: tokio::io::AsyncWrite + Unpin,
     {
         let mut writer = AsyncWriteOwnedChunkWriter { writer };
         self.read_to_owned_chunk_writer_pipelined(&mut writer, max_inflight)

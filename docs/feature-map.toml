@@ -166,6 +166,7 @@ implementation = [
   "crates/core/src/sftp/path.rs",
   "crates/core/src/sftp/tree.rs",
   "crates/core/src/transfer/manager.rs",
+  "vendor/bssh-russh-sftp/src/client/fs/file.rs",
 ]
 verification = ["rust"]
 test_ids = [
@@ -173,6 +174,7 @@ test_ids = [
   "pipelined_download_depth1_completes_without_deadlock",
   "pipelinable_writer_resumes_at_initial_offset",
   "pipelinable_writer_reports_progress_after_bytes_are_visible",
+  "pipelinable_writer_accepts_owned_chunks",
   "create_exclusive_local_partial_fallback_preserves_existing_file",
   "create_exclusive_local_partial_prefers_deterministic_name",
   "create_remote_partial_fallback_preserves_existing_file_without_retention",
