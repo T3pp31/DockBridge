@@ -415,6 +415,20 @@ async fn wait_for_failed_transfer_id(client: &DockBridgeClient) -> u64 {
     failed_id.expect("failed transfer id must be observed")
 }
 
+async fn wait_for_disconnect_events(handler: &RecordingDisconnectHandler) -> Vec<(u64, String)> {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let events = handler.events.lock().unwrap().clone();
+            if !events.is_empty() {
+                return events;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("session disconnect event must be observed")
+}
+
 fn assert_other_error_contains(error: DockBridgeError, expected: &str) {
     match error {
         DockBridgeError::Other { message } => assert!(
@@ -511,6 +525,135 @@ async fn async_upload_and_download_wrappers_round_trip() {
         std::fs::read(download_dir.join("wrapper-input.txt")).unwrap(),
         b"wrapper round trip"
     );
+}
+
+#[tokio::test]
+async fn upload_connection_lost_removes_session_and_notifies_once() {
+    let server = TestSftpServer::start().await;
+    server
+        .failures
+        .fail_remote_write_connection_lost
+        .store(true, Ordering::SeqCst);
+    let handler = Arc::new(RecordingDisconnectHandler::default());
+    let client = client_with_session(server.connect_session().await, handler.clone());
+    let local = tempfile::tempdir().unwrap();
+    let upload_path = local.path().join("disconnect-input.txt");
+    std::fs::write(&upload_path, b"disconnect during upload").unwrap();
+
+    client
+        .upload_entry(
+            1,
+            upload_path.to_string_lossy().into_owned(),
+            "/upload".to_string(),
+            TransferOverwritePolicyRecord::Replace,
+        )
+        .await
+        .expect("upload registration must succeed");
+    wait_for_failed_transfer_id(&client).await;
+
+    let events = wait_for_disconnect_events(&handler).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].0, 1);
+    assert!(events[0].1.to_lowercase().contains("connection lost"));
+    assert!(!client.sessions.lock().await.contains_key(&1));
+}
+
+#[tokio::test]
+async fn download_connection_lost_removes_session_and_notifies_once() {
+    let server = TestSftpServer::start().await;
+    server
+        .write_remote_file(
+            "/download/disconnect-input.txt",
+            b"disconnect during download",
+        )
+        .await;
+    server
+        .failures
+        .fail_remote_read_connection_lost
+        .store(true, Ordering::SeqCst);
+    let handler = Arc::new(RecordingDisconnectHandler::default());
+    let client = client_with_session(server.connect_session().await, handler.clone());
+    let local = tempfile::tempdir().unwrap();
+
+    client
+        .download_entry(
+            1,
+            "/download/disconnect-input.txt".to_string(),
+            local.path().to_string_lossy().into_owned(),
+            TransferOverwritePolicyRecord::Replace,
+        )
+        .await
+        .expect("download registration must succeed");
+    wait_for_failed_transfer_id(&client).await;
+
+    let events = wait_for_disconnect_events(&handler).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].0, 1);
+    assert!(events[0].1.to_lowercase().contains("connection lost"));
+    assert!(!client.sessions.lock().await.contains_key(&1));
+}
+
+#[tokio::test]
+async fn retry_connection_lost_removes_session_after_non_connection_failure_keeps_it() {
+    let server = TestSftpServer::start().await;
+    server
+        .failures
+        .fail_remote_write_remaining
+        .store(2, Ordering::SeqCst);
+    let handler = Arc::new(RecordingDisconnectHandler::default());
+    let client = client_with_session(server.connect_session().await, handler.clone());
+    let local = tempfile::tempdir().unwrap();
+    let upload_path = local.path().join("retry-disconnect-input.txt");
+    std::fs::write(&upload_path, b"retry disconnect").unwrap();
+
+    client
+        .upload_entry(
+            1,
+            upload_path.to_string_lossy().into_owned(),
+            "/upload".to_string(),
+            TransferOverwritePolicyRecord::Replace,
+        )
+        .await
+        .expect("upload registration must succeed");
+    let failed_task_id = wait_for_failed_transfer_id(&client).await;
+    assert!(client.sessions.lock().await.contains_key(&1));
+    assert!(handler.events.lock().unwrap().is_empty());
+
+    client
+        .retry_transfer(1, failed_task_id)
+        .await
+        .expect("non-connection retry registration must succeed");
+    let non_connection_retry_id = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let replacement = client.get_transfer_queue().into_iter().find(|task| {
+                task.id != failed_task_id
+                    && matches!(task.status, TransferStatusRecord::Failed { .. })
+            });
+            if let Some(task) = replacement {
+                break task.id;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("non-connection retry failure must be observed");
+    assert!(client.sessions.lock().await.contains_key(&1));
+    assert!(handler.events.lock().unwrap().is_empty());
+
+    server
+        .failures
+        .fail_remote_write_connection_lost
+        .store(true, Ordering::SeqCst);
+    client
+        .retry_transfer(1, non_connection_retry_id)
+        .await
+        .expect("connection-loss retry registration must succeed");
+
+    let events = wait_for_disconnect_events(&handler).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].0, 1);
+    assert!(events[0].1.to_lowercase().contains("connection lost"));
+    assert!(!client.sessions.lock().await.contains_key(&1));
 }
 
 #[tokio::test]
@@ -934,6 +1077,44 @@ fn task(status: TransferStatus) -> TransferTask {
         status,
         bytes_transferred: 0,
         total_bytes: 100,
+    }
+}
+
+#[test]
+fn background_transfer_result_prioritizes_connection_failure() {
+    let first = task(TransferStatus::Failed {
+        message: "permission denied".to_string(),
+    });
+    let mut second = task(TransferStatus::Failed {
+        message: "write failed: connection lost".to_string(),
+    });
+    second.id = 2;
+
+    let error = background_transfer_result(Ok((vec![first, second], BatchResult::default())))
+        .expect_err("failed transfer tasks must become an error");
+
+    match error {
+        DockBridgeError::Other { message } => {
+            assert!(message.contains("connection lost"), "{message}");
+            assert!(!message.contains("permission denied"), "{message}");
+        }
+        other => panic!("expected Other error, got {other:?}"),
+    }
+}
+
+#[test]
+fn background_transfer_result_preserves_outer_transfer_error() {
+    let error = background_transfer_result(Err(TransferError::RetriesExhausted {
+        attempts: 1,
+        message: "connection lost".to_string(),
+    }))
+    .expect_err("the outer transfer error must be preserved");
+
+    match error {
+        DockBridgeError::Other { message } => {
+            assert!(message.contains("connection lost"), "{message}")
+        }
+        other => panic!("expected Other error, got {other:?}"),
     }
 }
 

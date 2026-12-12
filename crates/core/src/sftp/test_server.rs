@@ -39,6 +39,8 @@ pub struct FailureConfig {
     pub hang_sftp_init: AtomicBool,
     pub connection_phase_started: tokio::sync::Notify,
     pub fail_remote_write: AtomicBool,
+    /// When set, one WRITE terminates the SFTP handler with a connection-lost error.
+    pub fail_remote_write_connection_lost: AtomicBool,
     /// Number of consecutive WRITEs to fail with `SSH_FX_FAILURE` (F34).
     pub fail_remote_write_remaining: AtomicU64,
     /// Fail the first WRITE attempted after this many successful WRITEs; zero disables it.
@@ -53,6 +55,8 @@ pub struct FailureConfig {
     /// Signals that a WRITE handler has started (before optional hang, F41).
     pub write_started: tokio::sync::Notify,
     pub fail_remote_read: AtomicBool,
+    /// When set, one READ terminates the SFTP handler with a connection-lost error.
+    pub fail_remote_read_connection_lost: AtomicBool,
     /// Fail the first READ attempted after this many successful READs; zero disables it.
     pub fail_remote_read_after_successes: AtomicU64,
     pub successful_read_count: AtomicU64,
@@ -690,6 +694,13 @@ impl russh_sftp::server::Handler for SftpHandler {
         offset: u64,
         len: u32,
     ) -> Result<Data, Self::Error> {
+        if self
+            .failures
+            .fail_remote_read_connection_lost
+            .swap(false, Ordering::SeqCst)
+        {
+            return Err(StatusCode::ConnectionLost);
+        }
         if self.failures.fail_remote_read.swap(false, Ordering::SeqCst) {
             return Err(StatusCode::Failure);
         }
@@ -754,6 +765,13 @@ impl russh_sftp::server::Handler for SftpHandler {
     ) -> Result<Status, Self::Error> {
         self.failures.write_count.fetch_add(1, Ordering::SeqCst);
         self.failures.write_started.notify_one();
+        if self
+            .failures
+            .fail_remote_write_connection_lost
+            .swap(false, Ordering::SeqCst)
+        {
+            return Err(StatusCode::ConnectionLost);
+        }
         let remaining_fail = self
             .failures
             .fail_remote_write_remaining

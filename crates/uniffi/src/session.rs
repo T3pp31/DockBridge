@@ -12,26 +12,28 @@ use crate::errors::DockBridgeError;
 use crate::runtime::runtime;
 use crate::DockBridgeClient;
 
-impl DockBridgeClient {
-    pub(super) async fn remove_session_inner(&self, session_id: u64) -> bool {
+#[derive(Clone)]
+pub(super) struct SessionCleanup {
+    sessions: Arc<AsyncMutex<HashMap<u64, Arc<SshSession>>>>,
+    monitors: Arc<AsyncMutex<HashMap<u64, JoinHandle<()>>>>,
+    transfer_manager: Arc<TransferManager>,
+    connection_event_handler: Arc<dyn ConnectionEventHandler>,
+}
+
+impl SessionCleanup {
+    async fn remove_session_inner(&self, session_id: u64) -> bool {
         if let Some(handle) = self.monitors.lock().await.remove(&session_id) {
             handle.abort();
         }
         self.sessions.lock().await.remove(&session_id).is_some()
     }
 
-    pub(super) async fn remove_session_state_async(&self, session_id: u64) -> bool {
+    async fn remove_session_state_async(&self, session_id: u64) -> bool {
         self.transfer_manager.cancel_session_transfers(session_id);
         self.remove_session_inner(session_id).await
     }
 
-    pub(super) fn notify_session_removed(
-        &self,
-        session_id: u64,
-        removed: bool,
-        notify: bool,
-        reason: String,
-    ) {
+    fn notify_session_removed(&self, session_id: u64, removed: bool, notify: bool, reason: String) {
         // Removing the session claims the disconnect event, even if aborting
         // a monitor that is already running its cleanup is too late.
         if removed && notify {
@@ -45,7 +47,7 @@ impl DockBridgeClient {
         self.notify_session_removed(session_id, removed, notify, reason);
     }
 
-    pub(super) fn connection_lost_message(result: &DockBridgeError) -> Option<&str> {
+    fn connection_lost_message(result: &DockBridgeError) -> Option<&str> {
         match result {
             DockBridgeError::Other { message } | DockBridgeError::ConnectionLost { message }
                 if is_connection_lost_message(message) =>
@@ -68,6 +70,33 @@ impl DockBridgeClient {
             }
         }
         result
+    }
+}
+
+impl DockBridgeClient {
+    pub(super) fn session_cleanup(&self) -> SessionCleanup {
+        SessionCleanup {
+            sessions: Arc::clone(&self.sessions),
+            monitors: Arc::clone(&self.monitors),
+            transfer_manager: Arc::clone(&self.transfer_manager),
+            connection_event_handler: Arc::clone(&self.connection_event_handler),
+        }
+    }
+
+    pub(super) async fn remove_session_async(&self, session_id: u64, notify: bool, reason: String) {
+        self.session_cleanup()
+            .remove_session_async(session_id, notify, reason)
+            .await;
+    }
+
+    pub(super) async fn handle_session_result_async<T>(
+        &self,
+        session_id: u64,
+        result: Result<T, DockBridgeError>,
+    ) -> Result<T, DockBridgeError> {
+        self.session_cleanup()
+            .handle_session_result_async(session_id, result)
+            .await
     }
 
     pub(super) async fn with_session<T, Fut>(
