@@ -39,6 +39,8 @@ pub struct SkippedEntry {
 pub struct WalkResult {
     /// Collectable files discovered during the walk.
     pub files: Vec<LocalFileEntry>,
+    /// Directories discovered during the walk, excluding the root and ordered parent-first.
+    pub directories: Vec<PathBuf>,
     /// Entries that could not be examined; the reason is surfaced to the UI.
     pub skipped: Vec<SkippedEntry>,
 }
@@ -48,6 +50,8 @@ pub struct WalkResult {
 pub struct RemoteWalkResult {
     /// Collectable files discovered during the walk.
     pub files: Vec<RemoteFileEntry>,
+    /// Directories discovered during the walk, excluding the root and ordered parent-first.
+    pub directories: Vec<PathBuf>,
     /// Remote paths that could not be listed (unreadable subdirectory, etc.).
     pub skipped: Vec<SkippedEntry>,
 }
@@ -147,6 +151,7 @@ pub async fn walk_local_directory_with_options(
                 local_path: root.to_path_buf(),
                 relative_path: file_name,
             }],
+            directories: Vec::new(),
             skipped: Vec::new(),
         });
     }
@@ -159,12 +164,13 @@ pub async fn walk_local_directory_with_options(
     }
 
     let mut entries = Vec::new();
+    let mut directories = Vec::new();
     let mut skipped = Vec::new();
-    let mut pending = vec![(root.to_path_buf(), 0_u32)];
+    let mut pending = vec![(root.to_path_buf(), PathBuf::new(), 0_u32)];
     let mut visited = HashSet::<PathBuf>::new();
     let mut accumulator = DirectoryWalkAccumulator::new(options.limits);
 
-    while let Some((current, depth)) = pending.pop() {
+    while let Some((current, relative, depth)) = pending.pop() {
         accumulator.check_depth(depth, &current.display().to_string())?;
         let canonical = match tokio::fs::canonicalize(&current).await {
             Ok(canonical) => canonical,
@@ -202,6 +208,9 @@ pub async fn walk_local_directory_with_options(
                 continue;
             }
         };
+        if !relative.as_os_str().is_empty() {
+            directories.push(relative.clone());
+        }
 
         loop {
             let entry = match read_dir.next_entry().await {
@@ -249,7 +258,8 @@ pub async fn walk_local_directory_with_options(
                 if target_metadata.is_dir() {
                     let child_depth = depth.saturating_add(1);
                     accumulator.check_depth(child_depth, &path.display().to_string())?;
-                    pending.push((path, child_depth));
+                    let child_relative = relative.join(path.file_name().unwrap_or_default());
+                    pending.push((path, child_relative, child_depth));
                 } else if target_metadata.is_file() {
                     match path.strip_prefix(root).map(PathBuf::from) {
                         Ok(relative_path) => {
@@ -274,7 +284,8 @@ pub async fn walk_local_directory_with_options(
             if file_type.is_dir() {
                 let child_depth = depth.saturating_add(1);
                 accumulator.check_depth(child_depth, &path.display().to_string())?;
-                pending.push((path, child_depth));
+                let child_relative = relative.join(path.file_name().unwrap_or_default());
+                pending.push((path, child_relative, child_depth));
             } else if file_type.is_file() {
                 let file_metadata = match tokio::fs::metadata(&path).await {
                     Ok(metadata) => metadata,
@@ -306,8 +317,15 @@ pub async fn walk_local_directory_with_options(
         }
     }
 
+    directories.sort_by(|left, right| {
+        left.components()
+            .count()
+            .cmp(&right.components().count())
+            .then_with(|| left.cmp(right))
+    });
     Ok(WalkResult {
         files: entries,
+        directories,
         skipped,
     })
 }
@@ -480,6 +498,7 @@ pub async fn walk_remote_directory_with_limits<'a>(
 ) -> Result<RemoteWalkResult, SftpError> {
     let normalized_root = normalize_remote_path(root)?;
     let mut files = Vec::new();
+    let mut directories = Vec::new();
     let mut skipped = Vec::new();
     let mut pending = vec![(normalized_root.clone(), PathBuf::new(), 0_u32)];
     let mut visited = HashSet::new();
@@ -535,6 +554,7 @@ pub async fn walk_remote_directory_with_limits<'a>(
                 let child_depth = depth.saturating_add(1);
                 accumulator.check_depth(child_depth, &child_remote)?;
                 if visited.insert(child_remote.clone()) {
+                    directories.push(relative_path.clone());
                     pending.push((child_remote, relative_path, child_depth));
                 }
             } else if visited.insert(child_remote.clone()) {
@@ -547,7 +567,17 @@ pub async fn walk_remote_directory_with_limits<'a>(
         }
     }
 
-    Ok(RemoteWalkResult { files, skipped })
+    directories.sort_by(|left, right| {
+        left.components()
+            .count()
+            .cmp(&right.components().count())
+            .then_with(|| left.cmp(right))
+    });
+    Ok(RemoteWalkResult {
+        files,
+        directories,
+        skipped,
+    })
 }
 
 /// Returns `true` when `path` is a local directory.

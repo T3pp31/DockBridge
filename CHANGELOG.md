@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- ディレクトリ転送時のツリー走査を1回に統合し、空ディレクトリ再現用の一覧取得とファイル一覧取得の重複を削減 (#1582)。
+
 ### Fixed
 
 - known_hosts の UniFFI API を非同期化し、Tokio runtime 上からの呼び出しでパニックしないよう修正。ファイル変更操作は blocking スレッドで実行し、呼び出しスレッドと async worker の停滞を回避 (#1600)。

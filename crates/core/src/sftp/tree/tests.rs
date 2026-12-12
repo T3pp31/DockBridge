@@ -12,13 +12,15 @@ async fn walk_local_directory_collects_nested_files() {
     fs::write(root.join("top.txt"), b"a").unwrap();
     fs::write(root.join("nested/inner.txt"), b"b").unwrap();
 
-    let entries = walk_local_directory(root).await.unwrap().files;
-    let relatives: Vec<_> = entries
+    let result = walk_local_directory(root).await.unwrap();
+    let relatives: Vec<_> = result
+        .files
         .iter()
         .map(|entry| entry.relative_path.to_string_lossy().into_owned())
         .collect();
 
-    assert_eq!(entries.len(), 2);
+    assert_eq!(result.files.len(), 2);
+    assert_eq!(result.directories, vec![PathBuf::from("nested")]);
     assert!(relatives.contains(&"top.txt".to_string()));
     assert!(relatives.contains(&"nested/inner.txt".to_string()));
 }
