@@ -14,7 +14,7 @@ use super::errors::{
     classify_sftp_client_error, is_remote_file_exists_error, is_remote_no_such_file_error,
 };
 use super::transfer_common::{
-    partial_file_name, random_partial_suffix, MAX_PARTIAL_CREATE_ATTEMPTS,
+    partial_file_name, random_partial_suffix, resume_partial_suffix, MAX_PARTIAL_CREATE_ATTEMPTS,
 };
 use super::SftpClient;
 
@@ -52,9 +52,19 @@ async fn create_exclusive_remote_partial(
         }
     }
 
-    for _ in 0..MAX_PARTIAL_CREATE_ATTEMPTS {
-        let suffix = random_partial_suffix()?;
-        let partial_path = join_remote_path(parent, Path::new(&partial_file_name(&suffix)))?;
+    let deterministic_path = join_remote_path(
+        parent,
+        Path::new(&partial_file_name(&resume_partial_suffix(local, remote))),
+    )?;
+    for attempt in 0..=MAX_PARTIAL_CREATE_ATTEMPTS {
+        let partial_path = if attempt == 0 {
+            deterministic_path.clone()
+        } else {
+            // INVARIANT: Never overwrite a concurrent or currently unreusable deterministic partial; use a collision-resistant fallback only for this attempt (issue #1598).
+            let suffix = random_partial_suffix()?;
+            join_remote_path(parent, Path::new(&partial_file_name(&suffix)))?
+        };
+
         match client
             .sftp()
             .open_with_flags(
