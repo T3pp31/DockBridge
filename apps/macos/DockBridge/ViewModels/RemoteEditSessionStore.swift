@@ -38,11 +38,14 @@ final class RemoteEditSessionStore: ObservableObject {
         var statusChangedAt: Date? = nil
         var contentSHA256: String?
 
-        func metadataMatches(_ other: RemoteEditFileSnapshot) -> Bool {
+        func metadataMatches(
+            _ other: RemoteEditFileSnapshot,
+            ignoringStatusChange: Bool = false
+        ) -> Bool {
             modifiedAt == other.modifiedAt
                 && size == other.size
                 && fileIdentifier == other.fileIdentifier
-                && statusChangedAt == other.statusChangedAt
+                && (ignoringStatusChange || statusChangedAt == other.statusChangedAt)
         }
     }
 
@@ -437,8 +440,12 @@ final class RemoteEditSessionStore: ObservableObject {
                 preserved.append(dir)
                 continue
             }
+            let ignoresMissingStatusChange = metadata.lastUploadedSnapshot.statusChangedAt == nil
             guard remoteEditFileSnapshot(at: localFile)?
-                .metadataMatches(metadata.lastUploadedSnapshot) == true else {
+                .metadataMatches(
+                    metadata.lastUploadedSnapshot,
+                    ignoringStatusChange: ignoresMissingStatusChange
+                ) == true else {
                 preserved.append(dir)
                 continue
             }

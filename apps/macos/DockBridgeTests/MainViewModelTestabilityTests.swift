@@ -1816,6 +1816,47 @@ final class MainViewModelTestabilityTests: XCTestCase {
         )
     }
 
+    func testCleanupDeletesCleanLegacySnapshotWithoutStatusChangeTime() throws {
+        let legacyDirectory = remoteEditTempRoot
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: legacyDirectory,
+            withIntermediateDirectories: true
+        )
+        let legacyFile = legacyDirectory.appendingPathComponent("config.txt")
+        try "clean".write(to: legacyFile, atomically: true, encoding: .utf8)
+        let attributes = try FileManager.default.attributesOfItem(atPath: legacyFile.path)
+        let snapshot = MainViewModel.RemoteEditFileSnapshot(
+            modifiedAt: attributes[.modificationDate] as? Date,
+            size: (attributes[.size] as? NSNumber)?.intValue,
+            fileIdentifier: (attributes[.systemFileNumber] as? NSNumber)?.stringValue
+        )
+        let metadata = MainViewModel.RemoteEditRecoveryMetadata(
+            remotePath: "/srv/config.txt",
+            connectionIdentity: "endpoint:user@example.com:22",
+            localFileName: "config.txt",
+            lastUploadedSnapshot: snapshot
+        )
+        try JSONEncoder().encode(metadata).write(
+            to: legacyDirectory.appendingPathComponent(".dockbridge-session.json")
+        )
+
+        let recoveryViewModel = MainViewModel(
+            settings: settings,
+            bookmarkService: bookmarkService,
+            pathBookmarkStore: pathBookmarkStore,
+            bridge: bridge,
+            connectionList: connectionList,
+            transferQueue: transferQueue,
+            remoteEditTempRoot: remoteEditTempRoot,
+            openFileOperation: { _ in true }
+        )
+
+        recoveryViewModel.cleanupRemoteOpenTemp()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacyDirectory.path))
+    }
+
     func testCleanupPreservesLegacySessionWhenFileIsMissing() throws {
         // A legacy session whose local file was deleted (or never downloaded)
         // must still be preserved: deleting the directory would lose the
