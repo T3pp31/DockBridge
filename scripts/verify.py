@@ -16,6 +16,7 @@ only a one-line group summary, while failing checks include actionable stderr/st
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 import json
 import os
@@ -26,6 +27,11 @@ import sys
 import time
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+PYTHON_TEST_SERIAL_SCRIPTS = {
+    "test-rust-test-docs.py",
+    "test-verify-vendored-sftp-fork.py",
+    "test-xtask-fixture.py",
+}
 
 
 @dataclass
@@ -126,6 +132,7 @@ def run_fast_checks(repo_root: Path = REPO_ROOT, include_python_tests: bool = Tr
     guards = [
         ("comment-ratchet", [py, "-B", "scripts/check-comments.py"]),
         ("swift-patterns", [py, "-B", "scripts/check-swift-patterns.py"]),
+        ("architecture-boundaries", [py, "-B", "scripts/check-architecture.py"]),
         ("rust-boundaries", [py, "-B", "scripts/check-rust-boundaries.py"]),
         ("state-charts", [py, "-B", "scripts/generate-state-charts.py", "--check"]),
     ]
@@ -136,30 +143,56 @@ def run_fast_checks(repo_root: Path = REPO_ROOT, include_python_tests: bool = Tr
         scripts_dir = repo_root / "scripts"
         nested = os.environ.get("DOCKBRIDGE_VERIFY_NESTED") == "1"
         has_cargo = _resolve_cargo() is not None
+        test_specs: list[tuple[str, list[str]]] = []
+        precomputed_results: dict[str, CheckResult] = {}
         for test_script in sorted(scripts_dir.glob("test-*.py")):
             if nested and test_script.name == "test-verify.py":
                 continue
+            command = [py, "-B", str(test_script.relative_to(repo_root))]
+            test_specs.append((test_script.name, command))
             if not has_cargo and test_script.name == "test-verify-vendored-sftp-fork.py":
-                results.append(
-                    CheckResult(
-                        name=test_script.stem,
-                        group="fast",
-                        status="skip",
-                        duration_ms=0,
-                        command=[py, "-B", str(test_script.relative_to(repo_root))],
-                        output="requires runnable cargo (skipped in cargo-less environment).",
-                    )
+                precomputed_results[test_script.stem] = CheckResult(
+                    name=test_script.stem,
+                    group="fast",
+                    status="skip",
+                    duration_ms=0,
+                    command=command,
+                    output="requires runnable cargo (skipped in cargo-less environment).",
                 )
                 continue
-            results.append(
-                _run_cmd(
-                    test_script.stem,
-                    "fast",
-                    [py, "-B", str(test_script.relative_to(repo_root))],
-                    cwd=repo_root,
-                    env={"DOCKBRIDGE_VERIFY_NESTED": "1"},
-                )
+
+        parallel_specs = [spec for spec in test_specs if spec[0] not in PYTHON_TEST_SERIAL_SCRIPTS]
+        serial_specs = [spec for spec in test_specs if spec[0] in PYTHON_TEST_SERIAL_SCRIPTS]
+
+        def run_spec(spec: tuple[str, list[str]]) -> CheckResult:
+            script_name, command = spec
+            precomputed = precomputed_results.get(Path(script_name).stem)
+            if precomputed is not None:
+                return precomputed
+            return _run_cmd(
+                Path(script_name).stem,
+                "fast",
+                command,
+                cwd=repo_root,
+                env={"DOCKBRIDGE_VERIFY_NESTED": "1"},
             )
+
+        test_results: dict[str, CheckResult] = {}
+        if parallel_specs:
+            jobs = min(4, getattr(os, "process_cpu_count", os.cpu_count)() or 1)
+            with ThreadPoolExecutor(max_workers=max(1, jobs)) as executor:
+                for result in executor.map(run_spec, parallel_specs):
+                    test_results[result.name] = result
+        for spec in serial_specs:
+            result = run_spec(spec)
+            test_results[result.name] = result
+
+        for script_name, _command in test_specs:
+            stem = Path(script_name).stem
+            if stem in precomputed_results:
+                results.append(precomputed_results[stem])
+            else:
+                results.append(test_results[stem])
     return results
 
 
@@ -317,7 +350,7 @@ def format_text_report(results: list[CheckResult], verbose: bool = False) -> str
     total_ms = sum(r.duration_ms for r in results)
 
     lines = [
-        f"verify: {len(passed)} passed, {len(failed)} failed, {len(skipped)} skipped ({total_ms} ms)"
+        f"verify: {len(passed)} passed, {len(failed)} failed, {len(skipped)} skipped ({total_ms} ms summed check time)"
     ]
 
     if skipped:

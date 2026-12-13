@@ -7,7 +7,7 @@ repository.workspace = true
 description = "DockBridge UniFFI bridge for Swift/macOS"
 
 [lib]
-crate-type = ["cdylib", "staticlib", "lib"]
+crate-type = ["staticlib", "lib"]
 name = "dockbridge_uniffi"
 
 [[bin]]

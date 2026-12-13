@@ -166,6 +166,7 @@ chmod +x "${app}/Contents/MacOS/DockBridge"
             PATH=f"{bin_dir}:{os.environ.get('PATH', '')}",
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.root / "target/release/libdockbridge_uniffi.a.build.stamp").is_file())
         self.assertTrue(archive.is_file())
         self.assertGreater(archive.stat().st_size, 0)
         with zipfile.ZipFile(archive) as zipped:

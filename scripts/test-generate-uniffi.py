@@ -163,6 +163,21 @@ class GenerateUniffiTests(unittest.TestCase):
         for artifact in artifacts:
             self.assertGreater(artifact.stat().st_mtime, 100, artifact)
 
+    def test_successful_noop_build_refreshes_library_stamp_without_relinking(self):
+        self.env["CARGO_TARGET_DIR"] = str(self.root / "target")
+        library = self.seed_library(contents="current API")
+        os.utime(library, (100, 100))
+        self.cache_bindgen()
+        self.env["MOCK_REUSE_OUTPUTS"] = "1"
+
+        result = self.generate()
+
+        self.assert_generated(result)
+        self.assertEqual(library.stat().st_mtime, 100)
+        self.assertGreater(pathlib.Path(str(library) + ".build.stamp").stat().st_mtime, 100)
+        check = self.check_artifacts(profile="release")
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
     def test_missing_library_and_default_target_directory(self):
         self.env.pop("CARGO_TARGET_DIR")
         self.cache_bindgen()
@@ -239,6 +254,7 @@ class GenerateUniffiTests(unittest.TestCase):
             self.out / "Headers/dockbridge_uniffiFFI.h",
             self.out / "Headers/module.modulemap",
             self.root / "target/debug/uniffi-artifacts.stamp",
+            self.root / "target/debug/libdockbridge_uniffi.a.build.stamp",
         ]
         for path in output_paths:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -254,6 +270,12 @@ class GenerateUniffiTests(unittest.TestCase):
 
     def test_check_uniffi_artifacts_accepts_current_outputs(self):
         self.seed_artifact_check_fixture()
+        result = self.check_artifacts()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_check_uniffi_artifacts_accepts_fresh_library_without_build_stamp(self):
+        _, outputs = self.seed_artifact_check_fixture()
+        outputs[5].unlink()
         result = self.check_artifacts()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -287,10 +309,18 @@ class GenerateUniffiTests(unittest.TestCase):
         result = self.check_artifacts()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_check_uniffi_artifacts_rejects_stale_library_even_with_fresh_stamp(self):
+    def test_check_uniffi_artifacts_accepts_fresh_library_with_stale_build_stamp(self):
+        inputs, outputs = self.seed_artifact_check_fixture()
+        os.utime(inputs[1], (180, 180))
+        os.utime(outputs[5], (150, 150))
+        result = self.check_artifacts()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_check_uniffi_artifacts_rejects_library_when_library_and_stamp_are_stale(self):
         inputs, outputs = self.seed_artifact_check_fixture()
         os.utime(inputs[1], (180, 180))
         os.utime(outputs[0], (150, 150))
+        os.utime(outputs[5], (149, 149))
         result = self.check_artifacts()
         self.assertEqual(result.returncode, 1)
         self.assertIn("stale static library:", result.stderr)
@@ -299,11 +329,11 @@ class GenerateUniffiTests(unittest.TestCase):
     def test_check_uniffi_artifacts_rejects_stale_stamp_even_with_fresh_library(self):
         inputs, outputs = self.seed_artifact_check_fixture()
         os.utime(inputs[1], (180, 180))
-        os.utime(outputs[-1], (150, 150))
+        os.utime(outputs[4], (150, 150))
         result = self.check_artifacts()
         self.assertEqual(result.returncode, 1)
         self.assertIn("stale artifact stamp:", result.stderr)
-        self.assertNotIn("stale static library:", result.stderr)
+        self.assertNotIn("stale static library build stamp:", result.stderr)
 
     def test_check_uniffi_artifacts_ignores_cli_only_changes(self):
         self.seed_artifact_check_fixture()

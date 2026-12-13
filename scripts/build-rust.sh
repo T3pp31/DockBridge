@@ -50,5 +50,6 @@ if [[ ! -f "$LIB_PATH" ]]; then
   echo "Expected library not found: $LIB_PATH" >&2
   exit 1
 fi
+touch "${LIB_PATH}.build.stamp"
 
 echo "Built: $LIB_PATH"
