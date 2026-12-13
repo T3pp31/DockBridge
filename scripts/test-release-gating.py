@@ -130,8 +130,7 @@ class ReleaseGatingTests(unittest.TestCase):
             "Verify localization catalog (en + ja)",
             "Verify AppUpdateReleaseConfig matches config/release.toml",
             "Guard Settings scene state wiring",
-            "Build Rust static library",
-            "Generate UniFFI bindings",
+            "Build Rust library and generate UniFFI bindings",
             "Install pinned XcodeGen",
             "Verify xcodeproj matches project.yml (xcodegen)",
             "Verify committed Swift bindings are up to date",
@@ -147,16 +146,12 @@ class ReleaseGatingTests(unittest.TestCase):
         self.assertLess(step_pos("Verify AppUpdateReleaseConfig matches config/release.toml"), build_and_test)
         self.assertLess(step_pos("Guard Settings scene state wiring"), build_and_test)
         self.assertLess(
-            step_pos("Build Rust static library"),
-            step_pos("Generate UniFFI bindings"),
-        )
-        self.assertLess(
             step_pos("Install pinned XcodeGen"),
             step_pos("Verify xcodeproj matches project.yml (xcodegen)"),
         )
         self.assertLess(step_pos("Verify xcodeproj matches project.yml (xcodegen)"), build_and_test)
         self.assertLess(
-            step_pos("Generate UniFFI bindings"),
+            step_pos("Build Rust library and generate UniFFI bindings"),
             step_pos("Verify committed Swift bindings are up to date"),
         )
         self.assertLess(step_pos("Verify committed Swift bindings are up to date"), build_and_test)

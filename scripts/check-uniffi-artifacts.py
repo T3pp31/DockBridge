@@ -41,11 +41,13 @@ def main():
         return 2
 
     generated = root / "apps/macos/DockBridge/Generated"
+    stamp = root / "target" / profile / "uniffi-artifacts.stamp"
     outputs = [
         root / "target" / profile / "libdockbridge_uniffi.a",
         generated / "DockBridgeUniffi.swift",
         generated / "Headers/dockbridge_uniffiFFI.h",
         generated / "Headers/module.modulemap",
+        stamp,
     ]
     missing = [path for path in outputs if not path.is_file()]
     inputs = list(rust_inputs(root))
@@ -63,11 +65,10 @@ def main():
 
     if inputs:
         newest_input = max(inputs, key=lambda path: path.stat().st_mtime)
-        oldest_output = min(outputs, key=lambda path: path.stat().st_mtime)
-        if newest_input.stat().st_mtime > oldest_output.stat().st_mtime:
+        if newest_input.stat().st_mtime > stamp.stat().st_mtime:
             instructions()
             print(f"  newest input: {newest_input}", file=sys.stderr)
-            print(f"  oldest output: {oldest_output}", file=sys.stderr)
+            print(f"  artifact stamp: {stamp}", file=sys.stderr)
             return 1
 
     print(f"Rust/UniFFI artifacts are present for the {profile} profile.")

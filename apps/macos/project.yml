@@ -76,7 +76,7 @@ targets:
         # This read-only check stays inside Xcode's user-script sandbox. Rust
         # compilation and UniFFI generation run explicitly outside Xcode via
         # scripts/generate-uniffi.sh (issue #1227).
-        basedOnDependencyAnalysis: false
+        basedOnDependencyAnalysis: true
         inputFiles:
           - $(PROJECT_DIR)/../../Cargo.lock
           - $(PROJECT_DIR)/../../Cargo.toml
@@ -90,6 +90,8 @@ targets:
           - $(SRCROOT)/DockBridge/Generated/DockBridgeUniffi.swift
           - $(SRCROOT)/DockBridge/Generated/Headers/dockbridge_uniffiFFI.h
           - $(SRCROOT)/DockBridge/Generated/Headers/module.modulemap
+        outputFiles:
+          - $(PROJECT_DIR)/../../target/$(RUST_PROFILE)/uniffi-artifacts.stamp
         script: |
           set -euo pipefail
           ROOT="$SRCROOT/../.."

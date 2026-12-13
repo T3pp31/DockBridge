@@ -79,10 +79,7 @@ jobs:
           cargo test -p bssh-russh-sftp --lib
           cargo test -p dockbridge-cli --features disable-cli-password
 
-      - name: Build Rust static library
-        run: ./scripts/build-rust.sh "" debug
-
-      - name: Generate UniFFI bindings
+      - name: Build Rust library and generate UniFFI bindings
         run: ./scripts/generate-uniffi.sh "" debug
 
       - name: Install pinned XcodeGen

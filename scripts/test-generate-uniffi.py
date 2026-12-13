@@ -108,9 +108,8 @@ class GenerateUniffiTests(unittest.TestCase):
         library.write_text(contents)
         return library
 
-    def cache_bindgen(self, profile="release"):
-        directory = "release" if profile == "release" else "debug"
-        self.executable(self.target_dir / directory / "uniffi-bindgen", BINDGEN)
+    def cache_bindgen(self):
+        self.executable(self.target_dir / "debug/uniffi-bindgen", BINDGEN)
 
     def generate(self, *args):
         return subprocess.run(
@@ -136,7 +135,7 @@ class GenerateUniffiTests(unittest.TestCase):
                 with self.subTest(target=target, profile=profile):
                     self.events_path.unlink(missing_ok=True)
                     self.seed_library(target, profile)
-                    self.cache_bindgen(profile)
+                    self.cache_bindgen()
                     result = self.generate(target, profile)
                     self.assert_generated(result, target, profile)
                     flags = ["--release"] if profile == "release" else ["--profile", "dev"]
@@ -168,11 +167,10 @@ class GenerateUniffiTests(unittest.TestCase):
                 self.seed_library(profile=profile)
                 result = self.generate("", profile)
                 self.assert_generated(result, profile=profile)
-                flags = ["--release"] if profile == "release" else ["--profile", "dev"]
                 self.assertEqual(self.events()[0][1][0], "build")
                 self.assertEqual(self.events()[1][1], [
                     "run", "-p", "dockbridge-uniffi", "--features", "cli",
-                    "--bin", "uniffi-bindgen", *flags, "--", *self.events()[2][1],
+                    "--bin", "uniffi-bindgen", "--profile", "dev", "--", *self.events()[2][1],
                 ])
 
     def test_failed_build_stops_before_generation_even_with_existing_library(self):
@@ -230,6 +228,7 @@ class GenerateUniffiTests(unittest.TestCase):
             self.out / "DockBridgeUniffi.swift",
             self.out / "Headers/dockbridge_uniffiFFI.h",
             self.out / "Headers/module.modulemap",
+            self.root / "target/debug/uniffi-artifacts.stamp",
         ]
         for path in output_paths:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -272,22 +271,23 @@ class GenerateUniffiTests(unittest.TestCase):
         result = self.check_artifacts()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_generation_refreshes_artifact_mtimes_when_outputs_are_reused(self):
+    def test_generation_preserves_identical_output_mtimes_and_refreshes_stamp(self):
         self.cache_bindgen()
         self.assert_generated(self.generate())
         artifacts = [
-            self.library(),
             self.out / "DockBridgeUniffi.swift",
             self.out / "Headers/dockbridge_uniffiFFI.h",
             self.out / "Headers/module.modulemap",
         ]
-        for artifact in artifacts:
+        stamp = self.target_dir / "release/uniffi-artifacts.stamp"
+        for artifact in [*artifacts, stamp]:
             os.utime(artifact, (100, 100))
         self.env["MOCK_REUSE_OUTPUTS"] = "1"
         result = self.generate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for artifact in artifacts:
-            self.assertGreater(artifact.stat().st_mtime, 100, artifact)
+            self.assertEqual(artifact.stat().st_mtime, 100, artifact)
+        self.assertGreater(stamp.stat().st_mtime, 100)
 
     def test_xcode_project_verifies_prebuilt_uniffi_artifacts_in_sandbox(self):
         repo_root = SCRIPTS.parent
@@ -301,8 +301,9 @@ class GenerateUniffiTests(unittest.TestCase):
         self.assertIn("RUST_PROFILE: debug", project_yml)
         self.assertIn("RUST_PROFILE: release", project_yml)
         self.assertIn("target/$(RUST_PROFILE)/libdockbridge_uniffi.a", project_yml)
+        self.assertIn("target/$(RUST_PROFILE)/uniffi-artifacts.stamp", project_yml)
         self.assertIn('name = "Verify Rust Artifacts";', pbxproj)
-        self.assertIn("alwaysOutOfDate = 1;", pbxproj)
+        self.assertNotIn("alwaysOutOfDate = 1;", pbxproj)
         self.assertEqual(pbxproj.count("ENABLE_USER_SCRIPT_SANDBOXING = YES;"), 2)
         self.assertEqual(pbxproj.count("USE_RECURSIVE_SCRIPT_INPUTS_IN_SCRIPT_PHASES = YES;"), 2)
 

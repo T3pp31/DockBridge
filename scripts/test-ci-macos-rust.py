@@ -34,7 +34,7 @@ class MacOSRustCITests(unittest.TestCase):
     def test_runs_on_macos_after_rust_setup_and_builds_before_swift(self):
         self.assertRegex(self.job, r"(?m)^    runs-on: macos-[\w.-]+$")
         test_position = self.job.index(f"- name: {STEP_NAME}")
-        for name in ("Install Rust toolchain", "Cache Rust", "Build Rust static library",
+        for name in ("Install Rust toolchain", "Cache Rust", "Build Rust library and generate UniFFI bindings",
                      "Build x86_64 (Intel) Rust static library"):
             with self.subTest(step=name):
                 self.assertLess(self.job.index(f"- name: {name}\n"), test_position)
