@@ -29,6 +29,8 @@ test_ids = [
   "testProtectedKeyReloadCachesKeyAndSkipsRepeatedKeychainReads",
   "testDeleteKeyInvalidatesCachedSigningKey",
   "testConnectLoadsSavedKeychainCredentialsOffMainThread",
+  "testDeleteKeyInvalidatesCachedSigningKeyAcrossInstances",
+  "testObservedKeyAbsenceInvalidatesCachedSigningKeyAcrossInstances",
 ]
 
 [[feature]]
@@ -321,11 +323,19 @@ id = "external-remote-editing"
 name = "外部アプリでのリモート編集"
 user_goal = "リモートファイルをローカルアプリで開き、保存内容を自動でアップロードする"
 entry_points = ["apps/macos/DockBridge/Views/Main/RemotePaneView.swift"]
-implementation = ["apps/macos/DockBridge/ViewModels/MainViewModel.swift"]
+implementation = [
+  "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
+  "apps/macos/DockBridge/ViewModels/RemoteEditSessionStore.swift",
+]
 verification = ["macos"]
 test_ids = [
   "testRemoteEditChangeUploadsWithReplaceAndReturnsToWatching",
+  "testRemoteEditSameSizeAndModificationTimeContentChangeUploads",
+  "testRemoteEditMetadataOnlyTouchDoesNotUpload",
+  "testRemoteEditChangeDuringUploadDoesNotMarkPreUploadSnapshotSynced",
   "testCleanupDeletesCleanLeftoversButPreservesUnsyncedEdits",
+  "testCleanupDeletesCleanLegacySnapshotWithoutStatusChangeTime",
+  "testCleanupPreservesLegacySnapshotWhenSameMetadataContentChanged",
 ]
 
 [[feature]]
@@ -386,6 +396,9 @@ test_ids = [
   "testConcurrentCallsOnOneServiceCreateAndLoadMasterKeyOnce",
   "testMasterKeyRotationInvalidatesCachedKey",
   "testMasterKeyDeletionInvalidatesCachedKey",
+  "testMasterKeyChangeDuringLoadRetriesAndUsesCurrentKey",
+  "testMasterKeyCreationReloadsStoredKeyAfterConcurrentRotation",
+  "testMasterKeyLoadErrorAfterRevisionMismatchIsNotHiddenByStaleCache",
   "testClearingSecretInvalidatesObservedText",
 ]
 

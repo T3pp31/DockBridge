@@ -217,6 +217,39 @@ final class ProfileTrustStoreTests: XCTestCase {
         XCTAssertEqual(backend.protectedReadCount, 2)
     }
 
+    func testDeleteKeyInvalidatesCachedSigningKeyAcrossInstances() throws {
+        let backend = InMemoryProfileTrustKeychain()
+        let originalKey = Data(repeating: 42, count: 32)
+        let rotatedKey = Data(repeating: 43, count: 32)
+        backend.protectedKey = originalKey
+        let firstStore = ProfileTrustSigningKeyStore(operations: backend.operations)
+        let secondStore = ProfileTrustSigningKeyStore(operations: backend.operations)
+
+        XCTAssertEqual(try firstStore.loadOrCreateKey().withUnsafeBytes { Data($0) }, originalKey)
+        XCTAssertEqual(try secondStore.loadOrCreateKey().withUnsafeBytes { Data($0) }, originalKey)
+
+        try firstStore.deleteKey()
+        backend.protectedKey = rotatedKey
+
+        XCTAssertEqual(try secondStore.loadOrCreateKey().withUnsafeBytes { Data($0) }, rotatedKey)
+    }
+
+    func testObservedKeyAbsenceInvalidatesCachedSigningKeyAcrossInstances() throws {
+        let backend = InMemoryProfileTrustKeychain()
+        let originalKey = Data(repeating: 42, count: 32)
+        let rotatedKey = Data(repeating: 43, count: 32)
+        backend.protectedKey = originalKey
+        let cachedStore = ProfileTrustSigningKeyStore(operations: backend.operations)
+        let observingStore = ProfileTrustSigningKeyStore(operations: backend.operations)
+
+        XCTAssertEqual(try cachedStore.loadOrCreateKey().withUnsafeBytes { Data($0) }, originalKey)
+        backend.protectedKey = nil
+        XCTAssertFalse(try observingStore.hasExistingKey)
+        backend.protectedKey = rotatedKey
+
+        XCTAssertEqual(try cachedStore.loadOrCreateKey().withUnsafeBytes { Data($0) }, rotatedKey)
+    }
+
     func testInterruptedMigrationAfterProcessRestartStillRetriesLegacyDeletion() throws {
         let backend = InMemoryProfileTrustKeychain()
         let key = Data(repeating: 42, count: 32)

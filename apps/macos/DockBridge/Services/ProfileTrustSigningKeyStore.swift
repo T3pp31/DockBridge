@@ -26,6 +26,8 @@ final class ProfileTrustSigningKeyStore: @unchecked Sendable {
     static let shared = ProfileTrustSigningKeyStore()
     // Serialize in-process calls; SecItemAdd resolves races with other processes.
     private static let keychainLock = NSLock()
+    /// Guarded by `Self.keychainLock`; mutations invalidate every instance cache.
+    private static var cacheGeneration: UInt64 = 0
 
     struct KeychainOperations: Sendable {
         var copyMatching: @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
@@ -49,7 +51,7 @@ final class ProfileTrustSigningKeyStore: @unchecked Sendable {
     private var legacyKeyCleanupCompleted = false
     /// Guarded by `Self.keychainLock`; Keychain data is cached only after a
     /// successful load or creation so transient Keychain errors do not stick.
-    private var cachedKey: SymmetricKey?
+    private var cachedKey: (key: SymmetricKey, generation: UInt64)?
 
     init(serviceName: String = "com.dockbridge", operations: KeychainOperations = .live) {
         self.serviceName = serviceName
@@ -61,8 +63,13 @@ final class ProfileTrustSigningKeyStore: @unchecked Sendable {
         get throws {
             Self.keychainLock.lock()
             defer { Self.keychainLock.unlock() }
-            return try keyExists(usingDataProtection: true)
+            let exists = try keyExists(usingDataProtection: true)
                 || keyExists(usingDataProtection: false)
+            if !exists {
+                cachedKey = nil
+                Self.cacheGeneration &+= 1
+            }
+            return exists
         }
     }
 
@@ -70,16 +77,16 @@ final class ProfileTrustSigningKeyStore: @unchecked Sendable {
         Self.keychainLock.lock()
         defer { Self.keychainLock.unlock() }
 
-        if let cachedKey {
+        if let cachedKey, cachedKey.generation == Self.cacheGeneration {
             if !legacyKeyCleanupCompleted {
-                let data = cachedKey.withUnsafeBytes { Data($0) }
+                let data = cachedKey.key.withUnsafeBytes { Data($0) }
                 cleanupLegacyKeyIfMatching(data)
             }
-            return cachedKey
+            return cachedKey.key
         }
         if let data = try loadKeyData() {
             let key = SymmetricKey(data: data)
-            cachedKey = key
+            cachedKey = (key, Self.cacheGeneration)
             return key
         }
 
@@ -94,8 +101,9 @@ final class ProfileTrustSigningKeyStore: @unchecked Sendable {
         // `loadKeyData()` above already confirmed neither protected nor legacy
         // key existed before creation.
         legacyKeyCleanupCompleted = true
+        Self.cacheGeneration &+= 1
         let key = SymmetricKey(data: stored)
-        cachedKey = key
+        cachedKey = (key, Self.cacheGeneration)
         return key
     }
 
@@ -104,6 +112,7 @@ final class ProfileTrustSigningKeyStore: @unchecked Sendable {
         defer { Self.keychainLock.unlock() }
         legacyKeyCleanupCompleted = false
         cachedKey = nil
+        Self.cacheGeneration &+= 1
 
         // Delete the legacy item first so it cannot migrate back after
         // deletion. If legacy deletion fails, fail closed: deleting the

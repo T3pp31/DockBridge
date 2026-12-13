@@ -1,3 +1,4 @@
+import CryptoKit
 import Security
 import XCTest
 @testable import DockBridge
@@ -134,7 +135,7 @@ final class ProfileEncryptionServiceTests: XCTestCase {
         XCTAssertEqual(try cachedService.decrypt(firstEnvelope), [profile])
         XCTAssertEqual(try cachedService.decrypt(secondEnvelope), [profile])
 
-        XCTAssertEqual(countingKeychain.loadCount, 1)
+        XCTAssertEqual(countingKeychain.loadCount, 2)
         XCTAssertEqual(countingKeychain.saveCount, 1)
     }
 
@@ -154,7 +155,7 @@ final class ProfileEncryptionServiceTests: XCTestCase {
             try await group.waitForAll()
         }
 
-        XCTAssertEqual(countingKeychain.loadCount, 1)
+        XCTAssertEqual(countingKeychain.loadCount, 2)
         XCTAssertEqual(countingKeychain.saveCount, 1)
     }
 
@@ -165,7 +166,7 @@ final class ProfileEncryptionServiceTests: XCTestCase {
             from: ConnectionProfile(name: "Rotated cache", host: "cache.example.com", username: "user")
         )
         _ = try cachedService.encrypt([profile])
-        XCTAssertEqual(countingKeychain.loadCount, 1)
+        XCTAssertEqual(countingKeychain.loadCount, 2)
 
         try countingKeychain.saveKeyData(
             Data(repeating: 0x42, count: 32),
@@ -173,9 +174,9 @@ final class ProfileEncryptionServiceTests: XCTestCase {
         )
         let rotatedEnvelope = try cachedService.encrypt([profile])
 
-        XCTAssertEqual(countingKeychain.loadCount, 2)
+        XCTAssertEqual(countingKeychain.loadCount, 3)
         XCTAssertEqual(try cachedService.decrypt(rotatedEnvelope), [profile])
-        XCTAssertEqual(countingKeychain.loadCount, 2)
+        XCTAssertEqual(countingKeychain.loadCount, 3)
     }
 
     func testMasterKeyDeletionInvalidatesCachedKey() throws {
@@ -185,7 +186,7 @@ final class ProfileEncryptionServiceTests: XCTestCase {
             from: ConnectionProfile(name: "Deleted cache", host: "cache.example.com", username: "user")
         )
         let envelope = try cachedService.encrypt([profile])
-        XCTAssertEqual(countingKeychain.loadCount, 1)
+        XCTAssertEqual(countingKeychain.loadCount, 2)
 
         countingKeychain.deleteKeyData(account: ProfileEncryptionService.masterKeyAccount)
 
@@ -195,7 +196,68 @@ final class ProfileEncryptionServiceTests: XCTestCase {
                 return
             }
         }
+        XCTAssertEqual(countingKeychain.loadCount, 3)
+    }
+
+    func testMasterKeyChangeDuringLoadRetriesAndUsesCurrentKey() throws {
+        let countingKeychain = CountingProfileEncryptionKeyStore()
+        let cachedService = ProfileEncryptionService(keychain: countingKeychain)
+        let profile = StoredConnectionProfile(
+            from: ConnectionProfile(name: "Load race", host: "cache.example.com", username: "user")
+        )
+        let oldKey = Data(repeating: 0x41, count: 32)
+        let currentKey = Data(repeating: 0x42, count: 32)
+        try countingKeychain.saveKeyData(oldKey, account: ProfileEncryptionService.masterKeyAccount)
+        countingKeychain.replaceKeyDuringNextLoad = currentKey
+
+        let envelope = try cachedService.encrypt([profile])
+
         XCTAssertEqual(countingKeychain.loadCount, 2)
+        XCTAssertEqual(try decryptPayload(envelope.payload, keyData: currentKey), [profile])
+    }
+
+    func testMasterKeyCreationReloadsStoredKeyAfterConcurrentRotation() throws {
+        let countingKeychain = CountingProfileEncryptionKeyStore()
+        let cachedService = ProfileEncryptionService(keychain: countingKeychain)
+        let profile = StoredConnectionProfile(
+            from: ConnectionProfile(name: "Create race", host: "cache.example.com", username: "user")
+        )
+        let rotatedKey = Data(repeating: 0x43, count: 32)
+        countingKeychain.replaceKeyAfterNextSave = rotatedKey
+
+        let envelope = try cachedService.encrypt([profile])
+
+        XCTAssertEqual(countingKeychain.loadCount, 2)
+        XCTAssertEqual(try decryptPayload(envelope.payload, keyData: rotatedKey), [profile])
+    }
+
+    func testMasterKeyLoadErrorAfterRevisionMismatchIsNotHiddenByStaleCache() throws {
+        let countingKeychain = CountingProfileEncryptionKeyStore()
+        let cachedService = ProfileEncryptionService(keychain: countingKeychain)
+        let profile = StoredConnectionProfile(
+            from: ConnectionProfile(name: "Load error", host: "cache.example.com", username: "user")
+        )
+        _ = try cachedService.encrypt([profile])
+        countingKeychain.deleteKeyData(account: ProfileEncryptionService.masterKeyAccount)
+        countingKeychain.failNextLoad = true
+
+        XCTAssertThrowsError(try cachedService.encrypt([profile])) { error in
+            guard case .keyReadDenied = error as? ProfileEncryptionError else {
+                XCTFail("Expected keyReadDenied, got: \(error)")
+                return
+            }
+        }
+    }
+
+    private func decryptPayload(
+        _ payload: Data,
+        keyData: Data
+    ) throws -> [StoredConnectionProfile] {
+        let sealed = try AES.GCM.SealedBox(combined: payload)
+        let plaintext = try AES.GCM.open(sealed, using: SymmetricKey(data: keyData))
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode([StoredConnectionProfile].self, from: plaintext)
     }
 
     func testEncryptWithoutKeyCreationFailsWhenMasterKeyMissingAndSucceedsOncePresent() throws {
@@ -222,6 +284,8 @@ final class ProfileEncryptionServiceTests: XCTestCase {
 struct ReadDeniedProfileEncryptionKeyStore: ProfileEncryptionKeyStoring {
     let status: OSStatus
 
+    var keyDataRevision: UInt64 { 0 }
+
     func loadKeyData(account: String) throws -> Data? {
         XCTAssertEqual(account, ProfileEncryptionService.masterKeyAccount)
         throw KeychainServiceError.keyReadDenied(status)
@@ -239,6 +303,9 @@ final class CountingProfileEncryptionKeyStore: ProfileEncryptionKeyStoring, @unc
     private var loads = 0
     private var saves = 0
     private var revision: UInt64 = 0
+    var replaceKeyDuringNextLoad: Data?
+    var replaceKeyAfterNextSave: Data?
+    var failNextLoad = false
 
     var keyDataRevision: UInt64 {
         lock.lock()
@@ -260,9 +327,21 @@ final class CountingProfileEncryptionKeyStore: ProfileEncryptionKeyStoring, @unc
 
     func loadKeyData(account: String) throws -> Data? {
         lock.lock()
-        defer { lock.unlock() }
         loads += 1
-        return keyData
+        if failNextLoad {
+            failNextLoad = false
+            revision += 1
+            lock.unlock()
+            throw KeychainServiceError.keyReadDenied(errSecInteractionNotAllowed)
+        }
+        let loadedData = keyData
+        if let replacement = replaceKeyDuringNextLoad {
+            replaceKeyDuringNextLoad = nil
+            keyData = replacement
+            revision += 1
+        }
+        lock.unlock()
+        return loadedData
     }
 
     func saveKeyData(_ data: Data, account: String) throws {
@@ -270,6 +349,11 @@ final class CountingProfileEncryptionKeyStore: ProfileEncryptionKeyStoring, @unc
         keyData = data
         saves += 1
         revision += 1
+        if let replacement = replaceKeyAfterNextSave {
+            replaceKeyAfterNextSave = nil
+            keyData = replacement
+            revision += 1
+        }
         lock.unlock()
     }
 
@@ -283,6 +367,8 @@ final class CountingProfileEncryptionKeyStore: ProfileEncryptionKeyStoring, @unc
 
 struct UnexpectedStatusProfileEncryptionKeyStore: ProfileEncryptionKeyStoring {
     let status: OSStatus
+
+    var keyDataRevision: UInt64 { 0 }
 
     func loadKeyData(account: String) throws -> Data? {
         throw KeychainServiceError.unexpectedStatus(status)

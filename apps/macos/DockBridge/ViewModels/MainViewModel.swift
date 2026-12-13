@@ -1042,8 +1042,8 @@ final class MainViewModel: ObservableObject {
         localURL: URL,
         remotePath: String,
         connectionIdentity: String? = nil
-    ) -> RemoteEditSession? {
-        remoteEditStore.trackRemoteEditFile(
+    ) async -> RemoteEditSession? {
+        await remoteEditStore.trackRemoteEditFile(
             localURL: localURL,
             remotePath: remotePath,
             connectionIdentity: connectionIdentity
