@@ -4084,11 +4084,35 @@ async fn remote_path_exists_distinguishes_files_directories_and_missing_paths() 
     let client = SftpClient::new(&session);
 
     assert!(client.remote_path_exists("/exists/file.txt").await.unwrap());
+    assert!(client
+        .remote_path_exists("/exists/file.txt/")
+        .await
+        .unwrap());
     assert!(client.remote_path_exists("/exists/dir").await.unwrap());
+    assert!(client.remote_path_exists("/").await.unwrap());
     assert!(!client
         .remote_path_exists("/exists/missing.txt")
         .await
         .unwrap());
+}
+
+#[tokio::test]
+async fn remote_path_exists_preserves_inconclusive_stat_errors() {
+    let server = TestSftpServer::start().await;
+    server.write_remote_file("/exists/file.txt", b"data").await;
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session);
+    server.failures.fail_lstat.store(true, Ordering::SeqCst);
+
+    let err = client
+        .remote_path_exists("/exists/file.txt")
+        .await
+        .expect_err("generic LSTAT failure must remain inconclusive");
+
+    assert!(
+        matches!(err, SftpError::StatFailed { .. }),
+        "expected StatFailed, got {err:?}"
+    );
 }
 
 #[cfg(unix)]
