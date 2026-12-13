@@ -55,32 +55,29 @@ pub(super) fn pipeline_depth_for_chunk_budget(pipeline_depth: usize, chunk_size:
     clamp_transfer_download_pipeline_depth(adjusted.min(depth))
 }
 
+#[cfg(unix)]
+fn write_piece_at_offset(file: &std::fs::File, data: &[u8], offset: u64) -> io::Result<()> {
+    use std::os::unix::fs::FileExt;
+
+    file.write_all_at(data, offset)
+}
+
+#[cfg(not(unix))]
+fn write_piece_at_offset(file: &mut std::fs::File, data: &[u8], offset: u64) -> io::Result<()> {
+    use std::io::{Seek, Write};
+
+    file.seek(io::SeekFrom::Start(offset))?;
+    file.write_all(data)
+}
+
 fn write_at_offset(file: &mut std::fs::File, data: &[u8], offset: u64) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::FileExt;
-
-        let mut written = 0_usize;
-        while written < data.len() {
-            let len = (data.len() - written).min(MAX_WRITE_SIZE);
-            file.write_all_at(&data[written..written + len], offset + written as u64)?;
-            written += len;
-        }
-        Ok(())
+    let mut written = 0_usize;
+    while written < data.len() {
+        let len = (data.len() - written).min(MAX_WRITE_SIZE);
+        write_piece_at_offset(file, &data[written..written + len], offset + written as u64)?;
+        written += len;
     }
-    #[cfg(not(unix))]
-    {
-        use std::io::{Seek, Write};
-
-        file.seek(io::SeekFrom::Start(offset))?;
-        let mut remaining = data;
-        while !remaining.is_empty() {
-            let len = remaining.len().min(MAX_WRITE_SIZE);
-            file.write_all(&remaining[..len])?;
-            remaining = &remaining[len..];
-        }
-        Ok(())
-    }
+    Ok(())
 }
 
 /// Adapter that presents a cloned local partial file handle as an owned-chunk
@@ -89,15 +86,15 @@ fn write_at_offset(file: &mut std::fs::File, data: &[u8], offset: u64) -> io::Re
 /// `read_to_owned_chunk_writer_pipelined` with DockBridge's
 /// progress/cancellation plumbing.
 ///
-/// The file handle is taken from the struct while a chunk write is pending
-/// and returned once the write completes (success or failure), so the
-/// in-flight future does not borrow from the struct itself. `cancelled` is
+/// The blocking `std::fs::File` handle is taken from the struct while a chunk
+/// write is pending and returned once the write completes (success or failure),
+/// so the in-flight future does not borrow from the struct itself. `cancelled` is
 /// set when this writer rejects a write due to cancellation; the download
 /// helper classifies the resulting error from that flag (the SFTP crate
 /// collapses `io::Error` into a string-only `Error::IO`, so kinds are not
 /// preserved across the boundary).
 pub(super) struct PipelinableTransferWriter<'a> {
-    file: Option<tokio::fs::File>,
+    file: Option<std::fs::File>,
     write_pos: u64,
     cancellation: CancellationToken,
     on_progress: &'a mut (dyn FnMut(u64) + Send),
@@ -112,26 +109,26 @@ pub(super) struct PipelinableTransferWriter<'a> {
 
 impl<'a> PipelinableTransferWriter<'a> {
     #[cfg(test)]
-    pub(super) fn new(
+    pub(super) async fn new(
         file: tokio::fs::File,
         cancellation: CancellationToken,
         on_progress: &'a mut (dyn FnMut(u64) + Send),
     ) -> Self {
-        Self::new_at_offset(file, cancellation, on_progress, 0)
+        Self::new_at_offset(file, cancellation, on_progress, 0).await
     }
 
     /// Creates a writer whose first byte belongs at `initial_write_pos` in the
     /// local partial file. The caller must pass the verified length of any
     /// existing partial prefix (or zero for a fresh partial). Progress callbacks
     /// count only bytes written through this writer, excluding that prefix.
-    pub(super) fn new_at_offset(
+    pub(super) async fn new_at_offset(
         file: tokio::fs::File,
         cancellation: CancellationToken,
         on_progress: &'a mut (dyn FnMut(u64) + Send),
         initial_write_pos: u64,
     ) -> Self {
         Self {
-            file: Some(file),
+            file: Some(file.into_std().await),
             write_pos: initial_write_pos,
             cancellation,
             on_progress,
@@ -207,12 +204,8 @@ impl<'a> PipelinableTransferWriter<'a> {
         let offset = self.write_pos;
         #[cfg(test)]
         let fail_next_flush = std::mem::take(&mut self.fail_next_flush);
-        let std_file = match file.try_into_std() {
-            Ok(std_file) => std_file,
-            Err(file) => file.into_std().await,
-        };
         let write_output = tokio::task::spawn_blocking(move || {
-            let mut std_file = std_file;
+            let mut std_file = file;
             let result = write_at_offset(&mut std_file, &data, offset);
             #[cfg(test)]
             let result = result.and_then(|_| {
@@ -234,7 +227,7 @@ impl<'a> PipelinableTransferWriter<'a> {
                 ))));
             }
         };
-        self.file = Some(tokio::fs::File::from_std(std_file));
+        self.file = Some(std_file);
         match result {
             Ok(()) => {
                 self.record_successful_write(len);

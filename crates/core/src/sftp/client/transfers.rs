@@ -339,7 +339,8 @@ impl<'a> SftpClient<'a> {
             cancellation.clone(),
             &mut on_progress,
             download_start_offset,
-        );
+        )
+        .await;
         #[cfg(test)]
         if self.fail_next_local_download_write {
             writer = writer.with_fail_next_write();

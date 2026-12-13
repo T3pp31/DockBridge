@@ -175,6 +175,7 @@ test_ids = [
   "pipelinable_writer_resumes_at_initial_offset",
   "pipelinable_writer_reports_progress_after_bytes_are_visible",
   "pipelinable_writer_accepts_owned_chunks",
+  "pipelinable_writer_writes_consecutive_owned_chunks_in_order",
   "create_exclusive_local_partial_fallback_preserves_existing_file",
   "create_exclusive_local_partial_prefers_deterministic_name",
   "create_remote_partial_fallback_preserves_existing_file_without_retention",

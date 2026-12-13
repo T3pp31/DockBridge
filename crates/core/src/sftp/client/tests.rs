@@ -176,7 +176,8 @@ async fn pipelinable_writer_missing_file_returns_error() {
     let writer_file = tokio::fs::File::create(&local_path).await.unwrap();
     let mut noop_progress = |_| {};
     let mut writer =
-        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut noop_progress);
+        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut noop_progress)
+            .await;
     writer.discard_file_for_test();
 
     let err = writer
@@ -208,7 +209,8 @@ async fn pipelinable_writer_resumes_at_initial_offset() {
         CancellationToken::new(),
         &mut on_progress,
         4,
-    );
+    )
+    .await;
 
     writer.write_chunk(b"BBBB".to_vec()).await.unwrap();
 
@@ -232,7 +234,8 @@ async fn pipelinable_writer_reports_progress_after_bytes_are_visible() {
         progress_calls_in_callback.fetch_add(1, Ordering::Relaxed);
     };
     let mut writer =
-        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut on_progress);
+        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut on_progress)
+            .await;
 
     writer.write_chunk(payload).await.unwrap();
 
@@ -246,10 +249,72 @@ async fn pipelinable_writer_accepts_owned_chunks() {
     let writer_file = tokio::fs::File::create(&local_path).await.unwrap();
     let mut noop_progress = |_| {};
     let mut writer =
-        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut noop_progress);
+        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut noop_progress)
+            .await;
     writer.write_chunk(vec![0x42; 1024]).await.unwrap();
 
     assert_eq!(tokio::fs::read(&local_path).await.unwrap(), [0x42; 1024]);
+}
+
+#[tokio::test]
+async fn pipelinable_writer_writes_consecutive_owned_chunks_in_order() {
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("writer-consecutive-chunks");
+    tokio::fs::write(&local_path, b"AAAA").await.unwrap();
+    let writer_file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .open(&local_path)
+        .await
+        .unwrap();
+    let progress_values = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let progress_values_in_callback = Arc::clone(&progress_values);
+    let mut on_progress = move |bytes| {
+        progress_values_in_callback.lock().unwrap().push(bytes);
+    };
+    let mut writer = PipelinableTransferWriter::new_at_offset(
+        writer_file,
+        CancellationToken::new(),
+        &mut on_progress,
+        4,
+    )
+    .await;
+
+    writer.write_chunk(b"BBBB".to_vec()).await.unwrap();
+    writer.write_chunk(b"CCCC".to_vec()).await.unwrap();
+
+    assert_eq!(tokio::fs::read(&local_path).await.unwrap(), b"AAAABBBBCCCC");
+    assert_eq!(*progress_values.lock().unwrap(), vec![4, 8]);
+}
+
+#[tokio::test]
+async fn pipelinable_writer_splits_oversized_owned_chunks_at_offsets() {
+    const TEST_MAX_WRITE_SIZE: usize = 8 * 1024 * 1024;
+
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("writer-oversized-chunk");
+    tokio::fs::write(&local_path, b"PRE").await.unwrap();
+    let writer_file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .open(&local_path)
+        .await
+        .unwrap();
+    let payload: Vec<u8> = (0..TEST_MAX_WRITE_SIZE + 13)
+        .map(|index| (index % 251) as u8)
+        .collect();
+    let mut noop_progress = |_| {};
+    let mut writer = PipelinableTransferWriter::new_at_offset(
+        writer_file,
+        CancellationToken::new(),
+        &mut noop_progress,
+        3,
+    )
+    .await;
+
+    writer.write_chunk(payload.clone()).await.unwrap();
+
+    let mut expected = b"PRE".to_vec();
+    expected.extend_from_slice(&payload);
+    assert_eq!(tokio::fs::read(&local_path).await.unwrap(), expected);
 }
 
 #[tokio::test]
@@ -264,7 +329,7 @@ async fn pipelinable_writer_rejects_new_write_after_cancellation() {
         progress_calls_in_callback.fetch_add(1, Ordering::Relaxed);
     };
     let mut writer =
-        PipelinableTransferWriter::new(writer_file, cancellation.clone(), &mut on_progress);
+        PipelinableTransferWriter::new(writer_file, cancellation.clone(), &mut on_progress).await;
     cancellation.cancel();
 
     let err = writer
@@ -349,7 +414,8 @@ async fn russh_sftp_dependency_contract_rejects_zero_pipeline_depth() {
         .expect("partial file should clone");
     let mut noop_progress = |_| {};
     let mut writer =
-        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut noop_progress);
+        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut noop_progress)
+            .await;
     let result = download_pipelined_to_writer(&mut remote_file, &mut writer, 0).await;
     assert!(
         matches!(result, Err(DownloadFlowError::Write(_))),
@@ -3035,7 +3101,7 @@ async fn pipelined_download_reassembles_out_of_order_read_replies() {
     let file = tokio::fs::File::create(&out_path).await.unwrap();
     let mut noop_progress = |_| {};
     let mut writer =
-        PipelinableTransferWriter::new(file, CancellationToken::new(), &mut noop_progress);
+        PipelinableTransferWriter::new(file, CancellationToken::new(), &mut noop_progress).await;
     tokio::time::timeout(
         Duration::from_secs(5),
         download_pipelined_to_writer(&mut remote_file, &mut writer, 8),
