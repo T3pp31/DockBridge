@@ -434,4 +434,52 @@ final class ErrorRecoveryKindTests: XCTestCase {
         )
         XCTAssertNil(matched)
     }
+
+    func testProfileMentionedDoesNotMatchHostInsideSubdomain() {
+        let example = ConnectionProfile(name: "", host: "example.com", username: "alice")
+
+        let matched = ErrorRecoveryClassifier.profileMentioned(
+            in: "error talking to sub.example.com",
+            profiles: [example]
+        )
+
+        XCTAssertNil(matched)
+    }
+
+    func testProfileMentionedMatchesHostAtTokenBoundary() {
+        let example = ConnectionProfile(name: "", host: "example.com", username: "alice")
+
+        let matched = ErrorRecoveryClassifier.profileMentioned(
+            in: "error talking to example.com over ssh",
+            profiles: [example]
+        )
+        let sentenceEndMatch = ErrorRecoveryClassifier.profileMentioned(
+            in: "error talking to example.com.",
+            profiles: [example]
+        )
+        let longerDomainMatch = ErrorRecoveryClassifier.profileMentioned(
+            in: "error talking to example.com.evil",
+            profiles: [example]
+        )
+
+        XCTAssertEqual(matched?.id, example.id)
+        XCTAssertEqual(sentenceEndMatch?.id, example.id)
+        XCTAssertNil(longerDomainMatch)
+    }
+
+    func testProfileMentionedDoesNotMatchNameInsideLongerWord() {
+        let dev = ConnectionProfile(name: "dev", host: "dev.example", username: "alice")
+
+        let falseMatch = ErrorRecoveryClassifier.profileMentioned(
+            in: "device disconnected",
+            profiles: [dev]
+        )
+        let exactMatch = ErrorRecoveryClassifier.profileMentioned(
+            in: "profile dev disconnected",
+            profiles: [dev]
+        )
+
+        XCTAssertNil(falseMatch)
+        XCTAssertEqual(exactMatch?.id, dev.id)
+    }
 }

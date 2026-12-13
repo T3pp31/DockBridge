@@ -871,6 +871,10 @@ final class ConnectionStoreTests: XCTestCase {
         let profilesURL = URL(fileURLWithPath: storeProfilesPath)
         let secretURL = baseDirectory.appendingPathComponent("secret-profiles.json", isDirectory: false)
         try FileManager.default.copyItem(at: profilesURL, to: secretURL)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: NSNumber(value: Int16(0o644))],
+            ofItemAtPath: secretURL.path
+        )
         try FileManager.default.removeItem(at: profilesURL)
         try FileManager.default.createSymbolicLink(at: profilesURL, withDestinationURL: secretURL)
 
@@ -880,6 +884,9 @@ final class ConnectionStoreTests: XCTestCase {
             }
             XCTAssertEqual(message, String(localized: "Refusing to follow symbolic link."))
         }
+        let attributes = try FileManager.default.attributesOfItem(atPath: secretURL.path)
+        let permissions = (attributes[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(permissions, Int(0o644))
     }
 
     private var storeProfilesPath: String {

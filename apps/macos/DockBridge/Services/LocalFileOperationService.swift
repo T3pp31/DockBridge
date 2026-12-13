@@ -41,6 +41,9 @@ enum LocalFileOperationService {
     }
 
     static func renameItem(at source: URL, to name: String, originalName: String) async throws -> URL {
+        guard RemotePath.isValidEntryName(name) else {
+            throw RemoteEntryNameError.invalidCharacters
+        }
         let destination = source.deletingLastPathComponent().appendingPathComponent(name)
         try await BlockingWork.run(priority: .userInitiated) {
             if name.caseInsensitiveCompare(originalName) != .orderedSame,

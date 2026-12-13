@@ -76,10 +76,11 @@ final class ConnectionStore: @unchecked Sendable {
     }
 
     func setSecurePermissions(for url: URL) throws {
-        try FileManager.default.setAttributes(
-            [.posixPermissions: NSNumber(value: Int16(0o600))],
-            ofItemAtPath: url.path
-        )
+        do {
+            try SecureLocalFileReader.setSecurePermissions(for: url)
+        } catch let error as SecureLocalFileReaderError {
+            throw ConnectionStoreError.readFailed(error.localizedDescription)
+        }
     }
 
     func loadProfiles() throws -> [ConnectionProfile] {

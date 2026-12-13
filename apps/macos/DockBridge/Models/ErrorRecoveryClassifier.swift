@@ -59,25 +59,105 @@ enum ErrorRecoveryClassifier {
         let lowered = message.lowercased()
 
         let endpointMatches = profiles.filter {
-            lowered.contains($0.endpointLabel.lowercased())
+            containsDelimitedToken(
+                in: lowered,
+                token: $0.endpointLabel.lowercased(),
+                isIdentifierCharacter: isEndpointIdentifierCharacter
+            )
         }
         if endpointMatches.count == 1 { return endpointMatches[0] }
 
         let userHostMatches = profiles.filter {
-            lowered.contains("\($0.username)@\($0.host)".lowercased())
+            containsDelimitedToken(
+                in: lowered,
+                token: "\($0.username)@\($0.host)".lowercased(),
+                isIdentifierCharacter: isEndpointIdentifierCharacter
+            )
         }
         if userHostMatches.count == 1 { return userHostMatches[0] }
 
         let namedMatches = profiles.filter {
-            !$0.name.isEmpty && lowered.contains($0.name.lowercased())
+            !$0.name.isEmpty && containsDelimitedToken(
+                in: lowered,
+                token: $0.name.lowercased(),
+                isIdentifierCharacter: isNameIdentifierCharacter
+            )
         }
         if namedMatches.count == 1 { return namedMatches[0] }
 
         let hostMatches = profiles.filter {
-            lowered.contains($0.host.lowercased())
+            containsDelimitedToken(
+                in: lowered,
+                token: $0.host.lowercased(),
+                isIdentifierCharacter: isEndpointIdentifierCharacter
+            )
         }
         if hostMatches.count == 1 { return hostMatches[0] }
 
         return nil
+    }
+
+    private enum TokenBoundarySide: Equatable {
+        case beforeToken
+        case afterToken
+    }
+
+    private static func containsDelimitedToken(
+        in text: String,
+        token: String,
+        isIdentifierCharacter: (String, String.Index, TokenBoundarySide) -> Bool
+    ) -> Bool {
+        guard !token.isEmpty else { return false }
+        var searchStart = text.startIndex
+        while searchStart < text.endIndex,
+              let range = text.range(of: token, range: searchStart..<text.endIndex) {
+            let startsAtBoundary = range.lowerBound == text.startIndex
+                || !isIdentifierCharacter(text, text.index(before: range.lowerBound), .beforeToken)
+            let endsAtBoundary = range.upperBound == text.endIndex
+                || !isIdentifierCharacter(text, range.upperBound, .afterToken)
+            if startsAtBoundary && endsAtBoundary {
+                return true
+            }
+            searchStart = text.index(after: range.lowerBound)
+        }
+        return false
+    }
+
+    private static func isEndpointIdentifierCharacter(
+        in text: String,
+        at index: String.Index,
+        side: TokenBoundarySide
+    ) -> Bool {
+        let character = text[index]
+        if character == "." {
+            if side == .beforeToken {
+                guard index > text.startIndex else { return false }
+                return isHostLabelCharacter(text[text.index(before: index)])
+            }
+            let afterIndex = text.index(after: index)
+            guard afterIndex < text.endIndex else { return false }
+            return isHostLabelCharacter(text[afterIndex])
+        }
+        return character.unicodeScalars.allSatisfy { scalar in
+            CharacterSet.alphanumerics.contains(scalar)
+                || scalar == "-"
+                || scalar == "_"
+        }
+    }
+
+    private static func isHostLabelCharacter(_ character: Character) -> Bool {
+        character.unicodeScalars.allSatisfy { scalar in
+            CharacterSet.alphanumerics.contains(scalar) || scalar == "-" || scalar == "_"
+        }
+    }
+
+    private static func isNameIdentifierCharacter(
+        in text: String,
+        at index: String.Index,
+        side: TokenBoundarySide
+    ) -> Bool {
+        text[index].unicodeScalars.allSatisfy { scalar in
+            CharacterSet.alphanumerics.contains(scalar) || scalar == "_"
+        }
     }
 }

@@ -17,11 +17,14 @@ entry_points = ["apps/macos/DockBridge/Views/Connection/ConnectionListView.swift
 implementation = [
   "apps/macos/DockBridge/ViewModels/ConnectionListViewModel.swift",
   "apps/macos/DockBridge/Services/ConnectionStore.swift",
+  "apps/macos/DockBridge/Services/ProfileTrustStore.swift",
+  "apps/macos/DockBridge/Services/SecureLocalFileReader.swift",
 ]
 verification = ["macos"]
 test_ids = [
   "testSaveDeletesPasswordWhenSwitchingToPrivateKey",
   "testDeleteUpdatesListAndSelectionWhenTrustRemovalFails",
+  "testLoadProfilesRejectsSymlinkedStoreFile",
 ]
 
 [[feature]]
@@ -91,6 +94,8 @@ test_ids = [
   "testAuthMessagesMapToEditConnection",
   "testDisconnectedMapsToReconnect",
   "testProfileMentionedReturnsNilWhenAmbiguous",
+  "testProfileMentionedDoesNotMatchHostInsideSubdomain",
+  "testProfileMentionedDoesNotMatchNameInsideLongerWord",
   "testTransferFailuresMapToShowInQueue",
 ]
 
@@ -147,6 +152,7 @@ verification = ["macos"]
 test_ids = [
   "testCommitLocalMkdirCreatesDirectoryInCurrentLocalPath",
   "testCommitLocalRenameRenamesItemAndUpdatesSelection",
+  "testRenameRejectsNamesThatEscapeTheCurrentDirectory",
   "testLocalFileTableRowsRespectFilter",
 ]
 
@@ -265,6 +271,7 @@ implementation = [
 verification = ["macos"]
 test_ids = [
   "testAddAndFilterBookmarksByPaneAndProfile",
+  "testResolveLocalAccessReleasesOnlyItsOwnReferenceForSharedURL",
   "testNavigateRecordsBackStack",
   "testGoToPathResolverExpandsHomeAndRequiresDirectory",
   "testGoToPathResolverNormalizesRemoteInput",

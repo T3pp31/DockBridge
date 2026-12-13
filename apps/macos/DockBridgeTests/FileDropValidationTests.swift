@@ -736,3 +736,57 @@ final class FileDropValidationTests: XCTestCase {
         )
     }
 }
+
+final class LocalFileOperationServiceTests: XCTestCase {
+    func testRenameRejectsNamesThatEscapeTheCurrentDirectory() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("local-rename-\(UUID().uuidString)", isDirectory: true)
+        let directory = root.appendingPathComponent("current", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        for name in ["../outside.txt", "nested/outside.txt", "/outside.txt", ".", "..", "bad\0name"] {
+            let source = directory.appendingPathComponent("source.txt")
+            try Data("contents".utf8).write(to: source)
+
+            do {
+                _ = try await LocalFileOperationService.renameItem(
+                    at: source,
+                    to: name,
+                    originalName: "source.txt"
+                )
+                XCTFail("Expected invalid name \(name.debugDescription) to be rejected")
+            } catch {
+                XCTAssertTrue(error is RemoteEntryNameError)
+            }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+            try FileManager.default.removeItem(at: source)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: root.appendingPathComponent("outside.txt").path
+        ))
+    }
+
+    func testRenameAllowsDotSegmentsInsideASingleFileName() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("local-rename-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        for name in ["a..b", "..hidden", "report..final.txt"] {
+            let source = root.appendingPathComponent("source.txt")
+            try Data("contents".utf8).write(to: source)
+
+            let renamed = try await LocalFileOperationService.renameItem(
+                at: source,
+                to: name,
+                originalName: "source.txt"
+            )
+
+            XCTAssertEqual(renamed.lastPathComponent, name)
+            XCTAssertEqual(renamed.deletingLastPathComponent().standardizedFileURL, root.standardizedFileURL)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: renamed.path))
+            try FileManager.default.removeItem(at: renamed)
+        }
+    }
+}

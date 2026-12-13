@@ -602,10 +602,7 @@ final class MainViewModel: ObservableObject {
     private func jumpToLocalBookmark(_ bookmark: PathBookmark) {
         if bookmark.securityScopedBookmark != nil {
             do {
-                if let url = try pathBookmarkService.resolveLocalAccess(
-                    for: bookmark,
-                    preserving: defaultLocalAccessURL
-                ) {
+                if let url = try pathBookmarkService.resolveLocalAccess(for: bookmark) {
                     applyLocalPath(url)
                     reloadLocal()
                     return
@@ -620,7 +617,7 @@ final class MainViewModel: ObservableObject {
     }
 
     private func releasePathBookmarkAccess() {
-        pathBookmarkService.releaseAccess(preserving: defaultLocalAccessURL)
+        pathBookmarkService.releaseAccess()
     }
 
     func restorePathBookmarkAccess() {

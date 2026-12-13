@@ -156,3 +156,67 @@ final class PathBookmarkStoreTests: XCTestCase {
         XCTAssertEqual(store.decodeCount, 2)
     }
 }
+
+@MainActor
+final class PathBookmarkServiceTests: XCTestCase {
+    func testResolveLocalAccessReleasesOnlyItsOwnReferenceForSharedURL() throws {
+        let target = FileManager.default.temporaryDirectory
+            .appendingPathComponent("path-bookmark-access-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: target) }
+        let calls = PathBookmarkAccessCallRecorder()
+        let scoped = SecurityScopedBookmarkService(
+            startAccess: { _ in calls.recordStart(); return true },
+            stopAccess: { _ in calls.recordStop() }
+        )
+        let bookmarkData = try scoped.createBookmark(for: target)
+        let suiteName = "PathBookmarkServiceTests.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("Failed to create isolated UserDefaults suite")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let service = PathBookmarkService(
+            store: PathBookmarkStore(defaults: defaults),
+            bookmarkService: scoped
+        )
+        let bookmark = PathBookmark(
+            name: "Target",
+            path: target.path,
+            pane: .local,
+            securityScopedBookmark: bookmarkData
+        )
+
+        let defaultAccessURL = try scoped.resolveBookmark(bookmarkData)
+        XCTAssertTrue(scoped.isAccessActive(for: defaultAccessURL))
+
+        guard let first = try service.resolveLocalAccess(for: bookmark) else {
+            XCTFail("Expected security-scoped bookmark access")
+            return
+        }
+        XCTAssertEqual(first, defaultAccessURL)
+        XCTAssertTrue(scoped.isAccessActive(for: first))
+
+        let second = try service.resolveLocalAccess(for: bookmark)
+        XCTAssertEqual(second, first)
+
+        scoped.stopAccessing(defaultAccessURL)
+        XCTAssertTrue(scoped.isAccessActive(for: first))
+        service.releaseAccess()
+        XCTAssertFalse(scoped.isAccessActive(for: first))
+        XCTAssertEqual(calls.starts, 1)
+        XCTAssertEqual(calls.stops, 1)
+    }
+}
+
+private final class PathBookmarkAccessCallRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var startCount = 0
+    private var stopCount = 0
+
+    var starts: Int { lock.withLock { startCount } }
+    var stops: Int { lock.withLock { stopCount } }
+
+    func recordStart() { lock.withLock { startCount += 1 } }
+    func recordStop() { lock.withLock { stopCount += 1 } }
+}
