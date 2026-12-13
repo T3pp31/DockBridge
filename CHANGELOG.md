@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-13
+
 ### Changed
 
 - SSHチャネルの初期windowを16 MiB、最大チャネルパケットを65535バイトへ調整し、TCP_NODELAYを有効化。高RTT環境のpipeline転送でwindow調整待ちとSSHパケット分割を削減 (#1583)。
@@ -321,6 +323,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Early releases are unsigned; see the download site for Gatekeeper instructions
 - Developer ID signing and Apple Notarization are planned for v1.0
 
+[1.2.0]: https://github.com/T3pp31/DockBridge/releases/tag/v1.2.0
 [1.1.3]: https://github.com/T3pp31/DockBridge/releases/tag/v1.1.3
 [1.1.2]: https://github.com/T3pp31/DockBridge/releases/tag/v1.1.2
 [v1.1.1]: https://github.com/T3pp31/DockBridge/releases/tag/v1.1.1
