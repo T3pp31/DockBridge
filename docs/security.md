@@ -231,6 +231,8 @@ Uploads and downloads write to temporary partial files before renaming to the fi
 
 Local finalize rejects symlink destinations without following them. Partial files are never opened through symlinks on Unix.
 
+macOS hard-quarantines files that the sandboxed app writes inside its own container and denies attempts by the app to remove that quarantine there. User-facing downloads therefore must be written below a folder explicitly selected through `NSOpenPanel` and restored through a security-scoped bookmark. DockBridge prompts for such a folder before a browser-initiated download when the current destination is outside the active user-selected scope. In those user-selected locations, the user-selected read-write and executable-file entitlements permit downloads to be written without the sandbox hard-quarantining them; DockBridge does not strip quarantine attributes from downloaded files. This policy applies only to files downloaded through SFTP. It does not weaken the release-DMG quarantine policy below.
+
 Interactive remote directory listings are bounded at 100,000 raw entries and 16 MiB of retained filename/user/group metadata before DockBridge converts them into UI/CLI results. Recursive upload and download walks additionally enforce the configured tree-wide file-count, depth, and byte limits. A malicious SFTP server therefore cannot force unbounded memory growth by streaming an endless sequence of `READDIR` batches or repeated oversized entry metadata; exceeding either listing bound closes the remote directory handle and returns a typed listing-limit error instead of partial results.
 
 ### Entitlements
@@ -238,6 +240,7 @@ Interactive remote directory listings are bounded at 100,000 raw entries and 16 
 - `com.apple.security.app-sandbox` — confines the app to its container and granted capabilities
 - `com.apple.security.network.client` — outbound TCP for SSH/SFTP connections
 - `com.apple.security.files.user-selected.read-write` — read/write access to paths chosen via open panel or drag-and-drop
+- `com.apple.security.files.user-selected.executable` — write executable files to user-selected paths without the sandbox hard-quarantining them
 - `com.apple.security.files.bookmarks.app-scope` — persist user-selected paths across launches
 - `keychain-access-groups` (`$(AppIdentifierPrefix)com.dockbridge.app`) — Keychain access under Sandbox
 

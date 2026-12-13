@@ -1098,11 +1098,64 @@ final class MainViewModel: ObservableObject {
 
     func downloadSelected() async {
         guard !selectedRemoteItems.isEmpty else { return }
-        // Capture the destination once (issue #574).
-        let destination = localPath
+        guard let destination = userAccessibleDownloadDestination(proposedDestination: localPath) else { return }
         for item in selectedRemoteItems {
             await download(remotePath: item.path, toLocalDirectory: destination)
         }
+    }
+
+    /// Returns a download destination covered by a user-selected security scope.
+    /// macOS hard-quarantines container-local downloads; user-selected scopes
+    /// allow downloads to be written without that provenance marker.
+    func userAccessibleDownloadDestination(proposedDestination: URL) -> URL? {
+        if let accessRoot = defaultLocalAccessURL,
+           Self.isURL(proposedDestination, sameOrInside: accessRoot) {
+            return proposedDestination
+        }
+        return chooseUserAccessibleDownloadDestination(proposedDestination: proposedDestination)
+    }
+
+    private func chooseUserAccessibleDownloadDestination(proposedDestination: URL) -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = String(localized: "Choose Download Folder")
+        panel.message = String(
+            localized: "Choose a folder outside the app container. macOS requires this permission so downloaded files can be opened."
+        )
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+
+        let containerHome = DefaultLocalPathResolver.containerHomeURL()
+        guard !Self.isURL(url, sameOrInside: containerHome) else {
+            errorMessage = String(
+                localized: "The selected folder is inside the app container. Choose a folder such as Downloads or Documents."
+            )
+            return nil
+        }
+
+        do {
+            var config = settings.loadConfig()
+            config.defaultLocalBookmark = try bookmarkService.createBookmark(for: url)
+            config.defaultLocalPath = url.path
+            settings.saveConfig(config)
+            applyDefaultLocalConfig(config)
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+
+        if Self.isURL(proposedDestination, sameOrInside: url) {
+            return proposedDestination
+        }
+        return url
+    }
+
+    static func isURL(_ url: URL, sameOrInside root: URL) -> Bool {
+        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let rootPath = root.resolvingSymlinksInPath().standardizedFileURL.path
+        return path == rootPath || path.hasPrefix(rootPath + "/")
     }
 
     @discardableResult

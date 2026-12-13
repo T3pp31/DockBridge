@@ -41,10 +41,13 @@ enum FileDropTransferKickoff {
         guard !validItems.isEmpty else { return false }
 
         Task { @MainActor in
+            guard let downloadDestination = viewModel.userAccessibleDownloadDestination(
+                proposedDestination: destination
+            ) else { return }
             for item in validItems {
                 _ = await viewModel.download(
                     remotePath: item.path,
-                    toLocalDirectory: destination
+                    toLocalDirectory: downloadDestination
                 )
             }
         }

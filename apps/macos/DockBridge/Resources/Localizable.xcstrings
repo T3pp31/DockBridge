@@ -6057,6 +6057,57 @@
           }
         }
       }
+    },
+    "Choose Download Folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Download Folder"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ダウンロードフォルダを選択"
+          }
+        }
+      }
+    },
+    "Choose a folder outside the app container. macOS requires this permission so downloaded files can be opened.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a folder outside the app container. macOS requires this permission so downloaded files can be opened."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリコンテナの外にあるフォルダを選択してください。ダウンロードしたファイルを正常に開くために、macOSでこのアクセス権が必要です。"
+          }
+        }
+      }
+    },
+    "The selected folder is inside the app container. Choose a folder such as Downloads or Documents.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The selected folder is inside the app container. Choose a folder such as Downloads or Documents."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択したフォルダはアプリコンテナ内です。「ダウンロード」や「書類」などのフォルダを選択してください。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

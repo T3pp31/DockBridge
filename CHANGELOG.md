@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- ダウンロード先がユーザー選択済みフォルダのsecurity scope内にない場合、初回転送前にフォルダ選択を求めるよう修正。選択済みフォルダではmacOS sandboxのuser-selected権限でquarantineを付けずに書き込み、アプリコンテナへdamaged判定されるファイルを残さないようにした (#1637)。
+
 ## [1.2.0] - 2026-12-13
 
 ### Changed

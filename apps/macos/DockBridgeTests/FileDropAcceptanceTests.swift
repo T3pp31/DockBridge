@@ -345,6 +345,20 @@ final class FileDropAcceptanceTests: XCTestCase {
 
     // MARK: - Async kickoff (non-blocking D&D accept)
 
+    func testDownloadDestinationUserSelectedRootContainsOnlyNestedPaths() {
+        let root = URL(fileURLWithPath: "/tmp/dockbridge-download-root", isDirectory: true)
+
+        XCTAssertTrue(MainViewModel.isURL(root, sameOrInside: root))
+        XCTAssertTrue(MainViewModel.isURL(
+            root.appendingPathComponent("nested", isDirectory: true),
+            sameOrInside: root
+        ))
+        XCTAssertFalse(MainViewModel.isURL(
+            URL(fileURLWithPath: "/tmp/dockbridge-download-root-other", isDirectory: true),
+            sameOrInside: root
+        ))
+    }
+
     func testRemoteDownloadKickoffAcceptsImmediatelyWithoutBlocking() async throws {
         // Issue #839 F11: wire connected FakeBridge and observe spawned download task + arguments.
         let (viewModel, fakeBridge, dir) = try makeFakeKickoffViewModel()
@@ -579,11 +593,22 @@ final class FileDropAcceptanceTests: XCTestCase {
             .appendingPathComponent("file-drop-fake-kickoff-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
+        let bookmarkService = SecurityScopedBookmarkService(startAccess: { _ in true }, stopAccess: { _ in () })
+        let bookmark = try bookmarkService.createBookmark(for: directory)
+        let defaults = UITestHarness.makeUserDefaults()
+        let settings = AppSettingsService(defaults: defaults, bookmarkService: bookmarkService)
+        var config = settings.loadConfig()
+        config.defaultLocalPath = directory.path
+        config.defaultLocalBookmark = bookmark
+        settings.saveConfig(config)
+
         let fakeBridge = FakeBridge()
         fakeBridge.connectionStatus = .connected(endpoint: "user@example.com:22")
         let transferQueue = TransferQueueViewModel(bridge: fakeBridge)
         let connectionList = ConnectionListViewModel(bridge: RustBridgeService())
         let viewModel = MainViewModel(
+            settings: settings,
+            bookmarkService: bookmarkService,
             bridge: fakeBridge,
             connectionList: connectionList,
             transferQueue: transferQueue
