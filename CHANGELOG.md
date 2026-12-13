@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- リモートの移動・リネーム前の宛先存在確認を、親ディレクトリ全体の一覧取得から単一パスの stat へ変更し、大きなディレクトリでの待ち時間と転送量を削減 (#1561)。
 - ディレクトリ転送時のツリー走査を1回に統合し、空ディレクトリ再現用の一覧取得とファイル一覧取得の重複を削減 (#1582)。
 
 ### Fixed

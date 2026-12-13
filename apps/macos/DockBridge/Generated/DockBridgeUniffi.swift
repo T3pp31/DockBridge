@@ -674,6 +674,14 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
      */
     func readLink(sessionId: UInt64, path: String) async throws  -> String
     
+    /**
+     * Returns whether a remote directory entry exists without listing its parent.
+     *
+     * Uses LSTAT semantics so an existing dangling symlink still counts as an
+     * occupied rename destination.
+     */
+    func remotePathExists(sessionId: UInt64, path: String) async throws  -> Bool
+    
     func rename(sessionId: UInt64, from: String, to: String) async throws 
     
     /**
@@ -1066,6 +1074,28 @@ open func readLink(sessionId: UInt64, path: String)async throws  -> String  {
             completeFunc: ffi_dockbridge_uniffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_dockbridge_uniffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
+}
+    
+    /**
+     * Returns whether a remote directory entry exists without listing its parent.
+     *
+     * Uses LSTAT semantics so an existing dangling symlink still counts as an
+     * occupied rename destination.
+     */
+open func remotePathExists(sessionId: UInt64, path: String)async throws  -> Bool  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_remote_path_exists(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId),FfiConverterString.lower(path)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_i8,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_i8,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_i8,
+            liftFunc: FfiConverterBool.lift,
             errorHandler: FfiConverterTypeDockBridgeError_lift
         )
 }
@@ -3668,6 +3698,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_read_link() != 4083) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_remote_path_exists() != 31910) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_rename() != 47032) {

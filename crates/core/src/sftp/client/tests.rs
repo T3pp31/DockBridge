@@ -4076,6 +4076,38 @@ async fn upload_succeeds_when_metadata_preservation_fails() {
 }
 
 #[tokio::test]
+async fn remote_path_exists_distinguishes_files_directories_and_missing_paths() {
+    let server = TestSftpServer::start().await;
+    server.write_remote_file("/exists/file.txt", b"data").await;
+    server.create_remote_dir("/exists/dir").await;
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session);
+
+    assert!(client.remote_path_exists("/exists/file.txt").await.unwrap());
+    assert!(client.remote_path_exists("/exists/dir").await.unwrap());
+    assert!(!client
+        .remote_path_exists("/exists/missing.txt")
+        .await
+        .unwrap());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn remote_path_exists_reports_dangling_symlink_destination() {
+    let server = TestSftpServer::start().await;
+    server.create_remote_dir("/exists").await;
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session);
+    client
+        .sftp()
+        .symlink("/exists/dangling", "missing-target")
+        .await
+        .unwrap();
+
+    assert!(client.remote_path_exists("/exists/dangling").await.unwrap());
+}
+
+#[tokio::test]
 async fn stat_reports_permissions_uid_gid() {
     // Given: a remote file created by the test server
     // When: stat is called without following symlinks

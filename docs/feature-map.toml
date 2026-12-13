@@ -120,8 +120,10 @@ implementation = [
   "apps/macos/DockBridge/Views/Main/FileDropModifiers.swift",
   "apps/macos/DockBridge/Services/RemoteNamespaceOperationService.swift",
   "crates/core/src/sftp/client.rs",
+  "crates/core/src/sftp/client/metadata.rs",
   "crates/core/src/sftp/path.rs",
   "crates/core/src/sftp/tree.rs",
+  "crates/uniffi/src/lib.rs",
 ]
 verification = ["rust", "macos"]
 test_ids = [
@@ -130,6 +132,9 @@ test_ids = [
   "testDeleteRemoteUsesNonRecursiveEntryDelete",
   "testDeleteRemotePropagatesEntryDeleteError",
   "testRemoteFileTableRowsRespectFilter",
+  "testRemoteRenameRequiresKnownAbsentDestination",
+  "remote_path_exists_distinguishes_files_directories_and_missing_paths",
+  "remote_path_exists_reports_dangling_symlink_destination",
 ]
 
 [[feature]]

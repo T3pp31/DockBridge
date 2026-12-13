@@ -42,6 +42,11 @@ final class FakeBridge: RemoteBridging {
 
     /// Directory listings keyed by path; missing paths throw `FakeBridgeError.listingNotFound`.
     var directoryListings: [String: [RemoteFileRecord]] = [:]
+    /// Explicit per-path existence results. When absent, results are derived
+    /// from `directoryListings` so older fixtures remain concise.
+    var remotePathAvailability: [String: Bool] = [:]
+    /// Paths checked through the single-path existence API.
+    private(set) var remotePathChecks: [String] = []
     /// Paths requested through `listDirectory`, used to verify refreshes.
     private(set) var listedDirectories: [String] = []
     /// Transfer tasks returned by `fetchTransferTasks`.
@@ -122,6 +127,18 @@ final class FakeBridge: RemoteBridging {
         listedDirectories.append(path)
         if let items = directoryListings[path] { return items }
         throw DockBridgeError.Other(message: "listing not found: \(path)")
+    }
+
+    func remotePathExists(path: String) async throws -> Bool {
+        remotePathChecks.append(path)
+        if let exists = remotePathAvailability[path] { return exists }
+        guard let parent = try? RemotePath.parent(of: path),
+              let items = directoryListings[parent]
+        else {
+            throw DockBridgeError.Other(message: "existence fixture not found: \(path)")
+        }
+        let name = (path as NSString).lastPathComponent
+        return items.contains { $0.name == name && !$0.isParentDirectory }
     }
 
     func firstExistingHomeDirectoryCandidate(for username: String) async -> String? {

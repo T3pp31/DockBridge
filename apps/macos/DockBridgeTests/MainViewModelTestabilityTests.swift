@@ -497,6 +497,14 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertNil(viewModel.renameTarget)
         XCTAssertTrue(viewModel.renameText.isEmpty)
         XCTAssertNil(viewModel.errorMessage)
+        XCTAssertEqual(
+            bridge.remotePathChecks,
+            ["/target/new.txt", "/target/new.txt", "/target/new.txt"]
+        )
+        XCTAssertFalse(
+            bridge.listedDirectories.contains("/target"),
+            "destination existence must use single-path stat rather than listing the parent"
+        )
     }
 
     private func makeTrackedRemoteEditFile(

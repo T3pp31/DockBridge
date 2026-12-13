@@ -187,6 +187,12 @@ final class RustBridgeService: NSObject, RemoteBridging, ObservableObject, HostK
         }
     }
 
+    func remotePathExists(path: String) async throws -> Bool {
+        try await runOnBridgeAsync { client, sessionId in
+            try await client.remotePathExists(sessionId: sessionId, path: path)
+        }
+    }
+
     func firstExistingHomeDirectoryCandidate(for username: String) async -> String? {
         guard let client, let rustSessionId = activeSession?.sessionId, isConnected else { return nil }
         for candidate in Self.homeDirectoryCandidates(for: username) {

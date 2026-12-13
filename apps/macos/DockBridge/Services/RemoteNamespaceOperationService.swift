@@ -23,10 +23,11 @@ enum RemoteNamespaceOperationError: LocalizedError {
 enum RemoteNamespaceOperationService {
     /// `true` and `false` are conclusive; `nil` means the check could not run.
     static func destinationExists(bridge: any RemoteBridging, path: String) async -> Bool? {
-        guard let parent = try? RemotePath.parent(of: path) else { return nil }
-        let name = (path as NSString).lastPathComponent
-        guard let items = try? await bridge.listDirectory(path: parent) else { return nil }
-        return items.contains { $0.name == name && !$0.isParentDirectory }
+        do {
+            return try await bridge.remotePathExists(path: path)
+        } catch {
+            return nil
+        }
     }
 
     static func moveItem(

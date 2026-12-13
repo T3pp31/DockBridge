@@ -27,6 +27,8 @@ protocol RemoteBridging {
     func disconnect() async throws
     func getInitialDirectory() async throws -> String
     func listDirectory(path: String) async throws -> [RemoteFileRecord]
+    /// Checks whether a single remote path exists without listing its parent.
+    func remotePathExists(path: String) async throws -> Bool
     func firstExistingHomeDirectoryCandidate(for username: String) async -> String?
     func upload(
         localPath: String,
