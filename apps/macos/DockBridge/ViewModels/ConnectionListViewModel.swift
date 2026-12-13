@@ -34,7 +34,9 @@ final class ConnectionListViewModel: ObservableObject {
     /// Session-only form credentials. They are never serialized to a profile
     /// and are cleared after the consuming connect attempt, on disconnect,
     /// when the profile is deleted, and after a successful Keychain save.
-    private var transientCredentials: [UUID: (password: SensitiveString?, passphrase: SensitiveString?)] = [:]
+    private typealias TransientCredentialPair = (password: SensitiveString?, passphrase: SensitiveString?)
+
+    private var transientCredentials: [UUID: TransientCredentialPair] = [:]
 
     private let rsaKeyInspector: @Sendable (
         ConnectionProfile,
@@ -782,7 +784,8 @@ final class ConnectionListViewModel: ObservableObject {
                         profile: profile,
                         connectProfile: connectProfile,
                         allowCredentialPrompt: allowCredentialPrompt,
-                        promptCredential: promptCredential
+                        promptCredential: promptCredential,
+                        transientCredentials: consumedTransientCredentials
                     )
                 }
             } else {
@@ -790,7 +793,8 @@ final class ConnectionListViewModel: ObservableObject {
                     profile: profile,
                     connectProfile: profile,
                     allowCredentialPrompt: allowCredentialPrompt,
-                    promptCredential: promptCredential
+                    promptCredential: promptCredential,
+                    transientCredentials: consumedTransientCredentials
                 )
             }
         } catch {
@@ -800,25 +804,52 @@ final class ConnectionListViewModel: ObservableObject {
         }
     }
 
+    private static func credentialValues(
+        from credentials: TransientCredentialPair,
+        authType: AuthType
+    ) -> (password: String?, passphrase: String?) {
+        (authType == .password ? credentials.password?.text : nil,
+         authType == .privateKey ? credentials.passphrase?.text : nil)
+    }
+
     /// Returns credential snapshots for one connection attempt. Callers must
     /// not retain the returned strings; Swift string copies cannot be zeroized.
     func credentialsForConnection(profile: ConnectionProfile) throws -> (password: String?, passphrase: String?) {
         if let credentials = transientCredentials[profile.id] {
-            return (profile.authType == .password ? credentials.password?.text : nil,
-                    profile.authType == .privateKey ? credentials.passphrase?.text : nil)
+            return Self.credentialValues(from: credentials, authType: profile.authType)
         }
         let account = keychain.keychainAccount(for: profile.id, kind: "profile")
         return (profile.authType == .password ? try keychain.loadPassword(account: account) : nil,
                 profile.authType == .privateKey ? try keychain.loadPassphrase(account: account) : nil)
     }
 
+    private func storedCredentialsForConnection(
+        profile: ConnectionProfile,
+        transientCredentials: TransientCredentialPair?
+    ) async throws -> (password: String?, passphrase: String?) {
+        if let transientCredentials {
+            return Self.credentialValues(from: transientCredentials, authType: profile.authType)
+        }
+        let account = keychain.keychainAccount(for: profile.id, kind: "profile")
+        let keychain = keychain
+        let authType = profile.authType
+        return try await BlockingWork.run(priority: .userInitiated) {
+            (authType == .password ? try keychain.loadPassword(account: account) : nil,
+             authType == .privateKey ? try keychain.loadPassphrase(account: account) : nil)
+        }
+    }
+
     private func performConnect(
         profile: ConnectionProfile,
         connectProfile: ConnectionProfile,
         allowCredentialPrompt: Bool,
-        promptCredential: (kind: CredentialPromptKind, value: SensitiveString)?
+        promptCredential: (kind: CredentialPromptKind, value: SensitiveString)?,
+        transientCredentials: TransientCredentialPair?
     ) async throws {
-        let credentials = try credentialsForConnection(profile: connectProfile)
+        let credentials = try await storedCredentialsForConnection(
+            profile: connectProfile,
+            transientCredentials: transientCredentials
+        )
         var password = credentials.password
         var passphrase = credentials.passphrase
 
@@ -845,6 +876,8 @@ final class ConnectionListViewModel: ObservableObject {
             beginPasswordPrompt(for: profile)
             return
         }
+
+        guard !deletedProfileIDs.contains(profile.id) else { return }
 
         do {
             try await bridge.connect(profile: connectProfile, password: password, passphrase: passphrase)
