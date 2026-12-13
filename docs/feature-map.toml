@@ -328,7 +328,7 @@ verification = ["macos"]
 test_ids = [
   "testRemoteEditChangeUploadsWithReplaceAndReturnsToWatching",
   "testRemoteEditSameSizeAndModificationTimeContentChangeUploads",
-  "testRemoteEditMetadataOnlyTouchDoesNotUploadOrRehashEveryPoll",
+  "testRemoteEditMetadataOnlyTouchDoesNotUpload",
   "testCleanupDeletesCleanLeftoversButPreservesUnsyncedEdits",
 ]
 

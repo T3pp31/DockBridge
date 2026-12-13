@@ -1545,7 +1545,7 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertEqual(viewModel.remoteEditSessions.first?.state, .watching)
     }
 
-    func testRemoteEditMetadataOnlyTouchDoesNotUploadOrRehashEveryPoll() async throws {
+    func testRemoteEditMetadataOnlyTouchDoesNotUpload() async throws {
         let tracked = try await makeTrackedRemoteEditFile(contents: "aaaa")
         try FileManager.default.setAttributes(
             [.modificationDate: Date().addingTimeInterval(60)],
