@@ -448,9 +448,7 @@ final class FileDropAcceptanceTests: XCTestCase {
     }
 
     func testDownloadFolderSelectionPersistsAndSuppressesSecondPrompt() throws {
-        let selectedRoot = URL(fileURLWithPath: "/tmp/dockbridge-selected-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: selectedRoot, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: selectedRoot) }
+        let selectedRoot = URL(fileURLWithPath: "/tmp", isDirectory: true)
         var chooserCalls = 0
         let (viewModel, _, dir) = try makeFakeKickoffViewModel(
             includeDefaultBookmark: false,
@@ -728,7 +726,12 @@ final class FileDropAcceptanceTests: XCTestCase {
             .appendingPathComponent("file-drop-fake-kickoff-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        let bookmarkService = SecurityScopedBookmarkService(startAccess: { _ in true }, stopAccess: { _ in () })
+        let bookmarkService = SecurityScopedBookmarkService(
+            startAccess: { _ in true },
+            stopAccess: { _ in () },
+            createBookmarkData: { url, _ in try JSONEncoder().encode(url) },
+            resolveBookmarkData: { data in (try JSONDecoder().decode(URL.self, from: data), false) }
+        )
         let defaults = UITestHarness.makeUserDefaults()
         let settings = AppSettingsService(defaults: defaults, bookmarkService: bookmarkService)
         if includeDefaultBookmark {
