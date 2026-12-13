@@ -71,6 +71,7 @@ runs:
           DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS=TestSupport/DockBridgeTest.entitlements
 
     - name: Test macOS app
+      id: test
       shell: bash
       working-directory: apps/macos
       env:
@@ -94,13 +95,13 @@ runs:
       # on a fresh testmanagerd) from a genuine test failure (fail fast,
       # never retried), preserving CI pass/fail semantics.
       #
-      # Retry decision sources, in order of trust:
-      #   1. .xcresult (written to disk by xcodebuild, immune to stdio
-      #      buffering): if it contains any failed test, the failure is real
-      #      and must never be retried. This is the authoritative check.
-      #   2. Log grep (TEST EXECUTE FAILED / 'failed on ') as a fallback for
-      #      the case where the watchdog SIGALRM-killed xcodebuild before the
-      #      .xcresult was finalized (missing/corrupt bundle).
+      # Retry decision evidence:
+      #   - A readable .xcresult (written to disk by xcodebuild, immune to
+      #     stdio buffering) must confirm zero failed tests before a watchdog
+      #     kill may be retried. Missing/corrupt bundles are inconclusive and
+      #     fail without retry.
+      #   - Log failure lines remain decisive when present, but their absence
+      #     is never retry evidence because SIGALRM can discard buffered lines.
       # E2E/verify tests that are skipped (XCTSkip) never appear as failures,
       # so a zero-failure .xcresult is safe to treat as "no real failure".
       # Per-test allowance: -default-test-execution-time-allowance 300 gives
@@ -149,30 +150,37 @@ runs:
             DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS=TestSupport/DockBridgeTest.entitlements 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
           echo "::endgroup::"
           if [ "$rc" -eq 0 ]; then
+            echo "xcresult=${xcresult}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # Authoritative check: count failed tests in the .xcresult. If the
-          # bundle is missing/corrupt (watchdog killed xcodebuild mid-write)
-          # treat it as inconclusive and fall through to the log grep.
+          # Authoritative retry evidence: a readable .xcresult with zero failed
+          # tests. A missing/corrupt bundle is inconclusive, so it must not be
+          # retried using only log output that may have been lost with the kill.
           xcresult_failed=""
+          xcresult_readable=false
           if [ -d "$xcresult" ]; then
-            if xcresult_failed=$(
-              xcrun xcresulttool get test-results summary --path "$xcresult" --format json 2>/dev/null \
-                | jq -r '.failedTests // empty' 2>/dev/null
-            ) && [ -n "$xcresult_failed" ] && [ "$xcresult_failed" -gt 0 ]; then
-              echo "::error::xcodebuild reported ${xcresult_failed} failed test(s) in the result bundle; failing without retry"
-              exit "$rc"
+            xcresult_json=$(xcrun xcresulttool get test-results summary --path "$xcresult" --format json 2>/dev/null) || xcresult_json=""
+            if [ -n "$xcresult_json" ]; then
+              xcresult_failed=$(printf '%s' "$xcresult_json" | jq -r '.failedTests // empty' 2>/dev/null) || xcresult_failed=""
+              if [[ "$xcresult_failed" =~ ^[0-9]+$ ]]; then
+                xcresult_readable=true
+              fi
             fi
           fi
-          # Fallback: the log footer/assertion lines. Any match means a real
-          # failure that must not be hidden by a retry.
+          if [ "$xcresult_readable" = true ] && [ "$xcresult_failed" -gt 0 ]; then
+            echo "::error::xcodebuild reported ${xcresult_failed} failed test(s) in the result bundle; failing without retry"
+            exit "$rc"
+          fi
+          # Failure lines are still decisive when present, but absence is not
+          # sufficient retry evidence because SIGALRM can discard buffered lines.
           if grep -q "TEST EXECUTE FAILED" "$log" || grep -q "failed on '" "$log"; then
             exit "$rc"
           fi
           # Retry only an explicit watchdog kill (perl alarm => SIGALRM =>
-          # exit 142). Any other nonzero exit (xcodebuild usage/destination
-          # errors, crash) is deterministic and must fail fast.
-          if [ "$rc" -eq 142 ] && [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
+          # exit 142) when the result bundle independently confirms that no
+          # failure was recorded. Any other nonzero exit (xcodebuild usage /
+          # destination errors, crash) is deterministic and must fail fast.
+          if [ "$rc" -eq 142 ] && [ "$xcresult_readable" = true ] && [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
             echo "::warning::xcodebuild test stalled (exit ${rc}); retrying once"
             # Kill leftover xcodebuild in this step's process group (the run
             # shell, perl -> exec xcodebuild, and its test subprocesses share
@@ -203,22 +211,15 @@ runs:
       if: success()
       shell: bash
       env:
-        XCODEBUILD_TEST_ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
+        XCODEBUILD_TEST_XCRESULT: ${{ steps.test.outputs.xcresult }}
       run: |
         set -u
-        latest_xcresult=""
-        latest_attempt=0
-        for xcresult in "$XCODEBUILD_TEST_ARTIFACT_PREFIX"-*.xcresult; do
-          [ -d "$xcresult" ] || continue
-          attempt_path="${xcresult%.xcresult}"
-          attempt="${attempt_path##*-}"
-          if [ "$attempt" -gt "$latest_attempt" ]; then
-            latest_attempt="$attempt"
-            latest_xcresult="$xcresult"
-          fi
-        done
-        if [ -z "$latest_xcresult" ]; then
-          echo "::error::No .xcresult bundle found for ${XCODEBUILD_TEST_ARTIFACT_PREFIX}-*.xcresult"
+        if [ -z "$XCODEBUILD_TEST_XCRESULT" ]; then
+          echo "::error::Test step did not report its successful .xcresult bundle"
           exit 1
         fi
-        python3 scripts/verify-macos-test-results.py --xcresult "$latest_xcresult"
+        if [ ! -d "$XCODEBUILD_TEST_XCRESULT" ]; then
+          echo "::error::Reported .xcresult bundle not found: ${XCODEBUILD_TEST_XCRESULT}"
+          exit 1
+        fi
+        python3 scripts/verify-macos-test-results.py --xcresult "$XCODEBUILD_TEST_XCRESULT"

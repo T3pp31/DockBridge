@@ -95,6 +95,17 @@ class ReleaseGatingTests(unittest.TestCase):
             with self.subTest(step=name):
                 self.assertTrue(step(self.diag_action, name, indent="    "))
 
+        # Issues #1554/#264: the successful attempt is passed explicitly to
+        # verification, while retrying a watchdog kill requires a readable
+        # zero-failure result bundle rather than absence of log failure lines.
+        test_step = step(self.action, "Test macOS app", indent="    ")
+        verify_step = step(self.action, "Verify macOS test result counts", indent="    ")
+        self.assertIn("id: test", test_step)
+        self.assertIn('echo "xcresult=${xcresult}" >> "$GITHUB_OUTPUT"', test_step)
+        self.assertIn('if [ "$rc" -eq 142 ] && [ "$xcresult_readable" = true ]', test_step)
+        self.assertIn("steps.test.outputs.xcresult", verify_step)
+        self.assertNotIn('for xcresult in "$XCODEBUILD_TEST_ARTIFACT_PREFIX"-*.xcresult', verify_step)
+
         # Issue #1466: the producer/consumer artifact path is an explicit
         # workflow-level contract instead of a hidden /tmp naming convention.
         self.assertIn("artifact_prefix:", self.action)

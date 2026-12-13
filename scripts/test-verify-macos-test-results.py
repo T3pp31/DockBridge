@@ -335,7 +335,8 @@ fi
         )
         self.assertIsNotNone(match, "Verify macOS test result counts step not found")
         self.assertIn("python3 scripts/verify-macos-test-results.py --xcresult", match.group(1))
-        self.assertIn("XCODEBUILD_TEST_ARTIFACT_PREFIX", match.group(1))
+        self.assertIn("XCODEBUILD_TEST_XCRESULT", match.group(1))
+        self.assertIn("steps.test.outputs.xcresult", match.group(1))
 
 
 if __name__ == "__main__":

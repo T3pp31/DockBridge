@@ -18,7 +18,10 @@ TEST = "Test macOS app"
 # xcodebuild, and the watchdog's exec boundary, not the workflow's control flow.
 STUBS = r'''
 pgrep() { return 1; }
+sleep() { return 0; }
 xcodebuild() { "$MOCK_PYTHON" "$MOCK_XCODEBUILD" "$@"; }
+xcrun() { printf '%s' "$XCRESULT_SUMMARY_JSON"; }
+jq() { "$MOCK_PYTHON" -c 'import json,sys; print(json.load(sys.stdin).get("failedTests", ""))'; }
 perl() {
     [[ "$1" == -e && "$3" == -- ]] || return 90
     shift 3
@@ -95,11 +98,15 @@ import os
 import sys
 with open(os.environ["CALLS"], "a") as calls:
     calls.write(json.dumps(sys.argv[1:]) + "\\n")
+if "-resultBundlePath" in sys.argv and os.environ.get("CREATE_XCRESULT", "1") == "1":
+    os.makedirs(sys.argv[sys.argv.index("-resultBundlePath") + 1], exist_ok=True)
 sys.exit(int(os.environ["XCODEBUILD_EXIT"]))
 ''')
 
-    def run_step(self, name, overrides=None, status=0):
+    def run_step(self, name, overrides=None, status=0, env_overrides=None):
         self.calls.unlink(missing_ok=True)
+        output_file = self.directory / "github-output"
+        output_file.unlink(missing_ok=True)
         run, block = self.steps[name]
         input_values = {
             "XCODEBUILD_TEST_ARTIFACT_PREFIX": str(self.directory / "xcodebuild-test-attempt"),
@@ -113,12 +120,16 @@ sys.exit(int(os.environ["XCODEBUILD_EXIT"]))
             env={"PATH": os.defpath,
                  "MOCK_PYTHON": sys.executable, "MOCK_XCODEBUILD": str(self.mock),
                  "CALLS": str(self.calls), "XCODEBUILD_EXIT": str(status),
+                 "GITHUB_OUTPUT": str(output_file),
+                 "XCRESULT_SUMMARY_JSON": '{"failedTests": 0}',
+                 **(env_overrides or {}),
                  **step_env},
-            cwd=self.directory, capture_output=True, text=True, timeout=5,
+            cwd=self.directory, capture_output=True, text=True, timeout=10,
         )
         calls = ([json.loads(line) for line in self.calls.read_text().splitlines()]
                  if self.calls.exists() else [])
-        return result, calls
+        output = output_file.read_text() if output_file.exists() else ""
+        return result, calls, output
 
     def expected_args(self, name, values):
         args = [
@@ -143,7 +154,7 @@ sys.exit(int(os.environ["XCODEBUILD_EXIT"]))
                           if key.startswith("XCODEBUILD_")}, DEFAULTS)
         for name in (BUILD, TEST):
             with self.subTest(step=name):
-                result, calls = self.run_step(name)
+                result, calls, _ = self.run_step(name)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(calls, [self.expected_args(name, DEFAULTS)])
 
@@ -159,16 +170,55 @@ sys.exit(int(os.environ["XCODEBUILD_EXIT"]))
         }
         for name in (BUILD, TEST):
             with self.subTest(step=name):
-                result, calls = self.run_step(name, overrides=values)
+                result, calls, _ = self.run_step(name, overrides=values)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(calls, [self.expected_args(name, values)])
 
     def test_xcodebuild_failure_is_not_hidden_or_retried(self):
         for name in (BUILD, TEST):
             with self.subTest(step=name):
-                result, calls = self.run_step(name, status=65)
+                result, calls, _ = self.run_step(name, status=65)
                 self.assertEqual(result.returncode, 65, result.stdout + result.stderr)
                 self.assertEqual(calls, [self.expected_args(name, DEFAULTS)])
+
+    def test_successful_test_step_reports_exact_xcresult_output(self):
+        result, calls, output = self.run_step(TEST)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(
+            output,
+            f"xcresult={self.directory / 'xcodebuild-test-attempt-1.xcresult'}\n",
+        )
+
+    def test_watchdog_kill_is_not_retried_without_readable_result_bundle(self):
+        for overrides in (
+            {"XCRESULT_SUMMARY_JSON": "not-json"},
+            {"CREATE_XCRESULT": "0"},
+        ):
+            with self.subTest(overrides=overrides):
+                result, calls, _ = self.run_step(
+                    TEST,
+                    status=142,
+                    env_overrides=overrides,
+                )
+
+                self.assertEqual(result.returncode, 142, result.stdout + result.stderr)
+                self.assertEqual(len(calls), 1)
+                self.assertNotIn("retrying once", result.stdout)
+
+    def test_watchdog_kill_retries_only_zero_failure_result_bundle(self):
+        for failed_tests, expected_calls, retry_expected in ((1, 1, False), (0, 2, True)):
+            with self.subTest(failed_tests=failed_tests):
+                result, calls, _ = self.run_step(
+                    TEST,
+                    status=142,
+                    env_overrides={"XCRESULT_SUMMARY_JSON": f'{{"failedTests": {failed_tests}}}'},
+                )
+
+                self.assertEqual(result.returncode, 142, result.stdout + result.stderr)
+                self.assertEqual(len(calls), expected_calls)
+                self.assertEqual("retrying once" in result.stdout, retry_expected)
 
 
 if __name__ == "__main__":
