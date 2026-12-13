@@ -184,11 +184,12 @@ runs:
             echo "::warning::xcodebuild test stalled (exit ${rc}); retrying once"
             # Kill leftover xcodebuild in this step's process group (the run
             # shell, perl -> exec xcodebuild, and its test subprocesses share
-            # one PGID). Other jobs/workflows on a shared runner are in other
-            # process groups, so `-g <pgid>` cannot reach them (issue #267).
+            # one PGID). Match the executable exactly: a full-command pattern
+            # also matches the shell carrying this script and kills the step.
+            # Other process groups cannot be reached through `-g <pgid>` (#267).
             our_pgid=$(ps -o pgid= -p $$ | tr -d ' ')
             if [ -n "$our_pgid" ]; then
-              pkill -g "$our_pgid" -f 'xcodebuild.*test-without-building' 2>/dev/null || true
+              pkill -g "$our_pgid" -x xcodebuild 2>/dev/null || true
             fi
             # TEST_HOST lives outside our_pgid. Kill only DockBridge PIDs that
             # appeared after this step started so the retry is a fresh host.
