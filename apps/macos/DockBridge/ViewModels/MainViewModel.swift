@@ -354,6 +354,8 @@ final class MainViewModel: ObservableObject {
     private let pathBookmarkService: PathBookmarkService
     private let trashLocalItemOperation: @Sendable (URL) throws -> Void
     private let localItemsLoader: LocalItemsLoader
+    private let downloadDirectoryChooser: () -> URL?
+    private let isSandboxed: Bool
     private var localInfoLoadGeneration = 0
     private var defaultLocalAccessURL: URL?
     private var lastAppliedDefaultLocalPath: String
@@ -391,7 +393,9 @@ final class MainViewModel: ObservableObject {
         openFileOperation: @escaping (URL) -> Bool = { SystemWorkspaceService.open($0) },
         localItemsLoader: @escaping LocalItemsLoader = { directory, includesHiddenFiles in
             try LocalFileItem.list(directory: directory, showHiddenFiles: includesHiddenFiles)
-        }
+        },
+        downloadDirectoryChooser: (() -> URL?)? = nil,
+        isSandboxed: Bool? = nil
     ) {
         self.settings = settings
         self.bookmarkService = bookmarkService
@@ -404,6 +408,20 @@ final class MainViewModel: ObservableObject {
         self.transferQueue = transferQueue
         self.trashLocalItemOperation = trashLocalItemOperation
         self.localItemsLoader = localItemsLoader
+        self.downloadDirectoryChooser = downloadDirectoryChooser ?? {
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.canCreateDirectories = true
+            panel.prompt = String(localized: "Choose Download Folder")
+            panel.message = String(
+                localized: "Choose a folder outside the app container. macOS requires this permission so downloaded files can be opened."
+            )
+            guard panel.runModal() == .OK else { return nil }
+            return panel.url
+        }
+        self.isSandboxed = isSandboxed ?? Self.isRunningInSandbox()
         let editTempRoot = remoteEditTempRoot
             ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
                 .appendingPathComponent(Self.remoteOpenTempFolderName, isDirectory: true)
@@ -1105,9 +1123,12 @@ final class MainViewModel: ObservableObject {
     }
 
     /// Returns a download destination covered by a user-selected security scope.
+    /// When no active scope exists, the selected folder also becomes the default
+    /// local folder so macOS can restore its access on later launches.
     /// macOS hard-quarantines container-local downloads; user-selected scopes
     /// allow downloads to be written without that provenance marker.
     func userAccessibleDownloadDestination(proposedDestination: URL) -> URL? {
+        guard isSandboxed else { return proposedDestination }
         if let accessRoot = defaultLocalAccessURL,
            Self.isURL(proposedDestination, sameOrInside: accessRoot) {
             return proposedDestination
@@ -1116,16 +1137,7 @@ final class MainViewModel: ObservableObject {
     }
 
     private func chooseUserAccessibleDownloadDestination(proposedDestination: URL) -> URL? {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = true
-        panel.prompt = String(localized: "Choose Download Folder")
-        panel.message = String(
-            localized: "Choose a folder outside the app container. macOS requires this permission so downloaded files can be opened."
-        )
-        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        guard let url = downloadDirectoryChooser() else { return nil }
 
         let containerHome = DefaultLocalPathResolver.containerHomeURL()
         guard !Self.isURL(url, sameOrInside: containerHome) else {
@@ -1146,16 +1158,36 @@ final class MainViewModel: ObservableObject {
             return nil
         }
 
-        if Self.isURL(proposedDestination, sameOrInside: url) {
+        return Self.resolvedUserAccessibleDownloadDestination(
+            proposedDestination: proposedDestination,
+            selectedRoot: url,
+            containerHome: containerHome
+        )
+    }
+
+    static func resolvedUserAccessibleDownloadDestination(
+        proposedDestination: URL,
+        selectedRoot: URL,
+        containerHome: URL
+    ) -> URL {
+        if !isURL(proposedDestination, sameOrInside: containerHome),
+           isURL(proposedDestination, sameOrInside: selectedRoot) {
             return proposedDestination
         }
-        return url
+        return selectedRoot
+    }
+
+    static func isRunningInSandbox(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        environment["APP_SANDBOX_CONTAINER_ID"] != nil
     }
 
     static func isURL(_ url: URL, sameOrInside root: URL) -> Bool {
         let path = url.resolvingSymlinksInPath().standardizedFileURL.path
         let rootPath = root.resolvingSymlinksInPath().standardizedFileURL.path
-        return path == rootPath || path.hasPrefix(rootPath + "/")
+        let childPrefix = rootPath == "/" ? "/" : rootPath + "/"
+        return path == rootPath || path.hasPrefix(childPrefix)
     }
 
     @discardableResult
