@@ -98,9 +98,8 @@ runs:
       # Retry decision evidence:
       #   - A readable .xcresult (written to disk by xcodebuild, immune to
       #     stdio buffering) must confirm zero failed tests before a watchdog
-      #     kill may be retried. A missing/corrupt bundle is retry evidence only
-      #     when the log proves the kill happened before "Testing started";
-      #     after tests start it is inconclusive and fails without retry.
+      #     kill may be retried. Missing/corrupt bundles are inconclusive and
+      #     fail without retry because stdio cannot prove whether tests started.
       #   - Log failure lines remain decisive when present, but their absence
       #     is never retry evidence because SIGALRM can discard buffered lines.
       # E2E/verify tests that are skipped (XCTSkip) never appear as failures,
@@ -157,9 +156,9 @@ runs:
             fi
             exit 0
           fi
-          # Authoritative retry evidence after tests start: a readable .xcresult
-          # with zero failed tests. A missing/corrupt bundle is inconclusive then;
-          # before "Testing started" no test failure can have occurred yet.
+          # Authoritative retry evidence: a readable .xcresult with zero failed
+          # tests. A missing/corrupt bundle is inconclusive and must not be
+          # retried using stdio that SIGALRM may have discarded before a flush.
           xcresult_failed=""
           xcresult_expected_failures=""
           xcresult_readable=false
@@ -183,16 +182,14 @@ runs:
             exit "$rc"
           fi
           # Retry only an explicit watchdog kill (perl alarm => SIGALRM =>
-          # exit 142) when the result bundle confirms that no failure was
-          # recorded, or when a pre-start stall means no test had run. Any other
-          # nonzero exit (usage / destination errors, crash) is deterministic.
+          # exit 142) when the result bundle independently confirms that no
+          # failure was recorded. Any other nonzero exit (xcodebuild usage /
+          # destination errors, crash) is deterministic and must fail fast.
           retryable_stall=false
-          if [ "$rc" -eq 142 ] && [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
-            if [ "$xcresult_readable" = true ] && [ "$xcresult_failed" -eq 0 ] && [ "$xcresult_expected_failures" -eq 0 ]; then
-              retryable_stall=true
-            elif [ "$xcresult_readable" = false ] && ! grep -q "Testing started" "$log"; then
-              retryable_stall=true
-            fi
+          if [ "$rc" -eq 142 ] && [ "$attempt" -lt "$MAX_ATTEMPTS" ] &&
+            [ "$xcresult_readable" = true ] && [ "$xcresult_failed" -eq 0 ] &&
+            [ "$xcresult_expected_failures" -eq 0 ]; then
+            retryable_stall=true
           fi
           if [ "$retryable_stall" = true ]; then
             echo "::warning::xcodebuild test stalled (exit ${rc}); retrying once"

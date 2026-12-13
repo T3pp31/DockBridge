@@ -216,37 +216,22 @@ sys.exit(status)
             f"xcresult={self.directory / 'xcodebuild-test-attempt-1.xcresult'}\n",
         )
 
-    def test_watchdog_kill_after_tests_started_is_not_retried_without_readable_result_bundle(self):
+    def test_watchdog_kill_is_not_retried_without_readable_result_bundle(self):
         for overrides in (
             {"XCRESULT_SUMMARY_JSON": "not-json"},
             {"CREATE_XCRESULT": "0"},
         ):
-            with self.subTest(overrides=overrides):
-                result, calls, _ = self.run_step(
-                    TEST,
-                    status=142,
-                    env_overrides={**overrides, "XCODEBUILD_STDOUT": "Testing started"},
-                )
+            for stdout in ("", "Testing started"):
+                with self.subTest(overrides=overrides, stdout=stdout):
+                    result, calls, _ = self.run_step(
+                        TEST,
+                        status=142,
+                        env_overrides={**overrides, "XCODEBUILD_STDOUT": stdout},
+                    )
 
-                self.assertEqual(result.returncode, 142, result.stdout + result.stderr)
-                self.assertEqual(len(calls), 1)
-                self.assertNotIn("retrying once", result.stdout)
-
-    def test_watchdog_kill_before_tests_started_is_retried_without_readable_result_bundle(self):
-        for overrides in (
-            {"XCRESULT_SUMMARY_JSON": "not-json"},
-            {"CREATE_XCRESULT": "0"},
-        ):
-            with self.subTest(overrides=overrides):
-                result, calls, _ = self.run_step(
-                    TEST,
-                    status=142,
-                    env_overrides=overrides,
-                )
-
-                self.assertEqual(result.returncode, 142, result.stdout + result.stderr)
-                self.assertEqual(len(calls), 2)
-                self.assertIn("retrying once", result.stdout)
+                    self.assertEqual(result.returncode, 142, result.stdout + result.stderr)
+                    self.assertEqual(len(calls), 1)
+                    self.assertNotIn("retrying once", result.stdout)
 
     def test_watchdog_kill_retries_only_zero_failure_result_bundle(self):
         cases = [

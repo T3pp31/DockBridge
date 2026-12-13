@@ -10,8 +10,8 @@
 
 1. perl の `alarm` によるウォッチドック（420 秒）が xcodebuild を包む
 2. テスト単位のタイムアウト（`-default-test-execution-time-allowance`）で個別テストの暴走を防ぐ
-3. exit 142（SIGALRM = ウォッチドック発火）で、読み取り可能な `.xcresult` が `failedTests == 0` かつ `expectedFailures == 0` を示す場合、または `.xcresult` が読めないもののログ上まだ `Testing started` 前だった場合に、テスト全体がハングしたとみなし **1 回だけリトライ**する
-4. テスト失敗（`.xcresult` の失敗数、またはログの `TEST EXECUTE FAILED` / `failed on '`）はリトライせず即失敗にする。テスト開始後に `.xcresult` が欠損・破損している場合も、ログに失敗行がないことだけではリトライしない
+3. exit 142（SIGALRM = ウォッチドック発火）かつ、読み取り可能な `.xcresult` が `failedTests == 0` かつ `expectedFailures == 0` を示す場合のみ、テスト全体がハングしたとみなし **1 回だけリトライ**する
+4. テスト失敗（`.xcresult` の失敗数、またはログの `TEST EXECUTE FAILED` / `failed on '`）はリトライせず即失敗にする。`.xcresult` が欠損・破損している場合も、ログに失敗行や `Testing started` がないことだけではリトライしない
 
 ### パラメータ一覧
 
@@ -45,7 +45,7 @@
 |---|---|---|
 | 個別テストが遅く 300 秒超過 | `failed on ... (300.000 seconds)` | 実テスト失敗として即失敗（リトライしない） |
 | テストが assert 失敗 | `.xcresult` の `failedTests` / `TEST EXECUTE FAILED` / `failed on '` | 実テスト失敗として即失敗（リトライしない） |
-| テスト全体が無反応（testmanagerd スタール等） | ウォッチドック 420 秒 → exit 142 + 失敗 0 件の `.xcresult`、または `Testing started` 前の kill | ハングとみなし 1 回リトライ |
+| テスト全体が無反応（testmanagerd スタール等） | ウォッチドック 420 秒 → exit 142 + 失敗 0 件の読み取り可能な `.xcresult` | ハングとみなし 1 回リトライ |
 | xcodebuild 自体がクラッシュ / 引数エラー | exit 142 以外の異常終了 | 決定的失敗として即失敗（リトライしない） |
 
 テスト単位のタイムアウト（300 秒）とウォッチドック（420 秒）の起算点は異なります。順序保証が成立するのは、テストがラン開始から 120 秒以内に開始した場合です。120 秒を超えて開始したテストでは、300 秒の許容時間が切れる前に 420 秒のウォッチドックが先に発火し、そのテストは実テスト失敗ではなく環境ハングとしてリトライ対象になります。この境界条件を前提に、実装バグ由来の失敗と環境由来のハングを区別してください。
@@ -74,12 +74,13 @@ UI テストの起動引数は次の副作用を遮断します。
 
 ## リトライ判定
 
-ウォッチドック（exit 142）による kill のうち、読み取り可能な `.xcresult` が `failedTests == 0` かつ `expectedFailures == 0` を示す場合がリトライ対象です。`.xcresult` が欠損・破損で読めない場合は、ログに `Testing started` がまだ無い（＝どのテストも開始されていない）ときだけリトライ対象にします。実テスト失敗はリトライせず即失敗にします。判定ルールは次のとおりです。
+ウォッチドック（exit 142）による kill のうち、読み取り可能な `.xcresult` が `failedTests == 0` かつ `expectedFailures == 0` を示す場合だけがリトライ対象です。実テスト失敗はリトライせず即失敗にします。判定ルールは次のとおりです。
 
 1. `.xcresult` の `failedTests` または `expectedFailures`（ディスク書き込み、stdio バッファに非依存）が 1 件以上なら即失敗
 2. ログ grep（`TEST EXECUTE FAILED` / `failed on '`）に一致があれば即失敗
-3. テスト開始後に `.xcresult` が欠損・破損で 0 件を確認できない場合は、ログに失敗行がなくてもリトライしない
-4. `.xcresult` が読めなくても `Testing started` 前なら、まだ実テスト失敗が存在し得ないためリトライする
+3. `.xcresult` が欠損・破損で 0 件を確認できない場合は、ログに失敗行や `Testing started` がなくてもリトライしない
+
+`Testing started` が無いことはテスト未開始の証明になりません。pipe 経由の stdio は SIGALRM で flush 前の出力を失う可能性があり、実行済みテストを未開始と誤認すると初回の実テスト失敗をリトライ成功で隠蔽し得るためです。この fail-close 側の選択により、kill 時に `.xcresult` が未 finalize だった環境スタールではリトライできず即失敗することがあります。
 
 これは、ランナー側スタール（actions/runner-images#13096 系統）が flaky で再実行により成功しやすい一方、実装バグ由来の失敗をリトライ成功で隠蔽してはならない、という方針に基づきます。
 
