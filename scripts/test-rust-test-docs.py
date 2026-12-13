@@ -27,8 +27,8 @@ class RustTestDocsTests(unittest.TestCase):
     def ci_test_commands(self):
         # CI runs the same inline command on macOS. Fail rather than silently
         # passing if the step is removed or changes to a different form.
-        commands = re.findall(r"^\s+run: (cargo test [^\n]+)$", self.workflow, re.MULTILINE)
-        self.assertTrue(commands, "Expected inline CI cargo test commands")
+        commands = re.findall(r"^\s+run: (cargo test --workspace[^\n]+)$", self.workflow, re.MULTILINE)
+        self.assertTrue(commands, "Expected inline CI workspace cargo test commands")
         self.assertEqual(
             set(commands), {commands[0]},
             "CI must use the same cargo test command on every runner",

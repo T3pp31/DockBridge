@@ -170,7 +170,8 @@ class ReleaseGatingTests(unittest.TestCase):
         for step_name in (
             "Install Rust toolchain",
             "Verify quick Rust checks",
-            "Test vendored SFTP crate and hardened CLI feature",
+            "Test vendored SFTP crate",
+            "Test hardened CLI feature",
         ):
             with self.subTest(step=step_name):
                 self.assertEqual(step(self.release["test"], step_name), step(self.ci["rust"], step_name))

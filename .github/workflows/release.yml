@@ -74,10 +74,11 @@ jobs:
       - name: Verify quick Rust checks
         run: cargo xtask verify quick
 
-      - name: Test vendored SFTP crate and hardened CLI feature
-        run: |
-          cargo test -p bssh-russh-sftp --lib
-          cargo test -p dockbridge-cli --features disable-cli-password
+      - name: Test vendored SFTP crate
+        run: cargo test -p bssh-russh-sftp --lib
+
+      - name: Test hardened CLI feature
+        run: cargo test -p dockbridge-cli --features disable-cli-password
 
       - name: Build Rust static library
         run: ./scripts/build-rust.sh "" debug
