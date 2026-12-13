@@ -1015,6 +1015,150 @@ func testSaveKeepsExistingPasswordWhenPasswordNil() throws {
         await localViewModel.disconnect()
     }
 
+    func testConnectLoadsSavedKeychainPassphraseOffMainThread() async throws {
+        let recordingKeychain = MainThreadRecordingProfileCredentials(backing: keychain)
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(402),
+            initialDirectoryResult: .success("/home/user")
+        )
+        let localViewModel = try makeViewModelWithMockClient(
+            mockClient,
+            credentialStore: recordingKeychain
+        )
+        let profile = try makePrivateKeyProfile()
+        localViewModel.save(profile, password: nil, passphrase: nil)
+        try keychain.savePassphrase(
+            "stored-passphrase",
+            account: keychain.keychainAccount(for: profile.id, kind: "profile")
+        )
+
+        await localViewModel.connect(profile: profile)
+
+        XCTAssertTrue(localViewModel.isConnected)
+        XCTAssertFalse(recordingKeychain.passphraseLoadMainThreadFlags.isEmpty)
+        XCTAssertTrue(recordingKeychain.passphraseLoadMainThreadFlags.allSatisfy { !$0 })
+        let recordedProfile = try XCTUnwrap(mockClient.connectProfiles.first)
+        guard case .privateKey(_, let recordedPassphrase) = recordedProfile.authType else {
+            XCTFail("Expected private-key authentication, got: \(recordedProfile.authType)")
+            return
+        }
+        XCTAssertEqual(recordedPassphrase, "stored-passphrase")
+        await localViewModel.disconnect()
+    }
+
+    func testConnectReportsKeychainPasswordReadFailure() async throws {
+        let failingKeychain = FailingProfileCredentials(
+            backing: keychain,
+            failingOperation: .loadPassword
+        )
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(403),
+            initialDirectoryResult: .success("/home/user")
+        )
+        let localViewModel = try makeViewModelWithMockClient(
+            mockClient,
+            credentialStore: failingKeychain
+        )
+        let profile = ConnectionProfile(
+            name: "ReadFailure",
+            host: "read-failure.example.com",
+            username: "user",
+            authType: .password
+        )
+        localViewModel.save(profile, password: nil, passphrase: nil)
+
+        await localViewModel.connect(profile: profile)
+
+        XCTAssertNotNil(localViewModel.errorMessage)
+        XCTAssertNil(localViewModel.pendingCredentialPrompt)
+        XCTAssertEqual(mockClient.connectCallCount, 0)
+    }
+
+    func testConnectUsesCredentialSnapshotWhenSessionCredentialChangesDuringKeychainRead() async throws {
+        let blockingKeychain = BlockingPasswordLoadProfileCredentials(backing: keychain)
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(404),
+            initialDirectoryResult: .success("/home/user")
+        )
+        let localViewModel = try makeViewModelWithMockClient(
+            mockClient,
+            credentialStore: blockingKeychain
+        )
+        let profile = ConnectionProfile(
+            name: "CredentialSnapshot",
+            host: "snapshot.example.com",
+            username: "user",
+            authType: .password
+        )
+        localViewModel.save(profile, password: nil, passphrase: nil)
+        try keychain.savePassword(
+            "stored-password",
+            account: keychain.keychainAccount(for: profile.id, kind: "profile")
+        )
+
+        let connectTask = Task {
+            await localViewModel.connect(profile: profile)
+        }
+        let keychainLoadStarted = await waitForSignal(blockingKeychain.loadStarted)
+        XCTAssertTrue(keychainLoadStarted)
+        localViewModel.save(profile, password: "new-session-password", passphrase: nil, saveSecrets: false)
+        blockingKeychain.releaseLoad.signal()
+        await connectTask.value
+
+        XCTAssertTrue(localViewModel.isConnected)
+        let recordedProfile = try XCTUnwrap(mockClient.connectProfiles.first)
+        guard case .password(let recordedPassword) = recordedProfile.authType else {
+            XCTFail("Expected password authentication, got: \(recordedProfile.authType)")
+            return
+        }
+        XCTAssertEqual(recordedPassword, "stored-password")
+        XCTAssertEqual(
+            try localViewModel.credentialsForConnection(profile: profile).password,
+            "new-session-password"
+        )
+        await localViewModel.disconnect()
+    }
+
+    func testDeleteDuringKeychainCredentialReadWaitsForInFlightConnect() async throws {
+        let blockingKeychain = BlockingPasswordLoadProfileCredentials(backing: keychain)
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(405),
+            initialDirectoryResult: .success("/home/user")
+        )
+        let localViewModel = try makeViewModelWithMockClient(
+            mockClient,
+            credentialStore: blockingKeychain
+        )
+        let profile = ConnectionProfile(
+            name: "DeleteRace",
+            host: "delete-race.example.com",
+            username: "user",
+            authType: .password
+        )
+        localViewModel.save(profile, password: nil, passphrase: nil)
+        try keychain.savePassword(
+            "stored-password",
+            account: keychain.keychainAccount(for: profile.id, kind: "profile")
+        )
+
+        let connectTask = Task {
+            await localViewModel.connect(profile: profile)
+        }
+        let keychainLoadStarted = await waitForSignal(blockingKeychain.loadStarted)
+        XCTAssertTrue(keychainLoadStarted)
+
+        XCTAssertFalse(localViewModel.canDeleteProfile(profile))
+        localViewModel.delete(profile: profile)
+        XCTAssertEqual(localViewModel.profiles, [profile])
+
+        blockingKeychain.releaseLoad.signal()
+        await connectTask.value
+
+        XCTAssertTrue(localViewModel.isConnected)
+        XCTAssertEqual(localViewModel.profiles.map(\.id), [profile.id])
+        await localViewModel.disconnect()
+    }
+
     func testConnectPromptsForPasswordWhenKeychainEmpty() async {
         let profile = ConnectionProfile(
             name: "Test",
@@ -2422,17 +2566,50 @@ func testSaveKeepsExistingPasswordWhenPasswordNil() throws {
 }
 
 
-/// Records whether credential reads happen on the main thread while delegating
-/// to the isolated test Keychain.
-private final class MainThreadRecordingProfileCredentials: ProfileCredentialStoring, @unchecked Sendable {
-    private let backing: KeychainService
-    private let lock = NSLock()
-    private var passwordLoadFlags: [Bool] = []
-    private var passphraseLoadFlags: [Bool] = []
+/// Forwards credential operations to the isolated test Keychain so focused
+/// decorators only override the operations they observe or control.
+private class ForwardingProfileCredentials: ProfileCredentialStoring, @unchecked Sendable {
+    let backing: KeychainService
 
     init(backing: KeychainService) {
         self.backing = backing
     }
+
+    func keychainAccount(for profileID: UUID, kind: String) -> String {
+        backing.keychainAccount(for: profileID, kind: kind)
+    }
+
+    func savePassword(_ password: String, account: String) throws {
+        try backing.savePassword(password, account: account)
+    }
+
+    func loadPassword(account: String) throws -> String? {
+        try backing.loadPassword(account: account)
+    }
+
+    func deletePassword(account: String) throws {
+        try backing.deletePassword(account: account)
+    }
+
+    func savePassphrase(_ passphrase: String, account: String) throws {
+        try backing.savePassphrase(passphrase, account: account)
+    }
+
+    func loadPassphrase(account: String) throws -> String? {
+        try backing.loadPassphrase(account: account)
+    }
+
+    func deletePassphrase(account: String) throws {
+        try backing.deletePassphrase(account: account)
+    }
+}
+
+/// Records whether credential reads happen on the main thread while delegating
+/// to the isolated test Keychain.
+private final class MainThreadRecordingProfileCredentials: ForwardingProfileCredentials {
+    private let lock = NSLock()
+    private var passwordLoadFlags: [Bool] = []
+    private var passphraseLoadFlags: [Bool] = []
 
     var passwordLoadMainThreadFlags: [Bool] {
         lock.withLock { passwordLoadFlags }
@@ -2442,83 +2619,61 @@ private final class MainThreadRecordingProfileCredentials: ProfileCredentialStor
         lock.withLock { passphraseLoadFlags }
     }
 
-    func keychainAccount(for profileID: UUID, kind: String) -> String {
-        backing.keychainAccount(for: profileID, kind: kind)
-    }
-
-    func savePassword(_ password: String, account: String) throws {
-        try backing.savePassword(password, account: account)
-    }
-
-    func loadPassword(account: String) throws -> String? {
+    override func loadPassword(account: String) throws -> String? {
         lock.withLock { passwordLoadFlags.append(Thread.isMainThread) }
-        return try backing.loadPassword(account: account)
+        return try super.loadPassword(account: account)
     }
 
-    func deletePassword(account: String) throws {
-        try backing.deletePassword(account: account)
-    }
-
-    func savePassphrase(_ passphrase: String, account: String) throws {
-        try backing.savePassphrase(passphrase, account: account)
-    }
-
-    func loadPassphrase(account: String) throws -> String? {
+    override func loadPassphrase(account: String) throws -> String? {
         lock.withLock { passphraseLoadFlags.append(Thread.isMainThread) }
-        return try backing.loadPassphrase(account: account)
-    }
-
-    func deletePassphrase(account: String) throws {
-        try backing.deletePassphrase(account: account)
+        return try super.loadPassphrase(account: account)
     }
 }
 
-/// Delegates to the isolated test Keychain, failing one selected mutation once.
+/// Delegates to the isolated test Keychain, failing one selected operation once.
 /// The lock protects the only mutable state; the backing service is Sendable.
-private final class FailingProfileCredentials: ProfileCredentialStoring, @unchecked Sendable {
+private final class FailingProfileCredentials: ForwardingProfileCredentials {
     enum Operation: Equatable {
-        case savePassword, deletePassword, savePassphrase, deletePassphrase
+        case savePassword, loadPassword, deletePassword
+        case savePassphrase, loadPassphrase, deletePassphrase
     }
 
-    private let backing: KeychainService
     private let lock = NSLock()
     private var failingOperation: Operation?
 
     init(backing: KeychainService, failingOperation: Operation) {
-        self.backing = backing
         self.failingOperation = failingOperation
+        super.init(backing: backing)
     }
 
-    func keychainAccount(for profileID: UUID, kind: String) -> String {
-        backing.keychainAccount(for: profileID, kind: kind)
-    }
-
-    func savePassword(_ password: String, account: String) throws {
+    override func savePassword(_ password: String, account: String) throws {
         try failIfNeeded(.savePassword)
-        try backing.savePassword(password, account: account)
+        try super.savePassword(password, account: account)
     }
 
-    func loadPassword(account: String) throws -> String? {
-        try backing.loadPassword(account: account)
+    override func loadPassword(account: String) throws -> String? {
+        try failIfNeeded(.loadPassword)
+        return try super.loadPassword(account: account)
     }
 
-    func deletePassword(account: String) throws {
+    override func deletePassword(account: String) throws {
         try failIfNeeded(.deletePassword)
-        try backing.deletePassword(account: account)
+        try super.deletePassword(account: account)
     }
 
-    func savePassphrase(_ passphrase: String, account: String) throws {
+    override func savePassphrase(_ passphrase: String, account: String) throws {
         try failIfNeeded(.savePassphrase)
-        try backing.savePassphrase(passphrase, account: account)
+        try super.savePassphrase(passphrase, account: account)
     }
 
-    func loadPassphrase(account: String) throws -> String? {
-        try backing.loadPassphrase(account: account)
+    override func loadPassphrase(account: String) throws -> String? {
+        try failIfNeeded(.loadPassphrase)
+        return try super.loadPassphrase(account: account)
     }
 
-    func deletePassphrase(account: String) throws {
+    override func deletePassphrase(account: String) throws {
         try failIfNeeded(.deletePassphrase)
-        try backing.deletePassphrase(account: account)
+        try super.deletePassphrase(account: account)
     }
 
     private func failIfNeeded(_ operation: Operation) throws {
@@ -2527,5 +2682,18 @@ private final class FailingProfileCredentials: ProfileCredentialStoring, @unchec
             failingOperation = nil
             throw KeychainServiceError.unexpectedStatus(errSecInteractionNotAllowed)
         }
+    }
+}
+
+/// Blocks password reads until the test releases them. The wait runs inside
+/// the credential operation, so production code decides which executor is blocked.
+private final class BlockingPasswordLoadProfileCredentials: ForwardingProfileCredentials {
+    let loadStarted = DispatchSemaphore(value: 0)
+    let releaseLoad = DispatchSemaphore(value: 0)
+
+    override func loadPassword(account: String) throws -> String? {
+        loadStarted.signal()
+        releaseLoad.wait()
+        return try super.loadPassword(account: account)
     }
 }

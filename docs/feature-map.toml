@@ -29,6 +29,10 @@ test_ids = [
   "testProtectedKeyReloadCachesKeyAndSkipsRepeatedKeychainReads",
   "testDeleteKeyInvalidatesCachedSigningKey",
   "testConnectLoadsSavedKeychainCredentialsOffMainThread",
+  "testConnectLoadsSavedKeychainPassphraseOffMainThread",
+  "testConnectReportsKeychainPasswordReadFailure",
+  "testConnectUsesCredentialSnapshotWhenSessionCredentialChangesDuringKeychainRead",
+  "testDeleteDuringKeychainCredentialReadWaitsForInFlightConnect",
   "testDeleteKeyInvalidatesCachedSigningKeyAcrossInstances",
   "testObservedKeyAbsenceInvalidatesCachedSigningKeyAcrossInstances",
 ]
