@@ -66,6 +66,7 @@ user_goal = "保存したプロファイルでSFTPサーバーへ接続し、状
 entry_points = ["apps/macos/DockBridge/Views/Connection/ConnectionListView.swift"]
 implementation = [
   "apps/macos/DockBridge/Services/RustBridgeService.swift",
+  "apps/macos/DockBridge/ViewModels/ConnectionListViewModel.swift",
   "crates/core/src/ssh/session.rs",
   "crates/core/src/ssh/session/prompt_deadline.rs",
   "crates/core/src/ssh/session/types.rs",
@@ -74,6 +75,12 @@ implementation = [
 verification = ["rust", "macos"]
 test_ids = [
   "rsa_host_key_handshake_and_sftp_session_succeed",
+  "testAcceptingEndpointChangeKeepsPendingConnectBehindOtherWarningsAndResumes",
+  "testDeletingHiddenFailedWarningResumesPendingConnect",
+  "testDeletingUnrelatedWarningProfileResumesPendingConnectWhenQueueDrains",
+  "testRestoringPendingConnectEndpointCancelsWithoutResume",
+  "testRestoringUnrelatedEndpointKeepsPendingConnectAndResumesAfterQueue",
+  "testUnrelatedEndpointFailureKeepsPendingConnectAndResumesAfterRetry",
   "testFailedNewConnectionRestoresPreviousActiveSession",
 ]
 

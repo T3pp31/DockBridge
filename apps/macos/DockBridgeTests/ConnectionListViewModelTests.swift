@@ -1715,6 +1715,236 @@ func testSaveKeepsExistingPasswordWhenPasswordNil() throws {
         XCTAssertFalse(viewModel.showNewProfileTrustConfirmation)
     }
 
+    func testAcceptingEndpointChangeKeepsPendingConnectBehindOtherWarningsAndResumes() async throws {
+        let connectStarted = expectation(description: "pending connect starts after warning queue")
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(401),
+            initialDirectoryResult: .success("/home/user"),
+            connectStarted: { connectStarted.fulfill() }
+        )
+        let localViewModel = try makeViewModelWithMockClient(mockClient)
+        let first = ConnectionProfile(name: "First", host: "first.example.com", username: "user")
+        let second = ConnectionProfile(name: "Second", host: "second.example.com", username: "user")
+        try store.saveProfiles([first, second])
+        try store.seedInitialTrust(for: [first, second])
+        let secondAccount = keychain.keychainAccount(for: second.id, kind: "profile")
+        try keychain.savePassword("second-password", account: secondAccount)
+
+        var tamperedFirst = first
+        tamperedFirst.host = "evil-first.example.com"
+        var tamperedSecond = second
+        tamperedSecond.host = "evil-second.example.com"
+        try store.saveProfiles([tamperedFirst, tamperedSecond], updateTrust: false)
+        localViewModel.load()
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+
+        localViewModel.requestConnect(profile: tamperedSecond)
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, second.id)
+        localViewModel.acceptEndpointChange()
+
+        XCTAssertEqual(localViewModel.pendingConnectProfile?.id, second.id)
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+        XCTAssertTrue(localViewModel.showEndpointChangeWarning)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(mockClient.connectCallCount, 0)
+
+        localViewModel.acceptEndpointChange()
+        await fulfillment(of: [connectStarted], timeout: 2)
+
+        XCTAssertEqual(mockClient.connectCallCount, 1)
+        XCTAssertEqual(mockClient.connectProfiles.first?.host, tamperedSecond.host)
+        await localViewModel.disconnect()
+    }
+
+    func testRestoringUnrelatedEndpointKeepsPendingConnectAndResumesAfterQueue() async throws {
+        let connectStarted = expectation(description: "pending connect starts after unrelated restore")
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(402),
+            initialDirectoryResult: .success("/home/user"),
+            connectStarted: { connectStarted.fulfill() }
+        )
+        let localViewModel = try makeViewModelWithMockClient(mockClient)
+        let first = ConnectionProfile(name: "First", host: "first.example.com", username: "user")
+        let second = ConnectionProfile(name: "Second", host: "second.example.com", username: "user")
+        try store.saveProfiles([first, second])
+        try store.seedInitialTrust(for: [first, second])
+        let secondAccount = keychain.keychainAccount(for: second.id, kind: "profile")
+        try keychain.savePassword("second-password", account: secondAccount)
+
+        var tamperedFirst = first
+        tamperedFirst.host = "evil-first.example.com"
+        var tamperedSecond = second
+        tamperedSecond.host = "evil-second.example.com"
+        try store.saveProfiles([tamperedFirst, tamperedSecond], updateTrust: false)
+        localViewModel.load()
+        localViewModel.requestConnect(profile: tamperedSecond)
+        localViewModel.acceptEndpointChange()
+        XCTAssertEqual(localViewModel.pendingConnectProfile?.id, second.id)
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(mockClient.connectCallCount, 0)
+
+        localViewModel.restoreTrustedEndpoint()
+        await fulfillment(of: [connectStarted], timeout: 2)
+
+        XCTAssertEqual(mockClient.connectCallCount, 1)
+        XCTAssertEqual(mockClient.connectProfiles.first?.host, tamperedSecond.host)
+        await localViewModel.disconnect()
+    }
+
+    func testRestoringPendingConnectEndpointCancelsWithoutResume() async throws {
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(403),
+            initialDirectoryResult: .success("/home/user")
+        )
+        let localViewModel = try makeViewModelWithMockClient(mockClient)
+        let first = ConnectionProfile(name: "First", host: "first.example.com", username: "user")
+        let second = ConnectionProfile(name: "Second", host: "second.example.com", username: "user")
+        try store.saveProfiles([first, second])
+        try store.seedInitialTrust(for: [first, second])
+
+        var tamperedFirst = first
+        tamperedFirst.host = "evil-first.example.com"
+        var tamperedSecond = second
+        tamperedSecond.host = "evil-second.example.com"
+        try store.saveProfiles([tamperedFirst, tamperedSecond], updateTrust: false)
+        localViewModel.load()
+        localViewModel.requestConnect(profile: tamperedSecond)
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, second.id)
+
+        localViewModel.restoreTrustedEndpoint()
+
+        XCTAssertNil(localViewModel.pendingConnectProfile)
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+        XCTAssertTrue(localViewModel.showEndpointChangeWarning)
+        XCTAssertEqual(mockClient.connectCallCount, 0)
+
+        localViewModel.acceptEndpointChange()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(mockClient.connectCallCount, 0)
+    }
+
+    func testDeletingUnrelatedWarningProfileResumesPendingConnectWhenQueueDrains() async throws {
+        let connectStarted = expectation(description: "pending connect starts after deleting unrelated warning")
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(404),
+            initialDirectoryResult: .success("/home/user"),
+            connectStarted: { connectStarted.fulfill() }
+        )
+        let localViewModel = try makeViewModelWithMockClient(mockClient)
+        let first = ConnectionProfile(name: "First", host: "first.example.com", username: "user")
+        let second = ConnectionProfile(name: "Second", host: "second.example.com", username: "user")
+        try store.saveProfiles([first, second])
+        try store.seedInitialTrust(for: [first, second])
+        let secondAccount = keychain.keychainAccount(for: second.id, kind: "profile")
+        try keychain.savePassword("second-password", account: secondAccount)
+
+        var tamperedFirst = first
+        tamperedFirst.host = "evil-first.example.com"
+        var tamperedSecond = second
+        tamperedSecond.host = "evil-second.example.com"
+        try store.saveProfiles([tamperedFirst, tamperedSecond], updateTrust: false)
+        localViewModel.load()
+        localViewModel.requestConnect(profile: tamperedSecond)
+        localViewModel.acceptEndpointChange()
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+
+        localViewModel.delete(profile: tamperedFirst)
+
+        await fulfillment(of: [connectStarted], timeout: 2)
+        XCTAssertEqual(mockClient.connectCallCount, 1)
+        XCTAssertEqual(mockClient.connectProfiles.first?.host, tamperedSecond.host)
+        await localViewModel.disconnect()
+    }
+
+    func testUnrelatedEndpointFailureKeepsPendingConnectAndResumesAfterRetry() async throws {
+        let connectStarted = expectation(description: "pending connect starts after retried warning resolution")
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(405),
+            initialDirectoryResult: .success("/home/user"),
+            connectStarted: { connectStarted.fulfill() }
+        )
+        let localViewModel = try makeViewModelWithMockClient(mockClient)
+        let first = ConnectionProfile(name: "First", host: "first.example.com", username: "user")
+        let second = ConnectionProfile(name: "Second", host: "second.example.com", username: "user")
+        try store.saveProfiles([first, second])
+        try store.seedInitialTrust(for: [first, second])
+        let secondAccount = keychain.keychainAccount(for: second.id, kind: "profile")
+        try keychain.savePassword("second-password", account: secondAccount)
+
+        var tamperedFirst = first
+        tamperedFirst.host = "evil-first.example.com"
+        var tamperedSecond = second
+        tamperedSecond.host = "evil-second.example.com"
+        try store.saveProfiles([tamperedFirst, tamperedSecond], updateTrust: false)
+        localViewModel.load()
+        localViewModel.requestConnect(profile: tamperedSecond)
+        localViewModel.acceptEndpointChange()
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+
+        let trustURL = baseDirectory.appendingPathComponent("trusted_endpoints.json")
+        let originalTrustData = try Data(contentsOf: trustURL)
+        try Data("not-json".utf8).write(to: trustURL)
+        localViewModel.acceptEndpointChange()
+
+        XCTAssertNotNil(localViewModel.errorMessage)
+        XCTAssertEqual(localViewModel.pendingConnectProfile?.id, second.id)
+        XCTAssertFalse(localViewModel.showEndpointChangeWarning)
+        XCTAssertEqual(mockClient.connectCallCount, 0)
+
+        try originalTrustData.write(to: trustURL)
+        localViewModel.dismissErrorMessage()
+        XCTAssertTrue(localViewModel.showEndpointChangeWarning)
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+
+        localViewModel.acceptEndpointChange()
+        await fulfillment(of: [connectStarted], timeout: 2)
+        XCTAssertEqual(mockClient.connectCallCount, 1)
+        XCTAssertEqual(mockClient.connectProfiles.first?.host, tamperedSecond.host)
+        await localViewModel.disconnect()
+    }
+
+    func testDeletingHiddenFailedWarningResumesPendingConnect() async throws {
+        let connectStarted = expectation(description: "pending connect starts after deleting failed warning")
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(406),
+            initialDirectoryResult: .success("/home/user"),
+            connectStarted: { connectStarted.fulfill() }
+        )
+        let localViewModel = try makeViewModelWithMockClient(mockClient)
+        let first = ConnectionProfile(name: "First", host: "first.example.com", username: "user")
+        let second = ConnectionProfile(name: "Second", host: "second.example.com", username: "user")
+        try store.saveProfiles([first, second])
+        try store.seedInitialTrust(for: [first, second])
+        let secondAccount = keychain.keychainAccount(for: second.id, kind: "profile")
+        try keychain.savePassword("second-password", account: secondAccount)
+
+        var tamperedFirst = first
+        tamperedFirst.host = "evil-first.example.com"
+        var tamperedSecond = second
+        tamperedSecond.host = "evil-second.example.com"
+        try store.saveProfiles([tamperedFirst, tamperedSecond], updateTrust: false)
+        localViewModel.load()
+        localViewModel.requestConnect(profile: tamperedSecond)
+        localViewModel.acceptEndpointChange()
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+
+        let trustURL = baseDirectory.appendingPathComponent("trusted_endpoints.json")
+        let originalTrustData = try Data(contentsOf: trustURL)
+        try Data("not-json".utf8).write(to: trustURL)
+        localViewModel.acceptEndpointChange()
+        XCTAssertNotNil(localViewModel.errorMessage)
+        XCTAssertNil(localViewModel.pendingEndpointChange)
+        try originalTrustData.write(to: trustURL)
+
+        localViewModel.delete(profile: tamperedFirst)
+
+        await fulfillment(of: [connectStarted], timeout: 2)
+        XCTAssertEqual(mockClient.connectCallCount, 1)
+        XCTAssertEqual(mockClient.connectProfiles.first?.host, tamperedSecond.host)
+        await localViewModel.disconnect()
+    }
+
     func testEndpointChangeFailureClearsPendingConnectStateSoProfileRemainsDeletable() throws {
         let profile = ConnectionProfile(name: "Endpoint", host: "good.example.com", username: "user")
         try store.saveProfiles([profile])
