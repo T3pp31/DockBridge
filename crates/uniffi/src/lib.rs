@@ -338,6 +338,25 @@ impl DockBridgeClient {
         Ok(to_remote_file_record(file))
     }
 
+    /// Returns whether a remote directory entry exists without listing its parent.
+    ///
+    /// Uses LSTAT semantics so an existing dangling symlink still counts as an
+    /// occupied rename destination.
+    #[uniffi::method(async_runtime = "tokio")]
+    async fn remote_path_exists(
+        &self,
+        session_id: u64,
+        path: String,
+    ) -> Result<bool, DockBridgeError> {
+        self.with_session(session_id, move |session| async move {
+            SftpClient::new(session.as_ref())
+                .remote_path_exists(&path)
+                .await
+                .map_err(map_error)
+        })
+        .await
+    }
+
     /// Resolves the target of a remote symlink (SFTP READLINK).
     #[uniffi::method(async_runtime = "tokio")]
     async fn read_link(&self, session_id: u64, path: String) -> Result<String, DockBridgeError> {

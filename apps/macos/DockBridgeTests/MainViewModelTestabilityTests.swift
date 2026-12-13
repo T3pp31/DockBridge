@@ -362,23 +362,28 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertTrue(bridge.renamedNoOverwrite.isEmpty)
         XCTAssertEqual(viewModel.errorMessage, String(localized: "Unable to check the remote destination. Try again."))
 
-        bridge.directoryListings["/target"] = [makeRemoteItem(name: "file.txt", path: "/target/file.txt")]
+        bridge.remotePathAvailability["/target/file.txt"] = true
         let collisionResult = await viewModel.moveRemoteItem(from: "/source/file.txt", toDirectory: "/target")
         XCTAssertFalse(collisionResult)
         XCTAssertTrue(bridge.renamedNoOverwrite.isEmpty)
 
-        bridge.directoryListings["/target"] = []
+        bridge.remotePathAvailability["/target/file.txt"] = false
+        let listingCountBeforeAbsentMove = bridge.listedDirectories.count
         let absentResult = await viewModel.moveRemoteItem(from: "/source/file.txt", toDirectory: "/target")
         XCTAssertTrue(absentResult)
         XCTAssertEqual(bridge.renamedNoOverwrite.count, 1)
         XCTAssertEqual(bridge.renamedNoOverwrite.first?.to, "/target/file.txt")
+        XCTAssertFalse(
+            bridge.listedDirectories.dropFirst(listingCountBeforeAbsentMove).contains("/target"),
+            "a conclusive single-path stat must not list the move target parent"
+        )
     }
 
     func testRemoteMoveReportsDestinationCreatedDuringRenameRace() async {
         // Given: the destination is absent when checked, but the rename loses
         // the race to another writer that creates it
         bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
-        bridge.directoryListings["/target"] = []
+        bridge.remotePathAvailability["/target/file.txt"] = false
         bridge.renameNoOverwriteFails = true
 
         // When: moving
@@ -399,7 +404,7 @@ final class MainViewModelTestabilityTests: XCTestCase {
         // Given: the destination is absent when checked, but another writer
         // creates it before the rename
         bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
-        bridge.directoryListings["/target"] = []
+        bridge.remotePathAvailability["/target/new.txt"] = false
         bridge.renameNoOverwriteFails = true
         viewModel.beginRename(item: makeRemoteItem(name: "old.txt", path: "/target/old.txt"))
         viewModel.renameText = "new.txt"
@@ -481,7 +486,7 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertNotNil(viewModel.renameTarget)
         XCTAssertEqual(viewModel.errorMessage, String(localized: "Unable to check the remote destination. Try again."))
 
-        bridge.directoryListings["/target"] = [makeRemoteItem(name: "new.txt", path: "/target/new.txt")]
+        bridge.remotePathAvailability["/target/new.txt"] = true
         await viewModel.commitRename()
         XCTAssertTrue(bridge.renamedNoOverwrite.isEmpty)
         XCTAssertNotNil(viewModel.renameTarget)
@@ -489,7 +494,8 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertEqual(viewModel.errorMessage, String(localized: "A file already exists at the destination."))
 
         viewModel.errorMessage = nil
-        bridge.directoryListings["/target"] = []
+        bridge.remotePathAvailability["/target/new.txt"] = false
+        let listingCountBeforeSuccessfulRename = bridge.listedDirectories.count
         await viewModel.commitRename()
         XCTAssertEqual(bridge.renamedNoOverwrite.count, 1)
         XCTAssertEqual(bridge.renamedNoOverwrite.first?.from, "/target/old.txt")
@@ -497,6 +503,28 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertNil(viewModel.renameTarget)
         XCTAssertTrue(viewModel.renameText.isEmpty)
         XCTAssertNil(viewModel.errorMessage)
+        XCTAssertEqual(bridge.remotePathChecks.count, 3)
+        XCTAssertEqual(Set(bridge.remotePathChecks), ["/target/new.txt"])
+        XCTAssertFalse(
+            bridge.listedDirectories.dropFirst(listingCountBeforeSuccessfulRename).contains("/target"),
+            "a conclusive single-path stat must not fall back to listing the parent"
+        )
+    }
+
+    func testRemoteRenameUsesParentListingOnlyWhenSinglePathStatIsInconclusive() async {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
+        bridge.directoryListings["/"] = []
+        bridge.directoryListings["/target"] = []
+        viewModel.beginRename(item: makeRemoteItem(name: "old.txt", path: "/target/old.txt"))
+        viewModel.renameText = "new.txt"
+
+        await viewModel.commitRename()
+
+        XCTAssertEqual(bridge.renamedNoOverwrite.count, 1)
+        XCTAssertEqual(bridge.renamedNoOverwrite.first?.to, "/target/new.txt")
+        XCTAssertEqual(bridge.remotePathChecks, ["/target/new.txt"])
+        XCTAssertEqual(bridge.listedDirectories.first, "/target")
+        XCTAssertEqual(bridge.listedDirectories.filter { $0 == "/target" }.count, 1)
     }
 
     private func makeTrackedRemoteEditFile(
