@@ -373,9 +373,6 @@ final class ConnectionListViewModel: ObservableObject {
             profiles = try store.delete(id: profile.id)
             deletedProfileIDs.insert(profile.id)
             clearTransientCredentials(for: profile.id)
-            if endpointWarningAfterError?.profileID == profile.id {
-                endpointWarningAfterError = nil
-            }
             clearPendingPrompts(forDeletedProfileID: profile.id)
             let account = keychain.keychainAccount(for: profile.id, kind: "profile")
             do {
@@ -414,14 +411,15 @@ final class ConnectionListViewModel: ObservableObject {
         if pendingCredentialPrompt?.profile.id == profileID {
             pendingCredentialPrompt = nil
         }
+        let resolvesEndpointWarning = pendingEndpointChange?.profileID == profileID
+            || endpointWarningAfterError?.profileID == profileID
         pendingEndpointChanges.removeAll { $0.profileID == profileID }
-        if pendingEndpointChange?.profileID == profileID {
+        if endpointWarningAfterError?.profileID == profileID {
+            endpointWarningAfterError = nil
+        }
+        if resolvesEndpointWarning {
             pendingEndpointChange = nil
-            if pendingEndpointChanges.isEmpty {
-                showEndpointChangeWarning = false
-            } else {
-                presentNextEndpointChangeWarning()
-            }
+            finishEndpointWarningResolution()
         }
         pendingInitialTrustProfiles.removeAll { $0.id == profileID }
         if showInitialTrustConfirmation, pendingInitialTrustProfiles.isEmpty {
@@ -543,20 +541,15 @@ final class ConnectionListViewModel: ObservableObject {
             pendingEndpointChanges.removeAll { $0.id == change.id }
             pendingEndpointChange = nil
 
-            if pendingEndpointChanges.isEmpty {
-                showEndpointChangeWarning = false
-                restartPendingConnectAfterEndpointWarnings()
-            } else {
-                presentNextEndpointChangeWarning()
-                return
-            }
+            finishEndpointWarningResolution()
         } catch {
-            // SwiftUI already dismissed the alert when the button was tapped;
-            // clear pending connect state so the profile is never stuck undeletable.
+            // INVARIANT: Failed unrelated warning resolution leaves pending connect queued (#1575).
             retainEndpointChangeForRetry(change)
             pendingEndpointChange = nil
             showEndpointChangeWarning = false
-            clearPendingConnectState()
+            if pendingConnectProfile?.id == change.profileID {
+                clearPendingConnectState()
+            }
             errorMessage = error.localizedDescription
             endpointWarningAfterError = change
         }
@@ -574,19 +567,14 @@ final class ConnectionListViewModel: ObservableObject {
                 clearPendingConnectState()
             }
 
-            if pendingEndpointChanges.isEmpty {
-                showEndpointChangeWarning = false
-                if !cancelsPendingConnect {
-                    restartPendingConnectAfterEndpointWarnings()
-                }
-            } else {
-                presentNextEndpointChangeWarning()
-            }
+            finishEndpointWarningResolution()
         } catch {
             retainEndpointChangeForRetry(change)
             pendingEndpointChange = nil
             showEndpointChangeWarning = false
-            clearPendingConnectState()
+            if pendingConnectProfile?.id == change.profileID {
+                clearPendingConnectState()
+            }
             errorMessage = error.localizedDescription
             endpointWarningAfterError = change
         }
@@ -622,9 +610,18 @@ final class ConnectionListViewModel: ObservableObject {
         showNewProfileTrustConfirmation = false
     }
 
+    private func finishEndpointWarningResolution() {
+        if pendingEndpointChanges.isEmpty {
+            showEndpointChangeWarning = false
+            restartPendingConnectAfterEndpointWarnings()
+        } else {
+            presentNextEndpointChangeWarning()
+        }
+    }
+
     private func restartPendingConnectAfterEndpointWarnings() {
         guard let profile = pendingConnectProfile else { return }
-        pendingConnectProfile = nil
+        clearPendingConnectState()
         if !deletedProfileIDs.contains(profile.id) {
             requestConnect(profile: profile)
         }

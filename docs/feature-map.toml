@@ -76,7 +76,11 @@ verification = ["rust", "macos"]
 test_ids = [
   "rsa_host_key_handshake_and_sftp_session_succeed",
   "testAcceptingEndpointChangeKeepsPendingConnectBehindOtherWarningsAndResumes",
+  "testDeletingHiddenFailedWarningResumesPendingConnect",
+  "testDeletingUnrelatedWarningProfileResumesPendingConnectWhenQueueDrains",
+  "testRestoringPendingConnectEndpointCancelsWithoutResume",
   "testRestoringUnrelatedEndpointKeepsPendingConnectAndResumesAfterQueue",
+  "testUnrelatedEndpointFailureKeepsPendingConnectAndResumesAfterRetry",
   "testFailedNewConnectionRestoresPreviousActiveSession",
 ]
 
