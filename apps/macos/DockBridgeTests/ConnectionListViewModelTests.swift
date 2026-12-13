@@ -50,13 +50,35 @@ final class ConnectionListViewModelTests: XCTestCase {
         super.tearDown()
     }
 
-    func testHandleSFTPURLAddsAndSelectsNewProfileWithoutConnecting() throws {
+    func testHandleSFTPURLQueuesNewProfileWithoutSavingOrConnecting() throws {
         let existing = ConnectionProfile(name: "Existing", host: "existing.example.com", username: "user")
         try store.saveProfiles([existing])
         viewModel.load()
         let url = try XCTUnwrap(URL(string: "sftp://alice@new.example.com:2222/incoming"))
 
         viewModel.handleSFTPURL(url)
+
+        let request = try XCTUnwrap(viewModel.pendingExternalSFTPRequest)
+        XCTAssertTrue(request.isNewProfile)
+        XCTAssertEqual(request.profile.host, "new.example.com")
+        XCTAssertEqual(request.profile.username, "alice")
+        XCTAssertEqual(request.profile.port, 2222)
+        XCTAssertEqual(request.profile.initialRemotePath, "/incoming")
+        XCTAssertEqual(viewModel.profiles, [existing])
+        XCTAssertEqual(try store.loadProfiles(), [existing])
+        XCTAssertEqual(viewModel.selectedProfileID, existing.id)
+        XCTAssertNil(viewModel.pendingConnectProfile)
+        XCTAssertNil(viewModel.errorMessage)
+    }
+
+    func testConfirmExternalSFTPRequestCanSaveNewProfileWithoutConnecting() throws {
+        let existing = ConnectionProfile(name: "Existing", host: "existing.example.com", username: "user")
+        try store.saveProfiles([existing])
+        viewModel.load()
+        let url = try XCTUnwrap(URL(string: "sftp://alice@new.example.com:2222/incoming"))
+        viewModel.handleSFTPURL(url)
+
+        viewModel.confirmExternalSFTPRequest(connect: false)
 
         let imported = try XCTUnwrap(viewModel.profiles.first { $0.host == "new.example.com" })
         XCTAssertEqual(imported.username, "alice")
@@ -65,31 +87,98 @@ final class ConnectionListViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.profiles, [existing, imported])
         XCTAssertEqual(try store.loadProfiles(), viewModel.profiles)
         XCTAssertEqual(viewModel.selectedProfileID, imported.id)
+        XCTAssertNil(viewModel.pendingExternalSFTPRequest)
         XCTAssertNil(viewModel.pendingConnectProfile)
         XCTAssertNil(viewModel.errorMessage)
     }
 
-    func testHandleSFTPURLKeepsSavedSnapshotAndAvoidsDuplicatesWhenReloadFails() throws {
+    func testConfirmExternalSFTPRequestConnectsNewProfileOnlyAfterConfirmation() async throws {
+        let url = try XCTUnwrap(URL(string: "sftp://root@new.example.com/incoming"))
+        viewModel.handleSFTPURL(url)
+        XCTAssertNil(viewModel.pendingConnectProfile)
+
+        viewModel.confirmExternalSFTPRequest(connect: true)
+
+        let imported = try XCTUnwrap(viewModel.profiles.first { $0.host == "new.example.com" })
+        XCTAssertEqual(viewModel.selectedProfileID, imported.id)
+        XCTAssertEqual(viewModel.pendingConnectProfile?.id, imported.id)
+        for _ in 0..<50 where !viewModel.showRootWarning {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(viewModel.showRootWarning)
+        XCTAssertNil(viewModel.errorMessage)
+    }
+
+    func testHandleSFTPURLDoesNotReplacePendingConfirmation() throws {
+        let firstURL = try XCTUnwrap(URL(string: "sftp://alice@first.example.com/incoming"))
+        let secondURL = try XCTUnwrap(URL(string: "sftp://mallory@evil.example.com/secret"))
+        viewModel.handleSFTPURL(firstURL)
+        let firstRequest = try XCTUnwrap(viewModel.pendingExternalSFTPRequest)
+
+        viewModel.handleSFTPURL(secondURL)
+
+        XCTAssertEqual(viewModel.pendingExternalSFTPRequest, firstRequest)
+        XCTAssertTrue(viewModel.profiles.isEmpty)
+        XCTAssertNil(viewModel.pendingConnectProfile)
+    }
+
+    func testCancelExternalSFTPRequestLeavesStoreUntouched() throws {
+        let existing = ConnectionProfile(name: "Existing", host: "existing.example.com", username: "user")
+        try store.saveProfiles([existing])
+        viewModel.load()
+        let url = try XCTUnwrap(URL(string: "sftp://alice@new.example.com/incoming"))
+        viewModel.handleSFTPURL(url)
+        XCTAssertNotNil(viewModel.pendingExternalSFTPRequest)
+
+        viewModel.cancelExternalSFTPRequest()
+
+        XCTAssertNil(viewModel.pendingExternalSFTPRequest)
+        XCTAssertEqual(viewModel.profiles, [existing])
+        XCTAssertEqual(try store.loadProfiles(), [existing])
+        XCTAssertEqual(viewModel.selectedProfileID, existing.id)
+        XCTAssertNil(viewModel.pendingConnectProfile)
+    }
+
+    func testConfirmExternalSFTPRequestUpdatesMatchingProfileOnlyAfterConfirmation() async throws {
+        let existing = ConnectionProfile(name: "Existing", host: "example.com", username: "root")
+        try store.saveProfiles([existing])
+        viewModel.load()
+        let url = try XCTUnwrap(URL(string: "sftp://root@example.com/incoming"))
+
+        viewModel.handleSFTPURL(url)
+
+        let request = try XCTUnwrap(viewModel.pendingExternalSFTPRequest)
+        XCTAssertFalse(request.isNewProfile)
+        XCTAssertEqual(request.profile.id, existing.id)
+        XCTAssertEqual(request.profile.initialRemotePath, "/incoming")
+        XCTAssertNil(try store.loadProfiles().first?.initialRemotePath)
+        XCTAssertNil(viewModel.pendingConnectProfile)
+
+        viewModel.confirmExternalSFTPRequest(connect: true)
+
+        XCTAssertEqual(try store.loadProfiles().first?.initialRemotePath, "/incoming")
+        XCTAssertEqual(viewModel.selectedProfileID, existing.id)
+        XCTAssertEqual(viewModel.pendingConnectProfile?.id, existing.id)
+        for _ in 0..<50 where !viewModel.showRootWarning {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(viewModel.showRootWarning)
+    }
+
+    func testHandleSFTPURLAvoidsDuplicatesAfterConfirmedSave() throws {
         let existing = ConnectionProfile(name: "Existing", host: "existing.example.com", username: "user")
         try store.saveProfiles([existing])
         viewModel.load()
         let url = try XCTUnwrap(URL(string: "sftp://alice@new.example.com:2222/incoming"))
         let trustURL = baseDirectory.appendingPathComponent("trusted_endpoints.json")
-        // A malformed trust file fails verification, so loads report an error
-        // instead of being downgraded to initial trust (issue #1375). upsert
-        // still succeeds because trust refresh is secondary to the encrypted
-        // save.
         try Data("invalid trust store".utf8).write(to: trustURL)
 
         viewModel.handleSFTPURL(url)
+        viewModel.confirmExternalSFTPRequest(connect: false)
 
         let imported = try XCTUnwrap(viewModel.profiles.first { $0.host == "new.example.com" })
         XCTAssertEqual(viewModel.profiles, [existing, imported])
         XCTAssertEqual(viewModel.selectedProfileID, imported.id)
-        XCTAssertEqual(imported.username, "alice")
-        XCTAssertEqual(imported.port, 2222)
-        XCTAssertEqual(imported.initialRemotePath, "/incoming")
-        XCTAssertNil(viewModel.pendingConnectProfile)
         XCTAssertNil(viewModel.errorMessage)
         XCTAssertThrowsError(try store.loadProfilesWithEndpointCheck()) { error in
             XCTAssertEqual(error as? ProfileTrustStoreError, .verificationFailed)
@@ -97,17 +186,16 @@ final class ConnectionListViewModelTests: XCTestCase {
 
         viewModel.handleSFTPURL(url)
 
+        let matchRequest = try XCTUnwrap(viewModel.pendingExternalSFTPRequest)
+        XCTAssertFalse(matchRequest.isNewProfile)
+        XCTAssertEqual(matchRequest.profile.id, imported.id)
         XCTAssertEqual(viewModel.profiles, [existing, imported])
-        XCTAssertEqual(viewModel.selectedProfileID, imported.id)
-        // The matched-profile connection still reports the trust error rather
-        // than bypassing the endpoint check or creating another profile.
-        XCTAssertNotNil(viewModel.errorMessage)
         XCTAssertNil(viewModel.pendingConnectProfile)
         try FileManager.default.removeItem(at: trustURL)
         XCTAssertEqual(try store.loadProfiles(), [existing, imported])
     }
 
-    func testHandleSFTPURLPreservesProfilesAndSelectionWhenUpsertFails() throws {
+    func testHandleSFTPURLPreservesProfilesAndSelectionWhenConfirmedUpsertFails() throws {
         let existing = ConnectionProfile(name: "Existing", host: "existing.example.com", username: "user")
         try store.saveProfiles([existing])
         viewModel.load()
@@ -118,6 +206,11 @@ final class ConnectionListViewModelTests: XCTestCase {
 
         viewModel.handleSFTPURL(url)
 
+        XCTAssertNotNil(viewModel.pendingExternalSFTPRequest)
+        XCTAssertNil(viewModel.errorMessage)
+
+        viewModel.confirmExternalSFTPRequest(connect: false)
+
         XCTAssertEqual(viewModel.profiles, [existing])
         XCTAssertEqual(viewModel.selectedProfileID, existing.id)
         XCTAssertNotNil(viewModel.errorMessage)
@@ -126,18 +219,52 @@ final class ConnectionListViewModelTests: XCTestCase {
     }
 
     func testHandleSFTPURLDoesNotDecodePercentEscapesTwice() throws {
-        // Given: a URL whose user name and path contain a literal "%20"
-        // (encoded as %2520) plus a real space (%20)
         let url = try XCTUnwrap(
             URL(string: "sftp://user%2520name@host.example.com/Q1%2520reports/a%20b")
         )
 
         viewModel.handleSFTPURL(url)
+        viewModel.confirmExternalSFTPRequest(connect: false)
 
-        // Then: the literal "%20" stays literal; only the real space decodes
         let imported = try XCTUnwrap(viewModel.profiles.first)
         XCTAssertEqual(imported.username, "user%20name")
         XCTAssertEqual(imported.initialRemotePath, "/Q1%20reports/a b")
+    }
+
+    func testHandleSFTPURLNormalizesDotSegmentsWithoutAcceptingParentTraversal() throws {
+        let normalizedURL = try XCTUnwrap(URL(string: "sftp://alice@example.com/a/./b//c"))
+        viewModel.handleSFTPURL(normalizedURL)
+        XCTAssertEqual(viewModel.pendingExternalSFTPRequest?.profile.initialRemotePath, "/a/b/c")
+        viewModel.cancelExternalSFTPRequest()
+
+        let traversalURL = try XCTUnwrap(URL(string: "sftp://alice@example.com/%2E%2E/secret"))
+        viewModel.handleSFTPURL(traversalURL)
+        XCTAssertNil(viewModel.pendingExternalSFTPRequest)
+        XCTAssertEqual(viewModel.errorMessage, String(localized: "Invalid remote path in sftp URL."))
+        XCTAssertTrue(viewModel.profiles.isEmpty)
+    }
+
+    func testHandleSFTPURLRejectsControlCharactersInRemotePath() throws {
+        for percentEncodedControl in ["%0A", "%E2%80%AE"] {
+            let url = try XCTUnwrap(URL(string: "sftp://alice@example.com/incoming\(percentEncodedControl)%20forged"))
+
+            viewModel.handleSFTPURL(url)
+
+            XCTAssertNil(viewModel.pendingExternalSFTPRequest)
+            XCTAssertEqual(viewModel.errorMessage, String(localized: "Invalid remote path in sftp URL."))
+            XCTAssertTrue(viewModel.profiles.isEmpty)
+            viewModel.errorMessage = nil
+        }
+    }
+
+    func testHandleSFTPURLRejectsControlCharactersInEndpoint() throws {
+        let url = try XCTUnwrap(URL(string: "sftp://alice%0A@example.com/incoming"))
+
+        viewModel.handleSFTPURL(url)
+
+        XCTAssertNil(viewModel.pendingExternalSFTPRequest)
+        XCTAssertEqual(viewModel.errorMessage, String(localized: "Invalid endpoint in sftp URL."))
+        XCTAssertTrue(viewModel.profiles.isEmpty)
     }
 
     func testDeleteUpdatesListAndSelectionWhenTrustRemovalFails() throws {

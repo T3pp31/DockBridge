@@ -123,6 +123,46 @@ struct ConnectionListView: View {
         } message: {
             Text(String(localized: "DockBridge found new saved connections without trusted endpoints. Trust only profiles you added yourself."))
         }
+        .alert(
+            String(localized: "Open SFTP Link?"),
+            isPresented: Binding(
+                get: { viewModel.pendingExternalSFTPRequest != nil },
+                set: { if !$0 { viewModel.cancelExternalSFTPRequest() } }
+            ),
+            presenting: viewModel.pendingExternalSFTPRequest
+        ) { request in
+            if request.isNewProfile {
+                Button(String(localized: "Save Profile")) {
+                    viewModel.confirmExternalSFTPRequest(request, connect: false)
+                }
+                Button(String(localized: "Save and Connect")) {
+                    viewModel.confirmExternalSFTPRequest(request, connect: true)
+                }
+            } else {
+                Button(String(localized: "Connect")) {
+                    viewModel.confirmExternalSFTPRequest(request, connect: true)
+                }
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {
+                viewModel.cancelExternalSFTPRequest()
+            }
+        } message: { request in
+            VStack(alignment: .leading, spacing: 4) {
+                Text(String(
+                    format: String(localized: "Endpoint: %@"),
+                    request.profile.endpointLabel
+                ))
+                if let remotePath = request.profile.initialRemotePath {
+                    Text(String(
+                        format: String(localized: "Remote path: %@"),
+                        remotePath
+                    ))
+                }
+                Text(request.isNewProfile
+                    ? String(localized: "Choose whether to save this endpoint as a new connection profile.")
+                    : String(localized: "Connect only if you expected this link."))
+            }
+        }
         .errorAlert(message: $viewModel.errorMessage, onDismiss: viewModel.dismissErrorMessage)
         .sheet(item: Binding(
             get: {

@@ -40,6 +40,27 @@ test_ids = [
 ]
 
 [[feature]]
+id = "external-sftp-url-open"
+name = "外部sftp URLを開く"
+user_goal = "外部アプリから開かれたsftp URLを確認してから保存または接続する"
+entry_points = ["apps/macos/DockBridge/App/DockBridgeApp.swift"]
+implementation = [
+  "apps/macos/DockBridge/ViewModels/ConnectionListViewModel.swift",
+  "apps/macos/DockBridge/Views/Connection/ConnectionListView.swift",
+  "apps/macos/DockBridge/Models/RemotePath.swift",
+]
+verification = ["macos"]
+test_ids = [
+  "testHandleSFTPURLQueuesNewProfileWithoutSavingOrConnecting",
+  "testHandleSFTPURLDoesNotReplacePendingConfirmation",
+  "testConfirmExternalSFTPRequestCanSaveNewProfileWithoutConnecting",
+  "testConfirmExternalSFTPRequestConnectsNewProfileOnlyAfterConfirmation",
+  "testHandleSFTPURLNormalizesDotSegmentsWithoutAcceptingParentTraversal",
+  "testHandleSFTPURLRejectsControlCharactersInRemotePath",
+  "testHandleSFTPURLRejectsControlCharactersInEndpoint",
+]
+
+[[feature]]
 id = "host-key-trust"
 name = "ホストキー確認とtrust管理"
 user_goal = "初回・変更されたホストキーを確認して安全に接続する"
