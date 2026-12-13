@@ -1559,6 +1559,25 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertEqual(viewModel.remoteEditSessions.first?.state, .watching)
     }
 
+    func testRemoteEditChangeDuringUploadDoesNotMarkPreUploadSnapshotSynced() async throws {
+        let tracked = try await makeTrackedRemoteEditFile(contents: "0000")
+        bridge.onUpload = {
+            try? "bbbb".write(to: tracked.file, atomically: true, encoding: .utf8)
+        }
+        try "aaaa".write(to: tracked.file, atomically: true, encoding: .utf8)
+
+        await viewModel.checkRemoteEditSessions()
+
+        XCTAssertEqual(bridge.uploaded.count, 1)
+
+        bridge.onUpload = nil
+        try "aaaa".write(to: tracked.file, atomically: true, encoding: .utf8)
+        await viewModel.checkRemoteEditSessions()
+
+        XCTAssertEqual(bridge.uploaded.count, 2)
+        XCTAssertEqual(viewModel.remoteEditSessions.first?.state, .watching)
+    }
+
     func testRemoteEditUploadFailureStopsAutomaticRetriesAndManualRetrySucceeds() async throws {
         let tracked = try await makeTrackedRemoteEditFile()
         bridge.uploadFails = true

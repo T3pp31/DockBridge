@@ -641,23 +641,27 @@ final class RemoteEditSessionStore: ObservableObject {
                 at: session.localURL,
                 with: snapshot
             )
-            var uploadedSession = session
-            uploadedSession.lastUploadedSnapshot = snapshot
-            do {
-                try writeRecoveryMetadata(for: uploadedSession)
-            } catch {
-                let message = error.dockBridgeUserMessage
-                updateRemoteEditSession(id: id) { $0.state = .uploadFailed(message) }
-                errorMessage = String(
-                    format: String(localized: "The edit was uploaded, but its recovery metadata could not be saved. The local copy remains at %@. %@"),
-                    session.localURL.path,
-                    message
-                )
-                return
+            if currentComparison.matches {
+                var uploadedSession = session
+                uploadedSession.lastUploadedSnapshot = snapshot
+                do {
+                    try writeRecoveryMetadata(for: uploadedSession)
+                } catch {
+                    let message = error.dockBridgeUserMessage
+                    updateRemoteEditSession(id: id) { $0.state = .uploadFailed(message) }
+                    errorMessage = String(
+                        format: String(localized: "The edit was uploaded, but its recovery metadata could not be saved. The local copy remains at %@. %@"),
+                        session.localURL.path,
+                        message
+                    )
+                    return
+                }
             }
 
             updateRemoteEditSession(id: id) { current in
-                current.lastUploadedSnapshot = snapshot
+                if currentComparison.matches {
+                    current.lastUploadedSnapshot = snapshot
+                }
                 current.state = currentComparison.snapshot == nil ? .fileMissing : .watching
             }
             if currentComparison.matches {

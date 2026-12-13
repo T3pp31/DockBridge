@@ -86,6 +86,8 @@ final class FakeBridge: RemoteBridging {
     var failConnect = false
     /// Simulates write-impossible remote state so `upload` throws.
     var uploadFails = false
+    /// Runs inside `upload` before the result is returned.
+    var onUpload: (() -> Void)?
     /// Simulates read-impossible remote state so `download` throws.
     var downloadFails = false
     /// When set, successful downloads materialize this content at the destination.
@@ -151,6 +153,7 @@ final class FakeBridge: RemoteBridging {
         overwritePolicy: ResolvedTransferOverwritePolicy
     ) async throws {
         uploaded.append((localPath, remoteDirectory, overwritePolicy))
+        onUpload?()
         if failTransfers || uploadFails {
             throw DockBridgeError.Other(message: "simulated upload failure")
         }

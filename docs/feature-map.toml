@@ -329,6 +329,7 @@ test_ids = [
   "testRemoteEditChangeUploadsWithReplaceAndReturnsToWatching",
   "testRemoteEditSameSizeAndModificationTimeContentChangeUploads",
   "testRemoteEditMetadataOnlyTouchDoesNotUpload",
+  "testRemoteEditChangeDuringUploadDoesNotMarkPreUploadSnapshotSynced",
   "testCleanupDeletesCleanLeftoversButPreservesUnsyncedEdits",
 ]
 
