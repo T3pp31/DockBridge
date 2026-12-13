@@ -269,6 +269,14 @@ async fn async_remote_namespace_methods_round_trip() {
         Arc::new(RecordingDisconnectHandler::default()),
     );
     server.write_remote_file("/ops/item.txt", b"payload").await;
+    assert!(client
+        .remote_path_exists(1, "/ops/item.txt".to_string())
+        .await
+        .expect("existing file check must succeed"));
+    assert!(!client
+        .remote_path_exists(1, "/ops/missing.txt".to_string())
+        .await
+        .expect("missing path check must succeed"));
 
     client
         .create_directory(1, "/ops".to_string())
@@ -332,6 +340,19 @@ async fn async_remote_namespace_methods_round_trip() {
         .await
         .expect("read_link must succeed");
     assert_eq!(target, "/ops/renamed.txt");
+    tokio::fs::symlink(
+        server.root.join("missing-target"),
+        server.root.join("ops/dangling"),
+    )
+    .await
+    .unwrap();
+    assert!(
+        client
+            .remote_path_exists(1, "/ops/dangling".to_string())
+            .await
+            .expect("dangling symlink check must succeed"),
+        "dangling symlink must count as an occupied destination"
+    );
 
     client
         .rename(
@@ -360,7 +381,7 @@ async fn async_remote_namespace_methods_round_trip() {
         .delete_entry(1, "/ops".to_string(), true)
         .await
         .expect("recursive delete_entry must succeed");
-    assert_eq!(removed, 3, "expected link, nested directory, and /ops");
+    assert_eq!(removed, 4, "expected links, nested directory, and /ops");
     assert!(
         client.stat(1, "/ops".to_string(), false).await.is_err(),
         "recursive delete_entry must remove /ops itself"
@@ -1195,6 +1216,7 @@ fn app_config_record_with_chunk_size(
         transfer_chunk_size_bytes: chunk_size_bytes,
         transfer_download_pipeline_depth: defaults.transfer_download_pipeline_depth as u64,
         transfer_upload_pipeline_depth: defaults.transfer_upload_pipeline_depth as u64,
+        transfer_file_parallelism: defaults.transfer_file_parallelism as u64,
         ssh_inactivity_timeout_secs: defaults.ssh_inactivity_timeout_secs,
         ssh_keepalive_interval_secs: defaults.ssh_keepalive_interval_secs,
         known_hosts_path: known_hosts_path.to_string_lossy().into_owned(),

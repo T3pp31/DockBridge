@@ -28,6 +28,7 @@ enum AppSettingsKeys {
     static let transferChunkSizeBytes = "transferChunkSizeBytes"
     static let transferDownloadPipelineDepth = "transferDownloadPipelineDepth"
     static let transferUploadPipelineDepth = "transferUploadPipelineDepth"
+    static let transferFileParallelism = "transferFileParallelism"
     static let sshInactivityTimeoutSecs = "sshInactivityTimeoutSecs"
     static let sshKeepaliveIntervalSecs = "sshKeepaliveIntervalSecs"
     static let defaultLocalPath = "defaultLocalPath"
@@ -100,6 +101,7 @@ final class AppSettingsService: @unchecked Sendable {
             AppSettingsKeys.transferChunkSizeBytes: Int(AppConfig.default.transferChunkSizeBytes),
             AppSettingsKeys.transferDownloadPipelineDepth: Int(AppConfig.default.transferDownloadPipelineDepth),
             AppSettingsKeys.transferUploadPipelineDepth: Int(AppConfig.default.transferUploadPipelineDepth),
+            AppSettingsKeys.transferFileParallelism: Int(AppConfig.default.transferFileParallelism),
             AppSettingsKeys.sshInactivityTimeoutSecs: AppConfig.default.sshInactivityTimeoutSecs,
             AppSettingsKeys.sshKeepaliveIntervalSecs: Int(AppConfig.default.sshKeepaliveIntervalSecs),
             AppSettingsKeys.defaultLocalPath: AppConfig.default.defaultLocalPath,
@@ -136,6 +138,8 @@ final class AppSettingsService: @unchecked Sendable {
         let maxUploadPipelineDepth = 256
         let minDownloadPipelineDepth = 1
         let maxDownloadPipelineDepth = 256
+        let minFileParallelism = 1
+        let maxFileParallelism = 4
 
         let rawChunkSize = defaults.integer(forKey: AppSettingsKeys.transferChunkSizeBytes)
         let chunkSize = rawChunkSize == 0
@@ -178,6 +182,16 @@ final class AppSettingsService: @unchecked Sendable {
                         minUploadPipelineDepth,
                         defaults.object(forKey: AppSettingsKeys.transferUploadPipelineDepth) as? Int
                             ?? Int(AppConfig.default.transferUploadPipelineDepth)
+                    )
+                )
+            ),
+            transferFileParallelism: UInt64(
+                clamping: min(
+                    maxFileParallelism,
+                    max(
+                        minFileParallelism,
+                        defaults.object(forKey: AppSettingsKeys.transferFileParallelism) as? Int
+                            ?? Int(AppConfig.default.transferFileParallelism)
                     )
                 )
             ),
@@ -249,6 +263,10 @@ final class AppSettingsService: @unchecked Sendable {
         defaults.set(
             Int(clamping: config.transferUploadPipelineDepth),
             forKey: AppSettingsKeys.transferUploadPipelineDepth
+        )
+        defaults.set(
+            Int(clamping: config.transferFileParallelism),
+            forKey: AppSettingsKeys.transferFileParallelism
         )
         if let inactivity = config.sshInactivityTimeoutSecs {
             defaults.set(Int(clamping: inactivity), forKey: AppSettingsKeys.sshInactivityTimeoutSecs)

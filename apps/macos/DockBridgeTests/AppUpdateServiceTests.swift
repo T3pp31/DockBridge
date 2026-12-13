@@ -6,13 +6,13 @@ private struct MockURLSession: URLSessionDataProviding {
     let data: Data
     let response: HTTPURLResponse
 
-    init(statusCode: Int, data: Data) {
+    init(statusCode: Int, data: Data, headerFields: [String: String]? = nil) {
         self.data = data
         self.response = HTTPURLResponse(
             url: AppUpdateConfig.releasesLatestURL,
             statusCode: statusCode,
             httpVersion: nil,
-            headerFields: nil
+            headerFields: headerFields
         )!
     }
 
@@ -677,10 +677,42 @@ extension AppUpdateServiceTests {
             _ = try await service.checkForUpdate(currentVersion: "0.1.0", skippedVersion: nil)
             XCTFail("expected rateLimited error")
         } catch let error as AppUpdateServiceError {
-            if case .rateLimited = error {
-                return
-            }
-            XCTFail("expected rateLimited, got \(error)")
+            XCTAssertEqual(error, .rateLimited(retryAfter: nil))
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+    }
+
+    func testCheckForUpdateWiresRetryAfterDeltaSecondsToRateLimitError() async {
+        let service = AppUpdateService(session: MockURLSession(
+            statusCode: 429,
+            data: Data(),
+            headerFields: ["Retry-After": "120"]
+        ))
+
+        do {
+            _ = try await service.checkForUpdate(currentVersion: "0.1.0", skippedVersion: nil)
+            XCTFail("expected rateLimited error")
+        } catch let error as AppUpdateServiceError {
+            XCTAssertEqual(error, .rateLimited(retryAfter: "120"))
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+    }
+
+    func testCheckForUpdateWiresRetryAfterHttpDateToRateLimitError() async {
+        let retryAfter = "Tue, 14 Nov 2023 22:18:20 GMT"
+        let service = AppUpdateService(session: MockURLSession(
+            statusCode: 403,
+            data: Data(),
+            headerFields: ["Retry-After": retryAfter]
+        ))
+
+        do {
+            _ = try await service.checkForUpdate(currentVersion: "0.1.0", skippedVersion: nil)
+            XCTFail("expected rateLimited error")
+        } catch let error as AppUpdateServiceError {
+            XCTAssertEqual(error, .rateLimited(retryAfter: retryAfter))
         } catch {
             XCTFail("unexpected error: \(error)")
         }

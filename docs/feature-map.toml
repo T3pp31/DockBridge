@@ -17,11 +17,17 @@ entry_points = ["apps/macos/DockBridge/Views/Connection/ConnectionListView.swift
 implementation = [
   "apps/macos/DockBridge/ViewModels/ConnectionListViewModel.swift",
   "apps/macos/DockBridge/Services/ConnectionStore.swift",
+  "apps/macos/DockBridge/Services/ProfileTrustStore.swift",
+  "apps/macos/DockBridge/Services/ProfileTrustSigningKeyStore.swift",
+  "apps/macos/DockBridge/Services/SecureLocalFileReader.swift",
 ]
 verification = ["macos"]
 test_ids = [
   "testSaveDeletesPasswordWhenSwitchingToPrivateKey",
   "testDeleteUpdatesListAndSelectionWhenTrustRemovalFails",
+  "testLoadProfilesRejectsSymlinkedStoreFile",
+  "testProtectedKeyReloadCachesKeyAndSkipsRepeatedKeychainReads",
+  "testDeleteKeyInvalidatesCachedSigningKey",
 ]
 
 [[feature]]
@@ -37,6 +43,29 @@ verification = ["macos"]
 test_ids = [
   "testParsesBasicHost",
   "testImportSSHConfigDeduplicatesAliasesCaseInsensitively",
+]
+
+[[feature]]
+id = "external-sftp-url-open"
+name = "外部sftp URLを開く"
+user_goal = "外部アプリから開かれたsftp URLを確認してから保存または接続する"
+entry_points = ["apps/macos/DockBridge/App/DockBridgeApp.swift"]
+implementation = [
+  "apps/macos/DockBridge/ViewModels/ConnectionListViewModel.swift",
+  "apps/macos/DockBridge/Views/Connection/ConnectionListView.swift",
+  "apps/macos/DockBridge/Models/RemotePath.swift",
+]
+verification = ["macos"]
+test_ids = [
+  "testHandleSFTPURLQueuesNewProfileWithoutSavingOrConnecting",
+  "testHandleSFTPURLDoesNotReplacePendingConfirmation",
+  "testConfirmExternalSFTPRequestCanSaveNewProfileWithoutConnecting",
+  "testConfirmExternalSFTPRequestConnectsNewProfileOnlyAfterConfirmation",
+  "testHandleSFTPURLNormalizesDotSegmentsWithoutAcceptingParentTraversal",
+  "testHandleSFTPURLRejectsControlCharactersInRemotePath",
+  "testHandleSFTPURLRejectsControlCharactersInEndpoint",
+  "testConfirmExternalSFTPRequestReportsWhenMatchingProfileChanged",
+  "testConfirmExternalSFTPRequestReportsWhenMatchingProfileWasDeleted",
 ]
 
 [[feature]]
@@ -66,6 +95,7 @@ user_goal = "保存したプロファイルでSFTPサーバーへ接続し、状
 entry_points = ["apps/macos/DockBridge/Views/Connection/ConnectionListView.swift"]
 implementation = [
   "apps/macos/DockBridge/Services/RustBridgeService.swift",
+  "apps/macos/DockBridge/ViewModels/ConnectionListViewModel.swift",
   "crates/core/src/ssh/session.rs",
   "crates/core/src/ssh/session/prompt_deadline.rs",
   "crates/core/src/ssh/session/types.rs",
@@ -74,6 +104,12 @@ implementation = [
 verification = ["rust", "macos"]
 test_ids = [
   "rsa_host_key_handshake_and_sftp_session_succeed",
+  "testAcceptingEndpointChangeKeepsPendingConnectBehindOtherWarningsAndResumes",
+  "testDeletingHiddenFailedWarningResumesPendingConnect",
+  "testDeletingUnrelatedWarningProfileResumesPendingConnectWhenQueueDrains",
+  "testRestoringPendingConnectEndpointCancelsWithoutResume",
+  "testRestoringUnrelatedEndpointKeepsPendingConnectAndResumesAfterQueue",
+  "testUnrelatedEndpointFailureKeepsPendingConnectAndResumesAfterRetry",
   "testFailedNewConnectionRestoresPreviousActiveSession",
 ]
 
@@ -91,6 +127,11 @@ test_ids = [
   "testAuthMessagesMapToEditConnection",
   "testDisconnectedMapsToReconnect",
   "testProfileMentionedReturnsNilWhenAmbiguous",
+  "testProfileMentionedDoesNotMatchHostInsideSubdomain",
+  "testProfileMentionedDoesNotMatchNameInsideLongerWord",
+  "testProfileMentionedMatchesHostBeforeJapaneseParticle",
+  "testProfileMentionedFindsLaterBoundaryMatchAfterInvalidOccurrence",
+  "testProfileMentionedAppliesBoundaryToUserHostToken",
   "testTransferFailuresMapToShowInQueue",
 ]
 
@@ -120,8 +161,10 @@ implementation = [
   "apps/macos/DockBridge/Views/Main/FileDropModifiers.swift",
   "apps/macos/DockBridge/Services/RemoteNamespaceOperationService.swift",
   "crates/core/src/sftp/client.rs",
+  "crates/core/src/sftp/client/metadata.rs",
   "crates/core/src/sftp/path.rs",
   "crates/core/src/sftp/tree.rs",
+  "crates/uniffi/src/lib.rs",
 ]
 verification = ["rust", "macos"]
 test_ids = [
@@ -130,6 +173,15 @@ test_ids = [
   "testDeleteRemoteUsesNonRecursiveEntryDelete",
   "testDeleteRemotePropagatesEntryDeleteError",
   "testRemoteFileTableRowsRespectFilter",
+  "testRemoteMoveRequiresKnownAbsentDestination",
+  "testRemoteRenameRequiresKnownAbsentDestination",
+  "testRemoteRenameUsesParentListingOnlyWhenSinglePathStatIsInconclusive",
+  "remote_path_exists_distinguishes_files_directories_and_missing_paths",
+  "remote_path_exists_preserves_inconclusive_stat_errors",
+  "remote_path_exists_reports_dangling_symlink_destination",
+  "testConnectionRestoreReusesSavedRemoteListing",
+  "testConnectionRestoreFallsBackWhenSavedRemotePathIsMissing",
+  "testRemoteFileTableCachePreservesFolderFirstOrderingAndSkipsUnrelatedChanges",
 ]
 
 [[feature]]
@@ -141,13 +193,19 @@ implementation = [
   "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
   "apps/macos/DockBridge/Views/Main/FileDropModifiers.swift",
   "apps/macos/DockBridge/Models/LocalFileItem.swift",
+  "apps/macos/DockBridge/Models/EntryNameValidator.swift",
   "apps/macos/DockBridge/Services/LocalFileOperationService.swift",
 ]
 verification = ["macos"]
 test_ids = [
   "testCommitLocalMkdirCreatesDirectoryInCurrentLocalPath",
   "testCommitLocalRenameRenamesItemAndUpdatesSelection",
+  "testRenameRejectsNamesThatEscapeTheCurrentDirectory",
   "testLocalFileTableRowsRespectFilter",
+  "testJumpToLocalBookmarkSchedulesSingleLocalReload",
+  "testJumpToSecurityScopedLocalBookmarkSchedulesSingleLocalReload",
+  "testConnectionRestoreSchedulesSingleLocalReload",
+  "testLocalFileTableCachePreservesFolderFirstOrderingAndSkipsUnrelatedChanges",
 ]
 
 [[feature]]
@@ -161,11 +219,14 @@ implementation = [
   "crates/core/src/sftp/client/partial_local.rs",
   "crates/core/src/sftp/client/partial_remote.rs",
   "crates/core/src/sftp/client/pipeline.rs",
+  "crates/core/src/sftp/client/transfer_resume.rs",
   "crates/core/src/sftp/client/transfers.rs",
   "crates/core/src/sftp/client/upload_io.rs",
   "crates/core/src/sftp/path.rs",
   "crates/core/src/sftp/tree.rs",
+  "crates/core/src/ssh/session.rs",
   "crates/core/src/transfer/manager.rs",
+  "vendor/bssh-russh-sftp/src/client/fs/file.rs",
 ]
 verification = ["rust"]
 test_ids = [
@@ -173,15 +234,30 @@ test_ids = [
   "pipelined_download_depth1_completes_without_deadlock",
   "pipelinable_writer_resumes_at_initial_offset",
   "pipelinable_writer_reports_progress_after_bytes_are_visible",
+  "pipelinable_writer_accepts_owned_chunks",
+  "pipelinable_writer_writes_consecutive_owned_chunks_in_order",
   "create_exclusive_local_partial_fallback_preserves_existing_file",
   "create_exclusive_local_partial_prefers_deterministic_name",
   "create_remote_partial_fallback_preserves_existing_file_without_retention",
   "download_cancellable_resumes_existing_partial_to_final_file",
   "download_entry_mirrors_empty_remote_directories",
   "enqueue_download_entry_continues_after_one_file_failure",
+  "upload_batch_file_parallelism_is_configurable_and_bounded",
+  "upload_batch_duplicate_remote_destinations_stay_ordered",
+  "download_batch_duplicate_local_destinations_stay_ordered",
+  "download_entries_admits_multiple_files_before_first_completes",
+  "execute_task_batch_restores_input_order_after_out_of_order_completion",
+  "duplicate_remote_destination_detection_folds_case_and_unicode_normalization",
+  "duplicate_local_destination_detection_folds_case_and_unicode_normalization",
+  "duplicate_local_destination_detection_resolves_existing_symlinks",
+  "upload_entries_stops_new_files_after_first_failure_and_cleans_inflight_partials",
+  "download_entries_stops_new_files_after_first_failure_and_cleans_inflight_partials",
   "walk_remote_directory_deduplicates_duplicate_entries_with_single_opendir",
   "download_initial_failure_uses_deterministic_partial_and_retry_resumes",
+  "download_resumes_after_matching_multiple_verification_chunks",
+  "download_rejects_resume_when_remote_truncated_during_verification",
   "upload_initial_failure_uses_deterministic_partial_and_retry_resumes",
+  "upload_resumes_matching_multiple_verification_chunks",
   "upload_remote_write_failure_after_progress_keeps_deterministic_partial",
   "download_local_flush_failure_cleans_up_local_partial",
 ]
@@ -270,6 +346,10 @@ implementation = [
 verification = ["macos"]
 test_ids = [
   "testAddAndFilterBookmarksByPaneAndProfile",
+  "testResolveLocalAccessReleasesOnlyItsOwnReferenceForSharedURL",
+  "testResolveLocalAccessReleasesPreviousBookmarkAfterSwitching",
+  "testResolveLocalAccessKeepsPreviousBookmarkWhenNewAccessFails",
+  "testRestoreAccessDoesNotOwnBookmarkWhenBeginFails",
   "testNavigateRecordsBackStack",
   "testGoToPathResolverExpandsHomeAndRequiresDirectory",
   "testGoToPathResolverNormalizesRemoteInput",
@@ -288,6 +368,7 @@ implementation = [
 verification = ["rust", "macos"]
 test_ids = [
   "testLoadConfigClampsUploadPipelineDepthToSupportedRange",
+  "testLoadConfigClampsFileParallelismToSupportedRange",
   "testEncodedConfigRoundTripPreservesEveryNonDefaultField",
 ]
 
@@ -305,6 +386,10 @@ verification = ["macos"]
 test_ids = [
   "testSaveLoadDeletePassword",
   "testEncryptDecryptRoundTrip",
+  "testEncryptAndDecryptReuseCachedMasterKey",
+  "testConcurrentCallsOnOneServiceCreateAndLoadMasterKeyOnce",
+  "testMasterKeyRotationInvalidatesCachedKey",
+  "testMasterKeyDeletionInvalidatesCachedKey",
   "testClearingSecretInvalidatesObservedText",
 ]
 
@@ -315,6 +400,7 @@ user_goal = "新しいリリースを確認し、検証手順つきのリリー�
 entry_points = ["apps/macos/DockBridge/Views/Update/UpdateAvailableView.swift"]
 implementation = [
   "apps/macos/DockBridge/ViewModels/UpdateCheckViewModel.swift",
+  "apps/macos/DockBridge/Services/AppUpdateService.swift",
   "apps/macos/DockBridge/Services/AppUpdateDownloadService.swift",
   "apps/macos/DockBridge/Services/ReleaseCodeSignatureVerifier.swift",
 ]
@@ -322,6 +408,8 @@ verification = ["macos"]
 test_ids = [
   "testCheckOnLaunchPresentsWithoutHostKeyPrompt",
   "testDownloadVerifyAndRevealRejectsChecksumMismatch",
+  "testCheckForUpdateWiresRetryAfterDeltaSecondsToRateLimitError",
+  "testCheckForUpdateWiresRetryAfterHttpDateToRateLimitError",
 ]
 
 [[feature]]

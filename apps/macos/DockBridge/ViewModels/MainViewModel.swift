@@ -3,6 +3,78 @@ import Combine
 import Foundation
 import os
 
+private struct FilteredFileItemsCache<Item> {
+    private var inputVersion: Int?
+    private var filter = ""
+    private var cachedItems: [Item]?
+    /// Identity of the filtered output consumed by the sorted-items cache.
+    private(set) var revision = 0
+
+    mutating func items(
+        inputVersion: Int,
+        source: [Item],
+        filter: String,
+        name: (Item) -> String
+    ) -> [Item] {
+        if self.inputVersion == inputVersion, self.filter == filter, let cachedItems {
+            return cachedItems
+        }
+        revision += 1
+        let output: [Item]
+        if filter.isEmpty {
+            output = source
+        } else {
+            output = source.filter { item in
+                name(item).localizedCaseInsensitiveContains(filter)
+            }
+        }
+        self.inputVersion = inputVersion
+        self.filter = filter
+        cachedItems = output
+        return output
+    }
+}
+
+private struct FolderFirstSortedItemsCache<Item> {
+    private var sourceRevision: Int?
+    private var sortOrder: [KeyPathComparator<Item>] = []
+    private var cachedItems: [Item]?
+    #if DEBUG
+    private(set) var computationCount = 0
+    #endif
+
+    mutating func items(
+        sourceRevision: Int,
+        source: [Item],
+        sortOrder: [KeyPathComparator<Item>],
+        isDirectory: (Item) -> Bool
+    ) -> [Item] {
+        if self.sourceRevision == sourceRevision,
+           self.sortOrder == sortOrder,
+           let cachedItems {
+            return cachedItems
+        }
+        #if DEBUG
+        computationCount += 1
+        #endif
+        // INVARIANT: KeyPathComparator cannot order Bool; use a stable partition after the column sort.
+        var directories: [Item] = []
+        var files: [Item] = []
+        for item in source.sorted(using: sortOrder) {
+            if isDirectory(item) {
+                directories.append(item)
+            } else {
+                files.append(item)
+            }
+        }
+        let output = directories + files
+        self.sourceRevision = sourceRevision
+        self.sortOrder = sortOrder
+        cachedItems = output
+        return output
+    }
+}
+
 @MainActor
 final class MainViewModel: ObservableObject {
     private static let remoteOpenTempFolderName = "DockBridge-open"
@@ -21,6 +93,7 @@ final class MainViewModel: ObservableObject {
     @Published private(set) var localItems: [LocalFileItem] = [] {
         didSet {
             cachedDisplayedLocalItems = nil
+            localFileItemsVersion += 1
         }
     }
     @Published var remotePath = "/" {
@@ -33,6 +106,7 @@ final class MainViewModel: ObservableObject {
     @Published private(set) var remoteItems: [RemoteFileRecord] = [] {
         didSet {
             cachedDisplayedRemoteItems = nil
+            remoteFileItemsVersion += 1
         }
     }
     @Published private(set) var showHiddenFiles: Bool
@@ -52,6 +126,12 @@ final class MainViewModel: ObservableObject {
     }
     private var cachedDisplayedLocalItems: FileDropValidation.DisplayedLocalItems?
     private var cachedDisplayedRemoteItems: FileDropValidation.DisplayedRemoteItems?
+    private var localFileItemsVersion = 0
+    private var remoteFileItemsVersion = 0
+    private var localFilteredItemsCache = FilteredFileItemsCache<LocalFileItem>()
+    private var remoteFilteredItemsCache = FilteredFileItemsCache<RemoteFileRecord>()
+    private var localSortedItemsCache = FolderFirstSortedItemsCache<LocalFileItem>()
+    private var remoteSortedItemsCache = FolderFirstSortedItemsCache<RemoteFileRecord>()
     var localDropPathNormalizer: ((URL) -> String)? {
         didSet {
             cachedDisplayedLocalItems = nil
@@ -269,8 +349,11 @@ final class MainViewModel: ObservableObject {
     private let remoteEditStore: RemoteEditSessionStore
     private var lastRemoteEditErrorMessage: String?
     private var cancellables = Set<AnyCancellable>()
+    typealias LocalItemsLoader = @Sendable (URL, Bool) throws -> [LocalFileItem]
+
     private let pathBookmarkService: PathBookmarkService
     private let trashLocalItemOperation: @Sendable (URL) throws -> Void
+    private let localItemsLoader: LocalItemsLoader
     private var localInfoLoadGeneration = 0
     private var defaultLocalAccessURL: URL?
     private var lastAppliedDefaultLocalPath: String
@@ -305,7 +388,10 @@ final class MainViewModel: ObservableObject {
             try FileManager.default.trashItem(at: url, resultingItemURL: nil)
         },
         remoteEditTempRoot: URL? = nil,
-        openFileOperation: @escaping (URL) -> Bool = { SystemWorkspaceService.open($0) }
+        openFileOperation: @escaping (URL) -> Bool = { SystemWorkspaceService.open($0) },
+        localItemsLoader: @escaping LocalItemsLoader = { directory, includesHiddenFiles in
+            try LocalFileItem.list(directory: directory, showHiddenFiles: includesHiddenFiles)
+        }
     ) {
         self.settings = settings
         self.bookmarkService = bookmarkService
@@ -317,6 +403,7 @@ final class MainViewModel: ObservableObject {
         self.connectionList = connectionList
         self.transferQueue = transferQueue
         self.trashLocalItemOperation = trashLocalItemOperation
+        self.localItemsLoader = localItemsLoader
         let editTempRoot = remoteEditTempRoot
             ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
                 .appendingPathComponent(Self.remoteOpenTempFolderName, isDirectory: true)
@@ -428,6 +515,8 @@ final class MainViewModel: ObservableObject {
         }
     }
 
+    var localReloadGenerationForTesting: Int { localLoadGeneration }
+
     func reloadLocal() {
         cachedDisplayedLocalItems = nil
         let directory = localPath
@@ -435,11 +524,12 @@ final class MainViewModel: ObservableObject {
         localLoadGeneration += 1
         let generation = localLoadGeneration
 
+        let loader = localItemsLoader
         Task {
             let items: [LocalFileItem]
             do {
                 items = try await BlockingWork.run(priority: .userInitiated) {
-                    try LocalFileItem.list(directory: directory, showHiddenFiles: includesHiddenFiles)
+                    try loader(directory, includesHiddenFiles)
                 }
             } catch {
                 guard generation == localLoadGeneration else { return }
@@ -518,6 +608,7 @@ final class MainViewModel: ObservableObject {
         }
 
         do {
+            var restoredRemoteListing: (path: String, items: [RemoteFileRecord])?
             try await prepareRemoteWorkingDirectory(connectionGeneration: generation)
             guard generation == connectionGeneration, bridge.isConnected else { return }
             if let profileID = lastConnectedProfileID ?? bridge.connectedProfileID,
@@ -525,15 +616,15 @@ final class MainViewModel: ObservableObject {
                 // A configured initial path takes priority; the last visited
                 // path is only a fallback.
                 let targetRemote = profile.initialRemotePath ?? profile.lastRemotePath
-                if let savedRemotePath = targetRemote, !savedRemotePath.isEmpty {
-                    if await remoteDirectoryExists(savedRemotePath) {
-                        guard generation == connectionGeneration, bridge.isConnected else { return }
-                        applyRemotePath(savedRemotePath, recordHistory: false)
-                        remoteHistory.reset(to: savedRemotePath)
-                    }
+                if let savedRemotePath = targetRemote, !savedRemotePath.isEmpty,
+                   let items = await remoteDirectoryListing(savedRemotePath) {
+                    guard generation == connectionGeneration, bridge.isConnected else { return }
+                    applyRemotePath(savedRemotePath, recordHistory: false)
+                    remoteHistory.reset(to: savedRemotePath)
+                    restoredRemoteListing = (path: savedRemotePath, items: items)
                 }
             }
-            await reloadRemote()
+            await reloadRemote(prefetched: restoredRemoteListing)
             guard generation == connectionGeneration, bridge.isConnected else { return }
             if let profileID = lastConnectedProfileID ?? bridge.connectedProfileID,
                let profile = connectionList.profiles.first(where: { $0.id == profileID }) {
@@ -546,7 +637,6 @@ final class MainViewModel: ObservableObject {
                     if FileManager.default.fileExists(atPath: localURL.path) {
                         guard generation == connectionGeneration, bridge.isConnected else { return }
                         applyLocalPath(localURL, recordHistory: false)
-                        reloadLocal()
                     }
                 }
             }
@@ -602,12 +692,8 @@ final class MainViewModel: ObservableObject {
     private func jumpToLocalBookmark(_ bookmark: PathBookmark) {
         if bookmark.securityScopedBookmark != nil {
             do {
-                if let url = try pathBookmarkService.resolveLocalAccess(
-                    for: bookmark,
-                    preserving: defaultLocalAccessURL
-                ) {
+                if let url = try pathBookmarkService.resolveLocalAccess(for: bookmark) {
                     applyLocalPath(url)
-                    reloadLocal()
                     return
                 }
             } catch {
@@ -616,11 +702,10 @@ final class MainViewModel: ObservableObject {
         }
 
         applyLocalPath(URL(fileURLWithPath: bookmark.path, isDirectory: true))
-        reloadLocal()
     }
 
     private func releasePathBookmarkAccess() {
-        pathBookmarkService.releaseAccess(preserving: defaultLocalAccessURL)
+        pathBookmarkService.releaseAccess()
     }
 
     func restorePathBookmarkAccess() {
@@ -632,13 +717,8 @@ final class MainViewModel: ObservableObject {
         }
     }
 
-    private func remoteDirectoryExists(_ path: String) async -> Bool {
-        do {
-            _ = try await bridge.listDirectory(path: path)
-            return true
-        } catch {
-            return false
-        }
+    private func remoteDirectoryListing(_ path: String) async -> [RemoteFileRecord]? {
+        try? await bridge.listDirectory(path: path)
     }
 
     func prepareRemoteWorkingDirectory(connectionGeneration generation: Int) async throws {
@@ -700,7 +780,9 @@ final class MainViewModel: ObservableObject {
         Task { await reloadRemote() }
     }
 
-    func reloadRemote() async {
+    func reloadRemote(
+        prefetched: (path: String, items: [RemoteFileRecord])? = nil
+    ) async {
         cachedDisplayedRemoteItems = nil
         guard bridge.isConnected else {
             remoteItems = []
@@ -714,7 +796,12 @@ final class MainViewModel: ObservableObject {
         isLoadingRemote = true
 
         do {
-            let items = try await bridge.listDirectory(path: path)
+            let items: [RemoteFileRecord]
+            if let prefetched, prefetched.path == path {
+                items = prefetched.items
+            } else {
+                items = try await bridge.listDirectory(path: path)
+            }
             let filtered = items.filter { item in
                 guard RemotePath.pathMatchesEntry(
                     parent: path,
@@ -826,11 +913,29 @@ final class MainViewModel: ObservableObject {
     }
 
     var filteredLocalItems: [LocalFileItem] {
-        guard !localFilter.isEmpty else { return localItems }
-        return localItems.filter { item in
-            item.name.localizedCaseInsensitiveContains(localFilter)
-        }
+        localFilteredItemsCache.items(
+            inputVersion: localFileItemsVersion,
+            source: localItems,
+            filter: localFilter,
+            name: { $0.name }
+        )
     }
+
+    func sortedLocalItems(using sortOrder: [KeyPathComparator<LocalFileItem>]) -> [LocalFileItem] {
+        let source = filteredLocalItems
+        return localSortedItemsCache.items(
+            sourceRevision: localFilteredItemsCache.revision,
+            source: source,
+            sortOrder: sortOrder,
+            isDirectory: { $0.isDirectory }
+        )
+    }
+
+    #if DEBUG
+    var localFileTableCacheMetricsForTesting: (filterComputations: Int, sortComputations: Int) {
+        (localFilteredItemsCache.revision, localSortedItemsCache.computationCount)
+    }
+    #endif
 
     var localTableItems: [LocalFileItem] {
         var items = filteredLocalItems
@@ -841,11 +946,29 @@ final class MainViewModel: ObservableObject {
     }
 
     var filteredRemoteItems: [RemoteFileRecord] {
-        guard !remoteFilter.isEmpty else { return remoteItems }
-        return remoteItems.filter { item in
-            item.name.localizedCaseInsensitiveContains(remoteFilter)
-        }
+        remoteFilteredItemsCache.items(
+            inputVersion: remoteFileItemsVersion,
+            source: remoteItems,
+            filter: remoteFilter,
+            name: { $0.name }
+        )
     }
+
+    func sortedRemoteItems(using sortOrder: [KeyPathComparator<RemoteFileRecord>]) -> [RemoteFileRecord] {
+        let source = filteredRemoteItems
+        return remoteSortedItemsCache.items(
+            sourceRevision: remoteFilteredItemsCache.revision,
+            source: source,
+            sortOrder: sortOrder,
+            isDirectory: { $0.isDirectory }
+        )
+    }
+
+    #if DEBUG
+    var remoteFileTableCacheMetricsForTesting: (filterComputations: Int, sortComputations: Int) {
+        (remoteFilteredItemsCache.revision, remoteSortedItemsCache.computationCount)
+    }
+    #endif
 
     var remoteTableItems: [RemoteFileRecord] {
         var items = filteredRemoteItems
@@ -1291,8 +1414,8 @@ final class MainViewModel: ObservableObject {
     func commitLocalRename() async {
         guard let target = localRenameTarget else { return }
         let name = localRenameText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard RemotePath.isValidEntryName(name) else {
-            errorMessage = RemoteEntryNameError.invalidCharacters.localizedDescription
+        guard EntryNameValidator.isValidSingleComponent(name) else {
+            errorMessage = LocalFileOperationError.invalidName.localizedDescription
             return
         }
         guard name != target.name else {
@@ -1324,8 +1447,8 @@ final class MainViewModel: ObservableObject {
 
     func commitLocalMkdir() async {
         let name = localMkdirName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard RemotePath.isValidEntryName(name) else {
-            errorMessage = RemoteEntryNameError.invalidCharacters.localizedDescription
+        guard EntryNameValidator.isValidSingleComponent(name) else {
+            errorMessage = LocalFileOperationError.invalidName.localizedDescription
             return
         }
         do {

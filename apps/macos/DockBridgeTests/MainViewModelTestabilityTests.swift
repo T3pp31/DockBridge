@@ -118,6 +118,39 @@ final class MainViewModelTestabilityTests: XCTestCase {
         )
     }
 
+    private final class LocalListingProbe: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries = 0
+
+        var entryCount: Int {
+            lock.withLock { entries }
+        }
+
+        func enter() {
+            lock.withLock {
+                entries += 1
+            }
+        }
+    }
+
+    private func makeLocalListingProbeViewModel(probe: LocalListingProbe) -> MainViewModel {
+        MainViewModel(
+            settings: settings,
+            bookmarkService: bookmarkService,
+            pathBookmarkStore: pathBookmarkStore,
+            bridge: bridge,
+            connectionList: connectionList,
+            transferQueue: transferQueue,
+            localItemsLoader: { directory, includesHiddenFiles in
+                probe.enter()
+                return try LocalFileItem.list(
+                    directory: directory,
+                    showHiddenFiles: includesHiddenFiles
+                )
+            }
+        )
+    }
+
     // MARK: - Remote delete confirmation
 
     func testRemoteDeleteWaitsForConfirmationAndDeletesOnlyOnce() async {
@@ -362,23 +395,28 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertTrue(bridge.renamedNoOverwrite.isEmpty)
         XCTAssertEqual(viewModel.errorMessage, String(localized: "Unable to check the remote destination. Try again."))
 
-        bridge.directoryListings["/target"] = [makeRemoteItem(name: "file.txt", path: "/target/file.txt")]
+        bridge.remotePathAvailability["/target/file.txt"] = true
         let collisionResult = await viewModel.moveRemoteItem(from: "/source/file.txt", toDirectory: "/target")
         XCTAssertFalse(collisionResult)
         XCTAssertTrue(bridge.renamedNoOverwrite.isEmpty)
 
-        bridge.directoryListings["/target"] = []
+        bridge.remotePathAvailability["/target/file.txt"] = false
+        let listingCountBeforeAbsentMove = bridge.listedDirectories.count
         let absentResult = await viewModel.moveRemoteItem(from: "/source/file.txt", toDirectory: "/target")
         XCTAssertTrue(absentResult)
         XCTAssertEqual(bridge.renamedNoOverwrite.count, 1)
         XCTAssertEqual(bridge.renamedNoOverwrite.first?.to, "/target/file.txt")
+        XCTAssertFalse(
+            bridge.listedDirectories.dropFirst(listingCountBeforeAbsentMove).contains("/target"),
+            "a conclusive single-path stat must not list the move target parent"
+        )
     }
 
     func testRemoteMoveReportsDestinationCreatedDuringRenameRace() async {
         // Given: the destination is absent when checked, but the rename loses
         // the race to another writer that creates it
         bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
-        bridge.directoryListings["/target"] = []
+        bridge.remotePathAvailability["/target/file.txt"] = false
         bridge.renameNoOverwriteFails = true
 
         // When: moving
@@ -399,7 +437,7 @@ final class MainViewModelTestabilityTests: XCTestCase {
         // Given: the destination is absent when checked, but another writer
         // creates it before the rename
         bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
-        bridge.directoryListings["/target"] = []
+        bridge.remotePathAvailability["/target/new.txt"] = false
         bridge.renameNoOverwriteFails = true
         viewModel.beginRename(item: makeRemoteItem(name: "old.txt", path: "/target/old.txt"))
         viewModel.renameText = "new.txt"
@@ -481,7 +519,7 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertNotNil(viewModel.renameTarget)
         XCTAssertEqual(viewModel.errorMessage, String(localized: "Unable to check the remote destination. Try again."))
 
-        bridge.directoryListings["/target"] = [makeRemoteItem(name: "new.txt", path: "/target/new.txt")]
+        bridge.remotePathAvailability["/target/new.txt"] = true
         await viewModel.commitRename()
         XCTAssertTrue(bridge.renamedNoOverwrite.isEmpty)
         XCTAssertNotNil(viewModel.renameTarget)
@@ -489,7 +527,8 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertEqual(viewModel.errorMessage, String(localized: "A file already exists at the destination."))
 
         viewModel.errorMessage = nil
-        bridge.directoryListings["/target"] = []
+        bridge.remotePathAvailability["/target/new.txt"] = false
+        let listingCountBeforeSuccessfulRename = bridge.listedDirectories.count
         await viewModel.commitRename()
         XCTAssertEqual(bridge.renamedNoOverwrite.count, 1)
         XCTAssertEqual(bridge.renamedNoOverwrite.first?.from, "/target/old.txt")
@@ -497,6 +536,28 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertNil(viewModel.renameTarget)
         XCTAssertTrue(viewModel.renameText.isEmpty)
         XCTAssertNil(viewModel.errorMessage)
+        XCTAssertEqual(bridge.remotePathChecks.count, 3)
+        XCTAssertEqual(Set(bridge.remotePathChecks), ["/target/new.txt"])
+        XCTAssertFalse(
+            bridge.listedDirectories.dropFirst(listingCountBeforeSuccessfulRename).contains("/target"),
+            "a conclusive single-path stat must not fall back to listing the parent"
+        )
+    }
+
+    func testRemoteRenameUsesParentListingOnlyWhenSinglePathStatIsInconclusive() async {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
+        bridge.directoryListings["/"] = []
+        bridge.directoryListings["/target"] = []
+        viewModel.beginRename(item: makeRemoteItem(name: "old.txt", path: "/target/old.txt"))
+        viewModel.renameText = "new.txt"
+
+        await viewModel.commitRename()
+
+        XCTAssertEqual(bridge.renamedNoOverwrite.count, 1)
+        XCTAssertEqual(bridge.renamedNoOverwrite.first?.to, "/target/new.txt")
+        XCTAssertEqual(bridge.remotePathChecks, ["/target/new.txt"])
+        XCTAssertEqual(bridge.listedDirectories.first, "/target")
+        XCTAssertEqual(bridge.listedDirectories.filter { $0 == "/target" }.count, 1)
     }
 
     private func makeTrackedRemoteEditFile(
@@ -663,6 +724,157 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertTrue(viewModel.remoteTableItems.first?.isParentDirectory == true)
     }
 
+
+    func testLocalFileTableCachePreservesFolderFirstOrderingAndSkipsUnrelatedChanges() async throws {
+        let directory = baseDirectory.appendingPathComponent("local-sort-cache", isDirectory: true)
+        let folder = directory.appendingPathComponent("afolder", isDirectory: true)
+        let secondFolder = directory.appendingPathComponent("bfolder", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: secondFolder, withIntermediateDirectories: true)
+        try "z".write(to: directory.appendingPathComponent("z.txt"), atomically: true, encoding: .utf8)
+        try "y".write(to: directory.appendingPathComponent("y.txt"), atomically: true, encoding: .utf8)
+        viewModel.localPath = directory
+
+        let loaded = expectation(description: "Local items loaded")
+        let subscription = viewModel.$localItems.dropFirst().sink { _ in loaded.fulfill() }
+        viewModel.reloadLocal()
+        await fulfillment(of: [loaded], timeout: 5)
+        subscription.cancel()
+
+        let forwardName = [KeyPathComparator(\LocalFileItem.name, order: .forward)]
+        let descendingName = [KeyPathComparator(\LocalFileItem.name, order: .reverse)]
+        XCTAssertEqual(
+            viewModel.sortedLocalItems(using: forwardName).map(\.name),
+            ["afolder", "bfolder", "y.txt", "z.txt"]
+        )
+        XCTAssertEqual(
+            viewModel.sortedLocalItems(using: descendingName).map(\.name),
+            ["bfolder", "afolder", "z.txt", "y.txt"]
+        )
+        let metricsBeforeUnrelatedChanges = viewModel.localFileTableCacheMetricsForTesting
+
+        viewModel.selectedLocalItemIDs = Set(viewModel.localItems.map(\.id))
+        viewModel.errorMessage = "unrelated state"
+        XCTAssertEqual(
+            viewModel.sortedLocalItems(using: descendingName).map(\.name),
+            ["bfolder", "afolder", "z.txt", "y.txt"]
+        )
+        let localMetricsAfterUnrelatedChanges = viewModel.localFileTableCacheMetricsForTesting
+        XCTAssertEqual(
+            localMetricsAfterUnrelatedChanges.filterComputations,
+            metricsBeforeUnrelatedChanges.filterComputations
+        )
+        XCTAssertEqual(
+            localMetricsAfterUnrelatedChanges.sortComputations,
+            metricsBeforeUnrelatedChanges.sortComputations
+        )
+
+        viewModel.localFilter = "folder"
+        XCTAssertEqual(
+            viewModel.sortedLocalItems(using: descendingName).map(\.name),
+            ["bfolder", "afolder"]
+        )
+        let localMetricsAfterFilterChange = viewModel.localFileTableCacheMetricsForTesting
+        XCTAssertTrue(
+            localMetricsAfterFilterChange.filterComputations > metricsBeforeUnrelatedChanges.filterComputations
+        )
+        XCTAssertTrue(
+            localMetricsAfterFilterChange.sortComputations > metricsBeforeUnrelatedChanges.sortComputations
+        )
+
+        viewModel.localFilter = ""
+        _ = viewModel.sortedLocalItems(using: descendingName)
+        let metricsBeforeItemsChange = viewModel.localFileTableCacheMetricsForTesting
+        try "x".write(to: directory.appendingPathComponent("x.txt"), atomically: true, encoding: .utf8)
+        let reloaded = expectation(description: "Updated local items loaded")
+        let reloadSubscription = viewModel.$localItems
+            .dropFirst()
+            .first(where: { $0.contains { $0.name == "x.txt" } })
+            .sink { _ in reloaded.fulfill() }
+        viewModel.reloadLocal()
+        await fulfillment(of: [reloaded], timeout: 5)
+        reloadSubscription.cancel()
+
+        XCTAssertEqual(
+            viewModel.sortedLocalItems(using: descendingName).map(\.name),
+            ["bfolder", "afolder", "z.txt", "y.txt", "x.txt"]
+        )
+        let metricsAfterItemsChange = viewModel.localFileTableCacheMetricsForTesting
+        XCTAssertTrue(
+            metricsAfterItemsChange.filterComputations > metricsBeforeItemsChange.filterComputations
+        )
+        XCTAssertTrue(
+            metricsAfterItemsChange.sortComputations > metricsBeforeItemsChange.sortComputations
+        )
+    }
+
+    func testRemoteFileTableCachePreservesFolderFirstOrderingAndSkipsUnrelatedChanges() async {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
+        viewModel.remotePath = "/srv"
+        bridge.directoryListings["/srv"] = [
+            makeRemoteItem(name: "afolder", path: "/srv/afolder", isDirectory: true),
+            makeRemoteItem(name: "bfolder", path: "/srv/bfolder", isDirectory: true),
+            makeRemoteItem(name: "z.txt", path: "/srv/z.txt"),
+            makeRemoteItem(name: "y.txt", path: "/srv/y.txt")
+        ]
+
+        await viewModel.reloadRemote()
+
+        let descendingName = [KeyPathComparator(\RemoteFileRecord.name, order: .reverse)]
+        XCTAssertEqual(
+            viewModel.sortedRemoteItems(using: descendingName).map(\.name),
+            ["bfolder", "afolder", "z.txt", "y.txt"]
+        )
+        let metricsBeforeUnrelatedChanges = viewModel.remoteFileTableCacheMetricsForTesting
+
+        viewModel.selectedRemoteItemIDs = Set(viewModel.remoteItems.map(\.id))
+        viewModel.errorMessage = "unrelated state"
+        XCTAssertEqual(
+            viewModel.sortedRemoteItems(using: descendingName).map(\.name),
+            ["bfolder", "afolder", "z.txt", "y.txt"]
+        )
+        let remoteMetricsAfterUnrelatedChanges = viewModel.remoteFileTableCacheMetricsForTesting
+        XCTAssertEqual(
+            remoteMetricsAfterUnrelatedChanges.filterComputations,
+            metricsBeforeUnrelatedChanges.filterComputations
+        )
+        XCTAssertEqual(
+            remoteMetricsAfterUnrelatedChanges.sortComputations,
+            metricsBeforeUnrelatedChanges.sortComputations
+        )
+
+        viewModel.remoteFilter = "folder"
+        XCTAssertEqual(
+            viewModel.sortedRemoteItems(using: descendingName).map(\.name),
+            ["bfolder", "afolder"]
+        )
+        let remoteMetricsAfterFilterChange = viewModel.remoteFileTableCacheMetricsForTesting
+        XCTAssertTrue(
+            remoteMetricsAfterFilterChange.filterComputations > metricsBeforeUnrelatedChanges.filterComputations
+        )
+        XCTAssertTrue(
+            remoteMetricsAfterFilterChange.sortComputations > metricsBeforeUnrelatedChanges.sortComputations
+        )
+
+        viewModel.remoteFilter = ""
+        _ = viewModel.sortedRemoteItems(using: descendingName)
+        let metricsBeforeItemsChange = viewModel.remoteFileTableCacheMetricsForTesting
+        bridge.directoryListings["/srv"]?.append(makeRemoteItem(name: "x.txt", path: "/srv/x.txt"))
+        await viewModel.reloadRemote()
+
+        XCTAssertEqual(
+            viewModel.sortedRemoteItems(using: descendingName).map(\.name),
+            ["bfolder", "afolder", "z.txt", "y.txt", "x.txt"]
+        )
+        let metricsAfterItemsChange = viewModel.remoteFileTableCacheMetricsForTesting
+        XCTAssertTrue(
+            metricsAfterItemsChange.filterComputations > metricsBeforeItemsChange.filterComputations
+        )
+        XCTAssertTrue(
+            metricsAfterItemsChange.sortComputations > metricsBeforeItemsChange.sortComputations
+        )
+    }
+
     // MARK: - Hidden files
 
     func testReloadRemoteHidesDotFilesWhenSettingIsOff() async {
@@ -761,6 +973,72 @@ final class MainViewModelTestabilityTests: XCTestCase {
     }
 
     // MARK: - Local pane operations
+
+    func testJumpToLocalBookmarkSchedulesSingleLocalReload() async throws {
+        let targetDirectory = baseDirectory.appendingPathComponent("target", isDirectory: true)
+        try FileManager.default.createDirectory(at: targetDirectory, withIntermediateDirectories: true)
+        try "contents".write(
+            to: targetDirectory.appendingPathComponent("file.txt"),
+            atomically: true,
+            encoding: .utf8
+        )
+        let probe = LocalListingProbe()
+        let localViewModel = makeLocalListingProbeViewModel(probe: probe)
+        let bookmark = PathBookmark(
+            name: "Target",
+            path: targetDirectory.path,
+            pane: .local,
+            securityScopedBookmark: nil
+        )
+        let generationBeforeJump = localViewModel.localReloadGenerationForTesting
+        let loaded = expectation(description: "Local bookmark items loaded")
+        let subscription = localViewModel.$localItems
+            .dropFirst()
+            .first(where: { !$0.isEmpty })
+            .sink { _ in loaded.fulfill() }
+
+        localViewModel.jumpToBookmark(bookmark)
+
+        XCTAssertEqual(localViewModel.localReloadGenerationForTesting, generationBeforeJump + 1)
+        await fulfillment(of: [loaded], timeout: 2)
+        subscription.cancel()
+        XCTAssertEqual(probe.entryCount, 1)
+        XCTAssertEqual(localViewModel.localItems.map(\.name), ["file.txt"])
+    }
+
+    func testJumpToSecurityScopedLocalBookmarkSchedulesSingleLocalReload() async throws {
+        let targetDirectory = baseDirectory.appendingPathComponent("scoped-target", isDirectory: true)
+        try FileManager.default.createDirectory(at: targetDirectory, withIntermediateDirectories: true)
+        try "contents".write(
+            to: targetDirectory.appendingPathComponent("scoped-file.txt"),
+            atomically: true,
+            encoding: .utf8
+        )
+        let probe = LocalListingProbe()
+        let localViewModel = makeLocalListingProbeViewModel(probe: probe)
+        defer { localViewModel.onDisappear() }
+        let scopedData = try bookmarkService.createBookmark(for: targetDirectory)
+        let bookmark = PathBookmark(
+            name: "Scoped Target",
+            path: targetDirectory.path,
+            pane: .local,
+            securityScopedBookmark: scopedData
+        )
+        let generationBeforeJump = localViewModel.localReloadGenerationForTesting
+        let loaded = expectation(description: "Security-scoped bookmark items loaded")
+        let subscription = localViewModel.$localItems
+            .dropFirst()
+            .first(where: { !$0.isEmpty })
+            .sink { _ in loaded.fulfill() }
+
+        localViewModel.jumpToBookmark(bookmark)
+
+        XCTAssertEqual(localViewModel.localReloadGenerationForTesting, generationBeforeJump + 1)
+        await fulfillment(of: [loaded], timeout: 2)
+        subscription.cancel()
+        XCTAssertEqual(probe.entryCount, 1)
+        XCTAssertEqual(localViewModel.localItems.map(\.name), ["scoped-file.txt"])
+    }
 
     func testCommitLocalRenameRenamesItemAndUpdatesSelection() async throws {
         let sourceURL = baseDirectory.appendingPathComponent("before.txt")
@@ -1561,6 +1839,77 @@ final class MainViewModelTestabilityTests: XCTestCase {
             FileManager.default.fileExists(atPath: legacyDirectory.path),
             "legacy session with a missing local file must be preserved"
         )
+    }
+
+    // MARK: - Path restoration
+
+    func testConnectionRestoreReusesSavedRemoteListing() async throws {
+        var profile = makeProfile(name: "Connected")
+        profile.initialRemotePath = "/srv/saved"
+        try store.saveProfiles([profile])
+        connectionList.load()
+        let savedItem = makeRemoteItem(name: "saved.txt", path: "/srv/saved/saved.txt")
+        bridge.connectionStatus = .connected(endpoint: profile.endpointLabel)
+        bridge.connectedProfileID = profile.id
+        bridge.initialRemoteDirectory = "/"
+        bridge.directoryListings["/"] = []
+        bridge.directoryListings["/srv/saved"] = [savedItem]
+
+        await viewModel.onConnectionChanged(isConnected: true)
+
+        XCTAssertEqual(viewModel.remotePath, "/srv/saved")
+        XCTAssertEqual(bridge.listedDirectories, ["/srv/saved"])
+        XCTAssertEqual(viewModel.remoteItems.map(\.path), [savedItem.path])
+    }
+
+    func testConnectionRestoreFallsBackWhenSavedRemotePathIsMissing() async throws {
+        var profile = makeProfile(name: "Connected")
+        profile.initialRemotePath = "/srv/missing"
+        try store.saveProfiles([profile])
+        connectionList.load()
+        bridge.connectionStatus = .connected(endpoint: profile.endpointLabel)
+        bridge.connectedProfileID = profile.id
+        bridge.initialRemoteDirectory = "/"
+        bridge.directoryListings["/"] = []
+
+        await viewModel.onConnectionChanged(isConnected: true)
+
+        XCTAssertEqual(viewModel.remotePath, "/")
+        XCTAssertEqual(bridge.listedDirectories, ["/srv/missing", "/"])
+    }
+
+    func testConnectionRestoreSchedulesSingleLocalReload() async throws {
+        let targetDirectory = baseDirectory.appendingPathComponent("restored-local", isDirectory: true)
+        try FileManager.default.createDirectory(at: targetDirectory, withIntermediateDirectories: true)
+        try "contents".write(
+            to: targetDirectory.appendingPathComponent("restored.txt"),
+            atomically: true,
+            encoding: .utf8
+        )
+        var profile = makeProfile(name: "Connected")
+        profile.initialLocalPath = targetDirectory.path
+        try store.saveProfiles([profile])
+        connectionList.load()
+        bridge.connectionStatus = .connected(endpoint: profile.endpointLabel)
+        bridge.connectedProfileID = profile.id
+        bridge.initialRemoteDirectory = "/"
+        bridge.directoryListings["/"] = []
+        let probe = LocalListingProbe()
+        let localViewModel = makeLocalListingProbeViewModel(probe: probe)
+        let generationBeforeConnect = localViewModel.localReloadGenerationForTesting
+        let loaded = expectation(description: "Restored local items loaded")
+        let subscription = localViewModel.$localItems
+            .dropFirst()
+            .first(where: { !$0.isEmpty })
+            .sink { _ in loaded.fulfill() }
+
+        await localViewModel.onConnectionChanged(isConnected: true)
+
+        XCTAssertEqual(localViewModel.localReloadGenerationForTesting, generationBeforeConnect + 1)
+        await fulfillment(of: [loaded], timeout: 2)
+        subscription.cancel()
+        XCTAssertEqual(probe.entryCount, 1)
+        XCTAssertEqual(localViewModel.localItems.map(\.name), ["restored.txt"])
     }
 
     // MARK: - Path saving on disconnect

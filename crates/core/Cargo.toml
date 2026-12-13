@@ -20,6 +20,7 @@ async-trait.workspace = true
 base64.workspace = true
 hmac.workspace = true
 dirs.workspace = true
+futures-util.workspace = true
 libc = "0.2"
 # rand 0.10 is the current stable series on crates.io; the default
 # features already provide rng/thread_rng APIs.
@@ -32,18 +33,20 @@ sha1.workspace = true
 subtle.workspace = true
 ssh-key.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "io-util", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
 tokio-util.workspace = true
 toml.workspace = true
+unicode-normalization = "0.1"
 tracing.workspace = true
 zeroize.workspace = true
 tempfile = { version = "3", optional = true }
 
 [features]
-test-support = ["dep:tempfile"]
+test-support = ["dep:tempfile", "tokio/net", "tokio/rt-multi-thread", "tokio/signal"]
 
 [dev-dependencies]
 base64.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "process", "rt-multi-thread"] }
 proptest = "1"
 rand = "0.10"
 ssh-key.workspace = true

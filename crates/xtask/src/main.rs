@@ -13,7 +13,7 @@ fn main() {
     let result = match cli.command {
         Commands::Verify { command } => match command {
             VerifyCommand::Quick { dry_run } => verify::quick(dry_run),
-            VerifyCommand::FeatureHygiene => verify::fixture_feature_hygiene(),
+            VerifyCommand::FeatureHygiene => verify::dependency_feature_hygiene(),
         },
         Commands::Fixture { command } => match command {
             FixtureCommand::Sftp => fixture::sftp(),

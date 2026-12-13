@@ -40,6 +40,16 @@ pub const MAX_TRANSFER_UPLOAD_PIPELINE_DEPTH: usize = 256;
 /// keeping memory bounded.
 pub const DEFAULT_TRANSFER_UPLOAD_PIPELINE_DEPTH: usize = 64;
 
+/// Minimum concurrent file transfers in one batch.
+pub const MIN_TRANSFER_FILE_PARALLELISM: usize = 1;
+/// Maximum concurrent file transfers in one batch.
+pub const MAX_TRANSFER_FILE_PARALLELISM: usize = 4;
+/// Default concurrent file transfers in one batch.
+///
+/// Two files keep small-file batch RTTs overlapping without multiplying the
+/// per-file pipelined memory budget as aggressively as higher values.
+pub const DEFAULT_TRANSFER_FILE_PARALLELISM: usize = 2;
+
 /// Resource limits applied while recursively walking local or remote directory trees.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DirectoryWalkLimits {
@@ -88,6 +98,9 @@ pub struct AppConfig {
     /// upload (pipelined SFTP writes hide per-request round-trip latency).
     /// Peak buffered memory is roughly `depth × ~256 KiB` (SFTP packet ceiling).
     pub transfer_upload_pipeline_depth: usize,
+    /// Maximum number of file transfer tasks executed concurrently within one
+    /// batch. This is separate from per-file SFTP pipeline depth.
+    pub transfer_file_parallelism: usize,
     /// Path to the DockBridge known hosts JSON store.
     pub known_hosts_path: PathBuf,
     /// Path to the OpenSSH `known_hosts` file merged on connect.
@@ -125,6 +138,7 @@ impl Default for AppConfig {
             transfer_chunk_size_bytes: DEFAULT_TRANSFER_CHUNK_SIZE_BYTES,
             transfer_download_pipeline_depth: DEFAULT_TRANSFER_DOWNLOAD_PIPELINE_DEPTH,
             transfer_upload_pipeline_depth: DEFAULT_TRANSFER_UPLOAD_PIPELINE_DEPTH,
+            transfer_file_parallelism: DEFAULT_TRANSFER_FILE_PARALLELISM,
             known_hosts_path: default_known_hosts_path(),
             openssh_known_hosts_path: default_openssh_known_hosts_path(),
             merge_openssh_known_hosts_on_connect: true,
@@ -223,6 +237,8 @@ impl AppConfig {
             validate_transfer_download_pipeline_depth(self.transfer_download_pipeline_depth);
         self.transfer_upload_pipeline_depth =
             validate_transfer_upload_pipeline_depth(self.transfer_upload_pipeline_depth);
+        self.transfer_file_parallelism =
+            validate_transfer_file_parallelism(self.transfer_file_parallelism);
         ensure_range(
             "directory_walk_max_files",
             self.directory_walk_max_files,
@@ -364,6 +380,17 @@ pub fn clamp_transfer_upload_pipeline_depth(depth: usize) -> usize {
         MIN_TRANSFER_UPLOAD_PIPELINE_DEPTH,
         MAX_TRANSFER_UPLOAD_PIPELINE_DEPTH,
     )
+}
+
+/// Validates a batch file-transfer parallelism value from configuration.
+pub fn validate_transfer_file_parallelism(parallelism: usize) -> usize {
+    clamp_transfer_file_parallelism(parallelism)
+}
+
+/// Clamps batch file-transfer parallelism to the allowed range
+/// ([`MIN_TRANSFER_FILE_PARALLELISM`] ..= [`MAX_TRANSFER_FILE_PARALLELISM`]).
+pub fn clamp_transfer_file_parallelism(parallelism: usize) -> usize {
+    parallelism.clamp(MIN_TRANSFER_FILE_PARALLELISM, MAX_TRANSFER_FILE_PARALLELISM)
 }
 
 /// Expands a leading `~` to the user's home directory.
@@ -749,6 +776,27 @@ mod tests {
     }
 
     #[test]
+    fn clamp_transfer_file_parallelism_enforces_bounds() {
+        assert_eq!(
+            clamp_transfer_file_parallelism(0),
+            MIN_TRANSFER_FILE_PARALLELISM
+        );
+        assert_eq!(
+            clamp_transfer_file_parallelism(MIN_TRANSFER_FILE_PARALLELISM),
+            MIN_TRANSFER_FILE_PARALLELISM
+        );
+        assert_eq!(
+            clamp_transfer_file_parallelism(MAX_TRANSFER_FILE_PARALLELISM),
+            MAX_TRANSFER_FILE_PARALLELISM
+        );
+        assert_eq!(
+            clamp_transfer_file_parallelism(MAX_TRANSFER_FILE_PARALLELISM + 1),
+            MAX_TRANSFER_FILE_PARALLELISM
+        );
+        assert_eq!(DEFAULT_TRANSFER_FILE_PARALLELISM, 2);
+    }
+
+    #[test]
     fn clamp_transfer_upload_pipeline_depth_enforces_bounds() {
         // Given: pipeline depths at and beyond the allowed range
         // When: clamp_transfer_upload_pipeline_depth is called
@@ -1000,6 +1048,7 @@ mod tests {
         // Given: out-of-range pipeline depth
         let config = AppConfig {
             transfer_download_pipeline_depth: 0,
+            transfer_file_parallelism: 0,
             ..AppConfig::default()
         };
 
@@ -1009,6 +1058,10 @@ mod tests {
         assert_eq!(
             config.transfer_download_pipeline_depth,
             MIN_TRANSFER_DOWNLOAD_PIPELINE_DEPTH
+        );
+        assert_eq!(
+            config.transfer_file_parallelism,
+            MIN_TRANSFER_FILE_PARALLELISM
         );
     }
 

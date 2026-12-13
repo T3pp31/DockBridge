@@ -9,7 +9,7 @@ use zeroize::Zeroize;
 
 use super::algorithm_policy::build_client_config;
 use super::key_file::load_private_key;
-use crate::config::AppConfig;
+use crate::config::{clamp_transfer_file_parallelism, AppConfig};
 use crate::error::{AuthError, ConnectionError, SecurityError, SftpError};
 use crate::security::{fingerprint_sha256, HostKeyCheckResult, KnownHostsManager};
 
@@ -31,6 +31,7 @@ pub struct SshSession {
     port: u16,
     username: String,
     upload_pipeline_depth: usize,
+    file_parallelism: usize,
 }
 
 struct SshClientHandler {
@@ -262,6 +263,7 @@ impl SshSession {
             port,
             username,
             upload_pipeline_depth: config.transfer_upload_pipeline_depth,
+            file_parallelism: clamp_transfer_file_parallelism(config.transfer_file_parallelism),
         })
     }
 
@@ -289,6 +291,12 @@ impl SshSession {
     /// when this session was created.
     pub(crate) fn upload_pipeline_depth(&self) -> usize {
         self.upload_pipeline_depth
+    }
+
+    /// Maximum number of concurrent file transfers configured when this
+    /// session was created.
+    pub(crate) fn file_parallelism(&self) -> usize {
+        self.file_parallelism
     }
 }
 

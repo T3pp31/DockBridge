@@ -52,6 +52,7 @@ final class AppSettingsServiceRobustnessTests: XCTestCase {
         config.transferChunkSizeBytes = 65_536
         config.transferDownloadPipelineDepth = 8
         config.transferUploadPipelineDepth = 16
+        config.transferFileParallelism = 3
         config.sshInactivityTimeoutSecs = 90
         config.sshKeepaliveIntervalSecs = 15
         config.defaultLocalPath = "/tmp/custom-local-directory"
@@ -194,6 +195,14 @@ final class AppSettingsServiceRobustnessTests: XCTestCase {
 
         // Then: it is clamped to the maximum
         XCTAssertEqual(highConfig.transferUploadPipelineDepth, 256)
+    }
+
+    func testLoadConfigClampsFileParallelismToSupportedRange() {
+        defaults().set(0, forKey: AppSettingsKeys.transferFileParallelism)
+        XCTAssertEqual(service.loadConfig().transferFileParallelism, 1)
+
+        defaults().set(Int.max, forKey: AppSettingsKeys.transferFileParallelism)
+        XCTAssertEqual(service.loadConfig().transferFileParallelism, 4)
     }
 
     func testLoadConfigClampsDownloadPipelineDepthToSupportedRange() {

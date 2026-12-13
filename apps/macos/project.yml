@@ -73,10 +73,10 @@ targets:
           "$ROOT/scripts/generate-app-update-config.sh"
       - name: Verify Rust Artifacts
         shell: /bin/bash
-        # This read-only check stays inside Xcode's user-script sandbox. Rust
-        # compilation and UniFFI generation run explicitly outside Xcode via
-        # scripts/generate-uniffi.sh (issue #1227).
-        basedOnDependencyAnalysis: false
+        # This check stays inside Xcode's user-script sandbox and writes only
+        # its verification marker. Rust compilation and UniFFI generation run
+        # explicitly outside Xcode via scripts/generate-uniffi.sh (issue #1227).
+        basedOnDependencyAnalysis: true
         inputFiles:
           - $(PROJECT_DIR)/../../Cargo.lock
           - $(PROJECT_DIR)/../../Cargo.toml
@@ -85,16 +85,30 @@ targets:
           - $(PROJECT_DIR)/../../vendor
           - $(PROJECT_DIR)/../../scripts/build-rust.sh
           - $(PROJECT_DIR)/../../scripts/generate-uniffi.sh
+          - $(PROJECT_DIR)/../../scripts/uniffi-mtime-guard.py
           - $(PROJECT_DIR)/../../scripts/check-uniffi-artifacts.py
           - $(PROJECT_DIR)/../../target/$(RUST_PROFILE)/libdockbridge_uniffi.a
           - $(SRCROOT)/DockBridge/Generated/DockBridgeUniffi.swift
           - $(SRCROOT)/DockBridge/Generated/Headers/dockbridge_uniffiFFI.h
           - $(SRCROOT)/DockBridge/Generated/Headers/module.modulemap
+        outputFiles:
+          - $(PROJECT_DIR)/../../target/$(RUST_PROFILE)/uniffi-artifacts.verified
         script: |
           set -euo pipefail
           ROOT="$SRCROOT/../.."
           PROFILE="${RUST_PROFILE:-release}"
           python3 "$ROOT/scripts/check-uniffi-artifacts.py" "$ROOT" "$PROFILE"
+          touch "$ROOT/target/$PROFILE/uniffi-artifacts.verified"
+      - name: Sync Rust Library Link Input
+        shell: /bin/bash
+        basedOnDependencyAnalysis: true
+        inputFiles:
+          - $(PROJECT_DIR)/../../target/$(RUST_PROFILE)/libdockbridge_uniffi.a
+        outputFiles:
+          - $(SRCROOT)/DockBridge/Generated/RustLibraryLinkInput.swift
+        script: |
+          set -euo pipefail
+          touch "$SRCROOT/DockBridge/Generated/RustLibraryLinkInput.swift"
     postBuildScripts:
       - name: Generate Dock App Icon icns
         shell: /bin/bash

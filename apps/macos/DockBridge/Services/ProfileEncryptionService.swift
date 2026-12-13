@@ -48,6 +48,10 @@ final class ProfileEncryptionService: @unchecked Sendable {
     private let keychain: any ProfileEncryptionKeyStoring
     // Multiple windows can create services sharing the same Keychain item.
     private static let masterKeyLock = NSLock()
+    private let masterKeyCacheLock = NSLock()
+    /// Guarded by `masterKeyCacheLock`. Keychain errors are not cached; a key
+    /// enters the cache only after a successful load or creation.
+    private var cachedMasterKey: (key: SymmetricKey, revision: UInt64)?
 
     init(keychain: any ProfileEncryptionKeyStoring = KeychainService.shared) {
         self.keychain = keychain
@@ -118,11 +122,21 @@ final class ProfileEncryptionService: @unchecked Sendable {
     }
 
     private func loadMasterKey(allowCreation: Bool) throws -> SymmetricKey {
+        if let cachedMasterKey = currentCachedMasterKey(revision: keychain.keyDataRevision) {
+            return cachedMasterKey
+        }
+
         Self.masterKeyLock.lock()
         defer { Self.masterKeyLock.unlock() }
+        if let cachedMasterKey = currentCachedMasterKey(revision: keychain.keyDataRevision) {
+            return cachedMasterKey
+        }
 
-        if let existing = try keychain.loadKeyData(account: Self.masterKeyAccount) {
-            return SymmetricKey(data: existing)
+        let loaded = try loadMasterKeyDataConsistently()
+        if let existing = loaded.data {
+            let key = SymmetricKey(data: existing)
+            cacheMasterKey(key, revision: loaded.revision)
+            return key
         }
 
         guard allowCreation else {
@@ -134,15 +148,52 @@ final class ProfileEncryptionService: @unchecked Sendable {
         let key = SymmetricKey(size: .bits256)
         let keyData = key.withUnsafeBytes { Data($0) }
         try keychain.saveKeyData(keyData, account: Self.masterKeyAccount)
+        cacheMasterKey(key, revision: keychain.keyDataRevision)
         return key
     }
 
     private func requireMasterKey() throws -> SymmetricKey {
-        guard let existing = try keychain.loadKeyData(account: Self.masterKeyAccount) else {
+        if let cachedMasterKey = currentCachedMasterKey(revision: keychain.keyDataRevision) {
+            return cachedMasterKey
+        }
+
+        Self.masterKeyLock.lock()
+        defer { Self.masterKeyLock.unlock() }
+        if let cachedMasterKey = currentCachedMasterKey(revision: keychain.keyDataRevision) {
+            return cachedMasterKey
+        }
+        let loaded = try loadMasterKeyDataConsistently()
+        guard let existing = loaded.data else {
             throw ProfileEncryptionError.decryptionFailed(
                 String(localized: "Master encryption key is missing from Keychain.")
             )
         }
-        return SymmetricKey(data: existing)
+        let key = SymmetricKey(data: existing)
+        cacheMasterKey(key, revision: loaded.revision)
+        return key
+    }
+
+    private func loadMasterKeyDataConsistently() throws -> (data: Data?, revision: UInt64) {
+        while true {
+            let revisionBeforeLoad = keychain.keyDataRevision
+            let data = try keychain.loadKeyData(account: Self.masterKeyAccount)
+            let revisionAfterLoad = keychain.keyDataRevision
+            if revisionBeforeLoad == revisionAfterLoad {
+                return (data, revisionAfterLoad)
+            }
+        }
+    }
+
+    private func currentCachedMasterKey(revision: UInt64) -> SymmetricKey? {
+        masterKeyCacheLock.lock()
+        defer { masterKeyCacheLock.unlock() }
+        guard cachedMasterKey?.revision == revision else { return nil }
+        return cachedMasterKey?.key
+    }
+
+    private func cacheMasterKey(_ key: SymmetricKey, revision: UInt64) {
+        masterKeyCacheLock.lock()
+        cachedMasterKey = (key, revision)
+        masterKeyCacheLock.unlock()
     }
 }
