@@ -132,6 +132,7 @@ def run_fast_checks(repo_root: Path = REPO_ROOT, include_python_tests: bool = Tr
     guards = [
         ("comment-ratchet", [py, "-B", "scripts/check-comments.py"]),
         ("swift-patterns", [py, "-B", "scripts/check-swift-patterns.py"]),
+        ("architecture-boundaries", [py, "-B", "scripts/check-architecture.py"]),
         ("rust-boundaries", [py, "-B", "scripts/check-rust-boundaries.py"]),
         ("state-charts", [py, "-B", "scripts/generate-state-charts.py", "--check"]),
     ]
