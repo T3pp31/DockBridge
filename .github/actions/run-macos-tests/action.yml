@@ -159,7 +159,7 @@ runs:
           xcresult_failed=""
           xcresult_readable=false
           if [ -d "$xcresult" ]; then
-            xcresult_json=$(xcrun xcresulttool get test-results summary --path "$xcresult" --format json 2>/dev/null) || xcresult_json=""
+            xcresult_json=$(xcrun xcresulttool get test-results summary --path "$xcresult" 2>/dev/null) || xcresult_json=""
             if [ -n "$xcresult_json" ]; then
               xcresult_failed=$(printf '%s' "$xcresult_json" | jq -r '.failedTests // empty' 2>/dev/null) || xcresult_failed=""
               if [[ "$xcresult_failed" =~ ^[0-9]+$ ]]; then

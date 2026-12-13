@@ -20,7 +20,12 @@ STUBS = r'''
 pgrep() { return 1; }
 sleep() { return 0; }
 xcodebuild() { "$MOCK_PYTHON" "$MOCK_XCODEBUILD" "$@"; }
-xcrun() { printf '%s' "$XCRESULT_SUMMARY_JSON"; }
+xcrun() {
+    case " $* " in
+        *" --format "*) return 64 ;;
+    esac
+    printf '%s' "$XCRESULT_SUMMARY_JSON"
+}
 jq() { "$MOCK_PYTHON" -c 'import json,sys; print(json.load(sys.stdin).get("failedTests", ""))'; }
 perl() {
     [[ "$1" == -e && "$3" == -- ]] || return 90
