@@ -161,11 +161,13 @@ implementation = [
   "crates/core/src/sftp/client/partial_local.rs",
   "crates/core/src/sftp/client/partial_remote.rs",
   "crates/core/src/sftp/client/pipeline.rs",
+  "crates/core/src/sftp/client/transfer_resume.rs",
   "crates/core/src/sftp/client/transfers.rs",
   "crates/core/src/sftp/client/upload_io.rs",
   "crates/core/src/sftp/path.rs",
   "crates/core/src/sftp/tree.rs",
   "crates/core/src/transfer/manager.rs",
+  "vendor/bssh-russh-sftp/src/client/fs/file.rs",
 ]
 verification = ["rust"]
 test_ids = [
@@ -173,6 +175,8 @@ test_ids = [
   "pipelined_download_depth1_completes_without_deadlock",
   "pipelinable_writer_resumes_at_initial_offset",
   "pipelinable_writer_reports_progress_after_bytes_are_visible",
+  "pipelinable_writer_accepts_owned_chunks",
+  "pipelinable_writer_writes_consecutive_owned_chunks_in_order",
   "create_exclusive_local_partial_fallback_preserves_existing_file",
   "create_exclusive_local_partial_prefers_deterministic_name",
   "create_remote_partial_fallback_preserves_existing_file_without_retention",
@@ -181,7 +185,10 @@ test_ids = [
   "enqueue_download_entry_continues_after_one_file_failure",
   "walk_remote_directory_deduplicates_duplicate_entries_with_single_opendir",
   "download_initial_failure_uses_deterministic_partial_and_retry_resumes",
+  "download_resumes_after_matching_multiple_verification_chunks",
+  "download_rejects_resume_when_remote_truncated_during_verification",
   "upload_initial_failure_uses_deterministic_partial_and_retry_resumes",
+  "upload_resumes_matching_multiple_verification_chunks",
   "upload_remote_write_failure_after_progress_keeps_deterministic_partial",
   "download_local_flush_failure_cleans_up_local_partial",
 ]

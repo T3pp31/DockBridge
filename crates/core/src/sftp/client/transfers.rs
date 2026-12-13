@@ -90,7 +90,14 @@ impl<'a> SftpClient<'a> {
                 let offset = tokio::select! {
                     biased;
                     () = cancellation.cancelled() => return Err(SftpError::Cancelled),
-                    offset = find_resumable_upload_offset(self, size, &parent, &local, &remote) => offset,
+                    offset = find_resumable_upload_offset(
+                        self,
+                        size,
+                        &parent,
+                        &local,
+                        &remote,
+                        self.session.upload_pipeline_depth(),
+                    ) => offset,
                 };
                 if cancellation.is_cancelled() {
                     return Err(SftpError::Cancelled);
@@ -267,7 +274,7 @@ impl<'a> SftpClient<'a> {
                     let offset = tokio::select! {
                         biased;
                         () = cancellation.cancelled() => return Err(SftpError::Cancelled),
-                        offset = find_resumable_download_offset(&mut remote_file, local_parent, size, &local, &remote) => offset,
+                        offset = find_resumable_download_offset(&mut remote_file, local_parent, size, &local, &remote, pipeline_depth) => offset,
                     };
                     if cancellation.is_cancelled() {
                         return Err(SftpError::Cancelled);
@@ -339,7 +346,8 @@ impl<'a> SftpClient<'a> {
             cancellation.clone(),
             &mut on_progress,
             download_start_offset,
-        );
+        )
+        .await;
         #[cfg(test)]
         if self.fail_next_local_download_write {
             writer = writer.with_fail_next_write();
