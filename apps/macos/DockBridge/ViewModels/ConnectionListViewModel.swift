@@ -18,6 +18,14 @@ final class ConnectionListViewModel: ObservableObject {
     @Published var showNewProfileTrustConfirmation = false
     @Published var pendingConnectProfile: ConnectionProfile?
     @Published var pendingEndpointChange: ProfileEndpointChange?
+    @Published var pendingExternalSFTPRequest: ExternalSFTPRequest?
+
+    struct ExternalSFTPRequest: Identifiable, Equatable {
+        let profile: ConnectionProfile
+        let isNewProfile: Bool
+
+        var id: UUID { profile.id }
+    }
 
     private let store: ConnectionStore
     private let keychain: any ProfileCredentialStoring
@@ -945,10 +953,11 @@ final class ConnectionListViewModel: ObservableObject {
         }
     }
 
-    /// Handles an sftp:// URL open: connects to a matching profile, or offers
-    /// a prefilled profile when none matches (Issue #371).
+    /// Handles an sftp:// URL open by asking for confirmation before any
+    /// profile is saved or any connection starts (issue #1576).
     func handleSFTPURL(_ url: URL) {
-        guard url.scheme?.lowercased() == "sftp", let host = url.host else { return }
+        guard url.scheme?.lowercased() == "sftp", let host = url.host,
+              pendingExternalSFTPRequest == nil else { return }
         // URL.user and URL.path are already percent-decoded. Decoding again
         // would turn a literal "%20" in a name (encoded as %2520 in the URL)
         // into a space (issue #1153).
@@ -956,12 +965,17 @@ final class ConnectionListViewModel: ObservableObject {
         // A profile cannot be connected without a username (the form also
         // requires one), so keep the unsaved prefill out of the store.
         guard !username.isEmpty else { return }
+        guard !Self.hasUnsafeControlCharacters(in: host),
+              !Self.hasUnsafeControlCharacters(in: username) else {
+            errorMessage = String(localized: "Invalid endpoint in sftp URL.")
+            return
+        }
         // URL.port is only populated for well-formed values; reject anything
         // outside the valid UInt16 range instead of crashing on conversion.
         let port: UInt16
         if let raw = url.port {
             guard let converted = UInt16(exactly: raw), converted > 0 else {
-                errorMessage = "Invalid port in sftp URL."
+                errorMessage = String(localized: "Invalid port in sftp URL.")
                 return
             }
             port = converted
@@ -969,53 +983,135 @@ final class ConnectionListViewModel: ObservableObject {
             port = 22
         }
 
-        // sftp URLs carry a remote path; normalize it to an absolute path.
-        // URL.path is already percent-decoded (issue #1153).
-        let remotePath: String?
-        if url.path.isEmpty || url.path == "/" {
-            remotePath = nil
-        } else {
-            remotePath = url.path.hasPrefix("/") ? url.path : "/" + url.path
+        guard !Self.hasUnsafeControlCharacters(in: url.path) else {
+            errorMessage = String(localized: "Invalid remote path in sftp URL.")
+            return
         }
-
-        if let profile = profiles.first(where: {
-            $0.host.caseInsensitiveCompare(host) == .orderedSame
-                && $0.port == port
-                && $0.username == username
-        }) {
-            selectedProfileID = profile.id
-            // Carry the URL path into the matched profile so reconnects keep
-            // the same starting directory the user opened (issue #371).
-            let connectProfile: ConnectionProfile
-            if let remotePath {
-                var updated = profile
-                updated.initialRemotePath = remotePath
-                connectProfile = updated
-                do {
-                    profiles = try store.upsert(updated)
-                } catch {
-                    errorMessage = error.localizedDescription
-                }
-            } else {
-                connectProfile = profile
-            }
-            requestConnect(profile: connectProfile)
+        let remotePath: String?
+        do {
+            remotePath = try Self.normalizedSFTPRemotePath(url.path)
+        } catch {
+            errorMessage = String(localized: "Invalid remote path in sftp URL.")
             return
         }
 
-        // Prefill a new profile from the URL so the user can save and connect.
-        var profile = ConnectionProfile(name: "", host: host, port: port, username: username)
-        profile.initialRemotePath = remotePath
-        do {
-            // Select the profile just created, not the first entry in the
-            // store (issue #779).
-            let updatedProfiles = try store.upsert(profile)
-            profile = updatedProfiles.first { $0.id == profile.id } ?? profile
-            // Use the saved snapshot so a second read cannot leave the UI stale.
-            profiles = updatedProfiles
-            selectedProfileID = profile.id
-        } catch {
-            errorMessage = error.localizedDescription
+        let target = resolvedExternalSFTPTarget(
+            host: host,
+            port: port,
+            username: username,
+            remotePath: remotePath
+        )
+        pendingExternalSFTPRequest = ExternalSFTPRequest(
+            profile: target.profile,
+            isNewProfile: target.isNewProfile
+        )
+    }
+
+    /// Applies a confirmed external URL request. Unconfirmed requests never
+    /// reach the store or the connection pipeline.
+    func confirmExternalSFTPRequest(_ request: ExternalSFTPRequest, connect: Bool) {
+        guard request == pendingExternalSFTPRequest else { return }
+        pendingExternalSFTPRequest = nil
+
+        let resolvedTarget = resolvedExternalSFTPTarget(
+            host: request.profile.host,
+            port: request.profile.port,
+            username: request.profile.username,
+            remotePath: request.profile.initialRemotePath
+        )
+        guard resolvedTarget.isNewProfile == request.isNewProfile else {
+            errorMessage = String(localized: "The connection profile changed before the sftp link was confirmed. Open the link again.")
+            return
+        }
+
+        if request.isNewProfile {
+            applyConfirmedExternalSFTPProfile(request.profile, persist: true, connect: connect)
+            return
+        }
+
+        guard resolvedTarget.profile.id == request.profile.id else {
+            errorMessage = String(localized: "The connection profile changed before the sftp link was confirmed. Open the link again.")
+            return
+        }
+        applyConfirmedExternalSFTPProfile(
+            resolvedTarget.profile,
+            persist: request.profile.initialRemotePath != nil,
+            connect: connect
+        )
+    }
+
+    private func applyConfirmedExternalSFTPProfile(
+        _ profile: ConnectionProfile,
+        persist: Bool,
+        connect: Bool
+    ) {
+        var profileToConnect = profile
+        if persist {
+            do {
+                let updatedProfiles = try store.upsert(profile)
+                profiles = updatedProfiles
+                profileToConnect = updatedProfiles.first { $0.id == profile.id } ?? profile
+            } catch {
+                errorMessage = error.localizedDescription
+                return
+            }
+        }
+        selectedProfileID = profileToConnect.id
+        if connect {
+            requestConnect(profile: profileToConnect)
         }
     }
+
+    func cancelExternalSFTPRequest() {
+        pendingExternalSFTPRequest = nil
+    }
+
+    private func resolvedExternalSFTPTarget(
+        host: String,
+        port: UInt16,
+        username: String,
+        remotePath: String?
+    ) -> (profile: ConnectionProfile, isNewProfile: Bool) {
+        if let existing = profiles.first(where: {
+            Self.profile($0, matchesHost: host, port: port, username: username)
+        }) {
+            var updated = existing
+            if let remotePath {
+                updated.initialRemotePath = remotePath
+            }
+            return (updated, false)
+        }
+
+        var profile = ConnectionProfile(name: "", host: host, port: port, username: username)
+        profile.initialRemotePath = remotePath
+        return (profile, true)
+    }
+
+    private static func profile(
+        _ profile: ConnectionProfile,
+        matchesHost host: String,
+        port: UInt16,
+        username: String
+    ) -> Bool {
+        profile.host.caseInsensitiveCompare(host) == .orderedSame
+            && profile.port == port
+            && profile.username == username
+    }
+
+    private static func hasUnsafeControlCharacters(in value: String) -> Bool {
+        value.unicodeScalars.contains { scalar in
+            scalar.properties.generalCategory == .control
+                || scalar.properties.generalCategory == .format
+                || scalar.properties.generalCategory == .lineSeparator
+                || scalar.properties.generalCategory == .paragraphSeparator
+        }
+    }
+
+    private static func normalizedSFTPRemotePath(_ path: String) throws -> String? {
+        guard !path.isEmpty, path != "/" else { return nil }
+        let absolutePath = path.hasPrefix("/") ? path : "/" + path
+        let normalized = try RemotePath.normalize(absolutePath)
+        return normalized == "/" ? nil : normalized
+    }
+
 }
