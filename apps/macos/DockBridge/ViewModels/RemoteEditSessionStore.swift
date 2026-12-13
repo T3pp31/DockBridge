@@ -440,12 +440,31 @@ final class RemoteEditSessionStore: ObservableObject {
                 preserved.append(dir)
                 continue
             }
-            let ignoresMissingStatusChange = metadata.lastUploadedSnapshot.statusChangedAt == nil
-            guard remoteEditFileSnapshot(at: localFile)?
-                .metadataMatches(
+            guard let currentSnapshot = remoteEditFileSnapshot(at: localFile) else {
+                preserved.append(dir)
+                continue
+            }
+            let isLegacySnapshot = metadata.lastUploadedSnapshot.statusChangedAt == nil
+            let metadataMatches: Bool
+            if isLegacySnapshot {
+                // INVARIANT: Legacy snapshots lack hashes; missing ctime is ignored only before metadata write.
+                let metadataAttributes = try? FileManager.default.attributesOfItem(atPath: metadataURL.path)
+                let metadataModifiedAt = metadataAttributes?[.modificationDate] as? Date
+                let unmodifiedSinceMetadataWrite: Bool
+                if let statusChangedAt = currentSnapshot.statusChangedAt,
+                   let metadataModifiedAt {
+                    unmodifiedSinceMetadataWrite = statusChangedAt <= metadataModifiedAt
+                } else {
+                    unmodifiedSinceMetadataWrite = false
+                }
+                metadataMatches = currentSnapshot.metadataMatches(
                     metadata.lastUploadedSnapshot,
-                    ignoringStatusChange: ignoresMissingStatusChange
-                ) == true else {
+                    ignoringStatusChange: true
+                ) && unmodifiedSinceMetadataWrite
+            } else {
+                metadataMatches = currentSnapshot.metadataMatches(metadata.lastUploadedSnapshot)
+            }
+            guard metadataMatches else {
                 preserved.append(dir)
                 continue
             }

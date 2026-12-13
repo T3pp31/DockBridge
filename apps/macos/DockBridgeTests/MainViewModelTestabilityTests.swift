@@ -1857,6 +1857,55 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: legacyDirectory.path))
     }
 
+    func testCleanupPreservesLegacySnapshotWhenSameMetadataContentChanged() throws {
+        let legacyDirectory = remoteEditTempRoot
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: legacyDirectory,
+            withIntermediateDirectories: true
+        )
+        let legacyFile = legacyDirectory.appendingPathComponent("config.txt")
+        try "aaaa".write(to: legacyFile, atomically: true, encoding: .utf8)
+        let originalAttributes = try FileManager.default.attributesOfItem(atPath: legacyFile.path)
+        let originalModifiedAt = try XCTUnwrap(originalAttributes[.modificationDate] as? Date)
+        let snapshot = MainViewModel.RemoteEditFileSnapshot(
+            modifiedAt: originalModifiedAt,
+            size: (originalAttributes[.size] as? NSNumber)?.intValue,
+            fileIdentifier: (originalAttributes[.systemFileNumber] as? NSNumber)?.stringValue
+        )
+        let metadata = MainViewModel.RemoteEditRecoveryMetadata(
+            remotePath: "/srv/config.txt",
+            connectionIdentity: "endpoint:user@example.com:22",
+            localFileName: "config.txt",
+            lastUploadedSnapshot: snapshot
+        )
+        try JSONEncoder().encode(metadata).write(
+            to: legacyDirectory.appendingPathComponent(".dockbridge-session.json")
+        )
+        let fileHandle = try FileHandle(forWritingTo: legacyFile)
+        try fileHandle.write(contentsOf: Data("bbbb".utf8))
+        try fileHandle.close()
+        try FileManager.default.setAttributes(
+            [.modificationDate: originalModifiedAt],
+            ofItemAtPath: legacyFile.path
+        )
+
+        let recoveryViewModel = MainViewModel(
+            settings: settings,
+            bookmarkService: bookmarkService,
+            pathBookmarkStore: pathBookmarkStore,
+            bridge: bridge,
+            connectionList: connectionList,
+            transferQueue: transferQueue,
+            remoteEditTempRoot: remoteEditTempRoot,
+            openFileOperation: { _ in true }
+        )
+
+        recoveryViewModel.cleanupRemoteOpenTemp()
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: legacyDirectory.path))
+    }
+
     func testCleanupPreservesLegacySessionWhenFileIsMissing() throws {
         // A legacy session whose local file was deleted (or never downloaded)
         // must still be preserved: deleting the directory would lose the
