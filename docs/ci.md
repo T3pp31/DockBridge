@@ -10,8 +10,8 @@
 
 1. perl の `alarm` によるウォッチドック（420 秒）が xcodebuild を包む
 2. テスト単位のタイムアウト（`-default-test-execution-time-allowance`）で個別テストの暴走を防ぐ
-3. exit 142（SIGALRM = ウォッチドック発火）の場合のみ、テスト全体がハングしたとみなし **1 回だけリトライ**する
-4. テスト失敗（`.xcresult` の失敗数、またはログの `TEST EXECUTE FAILED` / `failed on '`）はリトライせず即失敗にする
+3. exit 142（SIGALRM = ウォッチドック発火）かつ、読み取り可能な `.xcresult` が `failedTests == 0` かつ `expectedFailures == 0` を示す場合のみ、テスト全体がハングしたとみなし **1 回だけリトライ**する
+4. テスト失敗（`.xcresult` の失敗数、またはログの `TEST EXECUTE FAILED` / `failed on '`）はリトライせず即失敗にする。`.xcresult` が欠損・破損している場合も、ログに失敗行や `Testing started` がないことだけではリトライしない
 
 ### パラメータ一覧
 
@@ -37,7 +37,7 @@
 
 `timeout-minutes: 33` がビルド上限（900 秒）とテスト最悪ケース（845 秒）の合計を覆っていることは理論計算で確認しています。最悪ケース自体が実際に観測されたことはまだありません（正常時は約 2 分、ビルド込みで約 13 分）。将来 2 回連続でウォッチドックが発火した実行が観測された場合は、この計算値と実際の所要時間を突き合わせてください。
 
-テスト成功後は `scripts/verify-macos-test-results.py` が `.xcresult` のサマリーとテストツリーを突き合わせ、`failedTests == 0`、最低合格件数（`DEFAULT_MIN_PASSED_TESTS`）、および `ALLOWED_SKIPPED_TESTS` 外の `XCTSkip` が 0 件であることを検証します（#1435）。許可リスト外のスキップが 1 件でも発生した場合、CI は失敗します。
+テスト成功後は、Test ステップが成功した attempt の `.xcresult` パスを step output で Verify ステップへ渡し、`scripts/verify-macos-test-results.py` がそのバンドルのサマリーとテストツリーを突き合わせます（#1554）。`failedTests == 0`、最低合格件数（`DEFAULT_MIN_PASSED_TESTS`）、および `ALLOWED_SKIPPED_TESTS` 外の `XCTSkip` が 0 件であることを検証します（#1435）。許可リスト外のスキップが 1 件でも発生した場合、CI は失敗します。
 
 ### タイムアウトの棲み分け
 
@@ -45,7 +45,7 @@
 |---|---|---|
 | 個別テストが遅く 300 秒超過 | `failed on ... (300.000 seconds)` | 実テスト失敗として即失敗（リトライしない） |
 | テストが assert 失敗 | `.xcresult` の `failedTests` / `TEST EXECUTE FAILED` / `failed on '` | 実テスト失敗として即失敗（リトライしない） |
-| テスト全体が無反応（testmanagerd スタール等） | ウォッチドック 420 秒 → exit 142 | ハングとみなし 1 回リトライ |
+| テスト全体が無反応（testmanagerd スタール等） | ウォッチドック 420 秒 → exit 142 + 失敗 0 件の読み取り可能な `.xcresult` | ハングとみなし 1 回リトライ |
 | xcodebuild 自体がクラッシュ / 引数エラー | exit 142 以外の異常終了 | 決定的失敗として即失敗（リトライしない） |
 
 テスト単位のタイムアウト（300 秒）とウォッチドック（420 秒）の起算点は異なります。順序保証が成立するのは、テストがラン開始から 120 秒以内に開始した場合です。120 秒を超えて開始したテストでは、300 秒の許容時間が切れる前に 420 秒のウォッチドックが先に発火し、そのテストは実テスト失敗ではなく環境ハングとしてリトライ対象になります。この境界条件を前提に、実装バグ由来の失敗と環境由来のハングを区別してください。
@@ -74,16 +74,19 @@ UI テストの起動引数は次の副作用を遮断します。
 
 ## リトライ判定
 
-ウォッチドック（exit 142）による kill だけがリトライ対象です。実テスト失敗はリトライせず即失敗にします。判定の信頼順は次のとおりです。
+ウォッチドック（exit 142）による kill のうち、読み取り可能な `.xcresult` が `failedTests == 0` かつ `expectedFailures == 0` を示す場合だけがリトライ対象です。実テスト失敗はリトライせず即失敗にします。判定ルールは次のとおりです。
 
-1. `.xcresult` の `failedTests`（ディスク書き込み、stdio バッファに非依存）
-2. ログ grep（`TEST EXECUTE FAILED` / `failed on '`）。ウォッチドックが `.xcresult` の書き込み途中で kill した場合のフォールバック
+1. `.xcresult` の `failedTests` または `expectedFailures`（ディスク書き込み、stdio バッファに非依存）が 1 件以上なら即失敗
+2. ログ grep（`TEST EXECUTE FAILED` / `failed on '`）に一致があれば即失敗
+3. `.xcresult` が欠損・破損で 0 件を確認できない場合は、ログに失敗行や `Testing started` がなくてもリトライしない
+
+`Testing started` が無いことはテスト未開始の証明になりません。pipe 経由の stdio は SIGALRM で flush 前の出力を失う可能性があり、実行済みテストを未開始と誤認すると初回の実テスト失敗をリトライ成功で隠蔽し得るためです。この fail-close 側の選択により、kill 時に `.xcresult` が未 finalize だった環境スタールではリトライできず即失敗することがあります。
 
 これは、ランナー側スタール（actions/runner-images#13096 系統）が flaky で再実行により成功しやすい一方、実装バグ由来の失敗をリトライ成功で隠蔽してはならない、という方針に基づきます。
 
 ## リトライ時のクリーンアップ
 
-リトライ前に、自ステップのプロセスグループに属する xcodebuild だけを `pkill -g` で終了します。`TEST_HOST`（`DockBridge`）は testmanagerd がプロセスグループの外で起動するため、ステップ開始前の PID をスナップショットし、それ以外のホストだけを `kill` します。他ジョブの既存プロセスは巻き込みません（#267）。
+リトライ前に、自ステップのプロセスグループに属する xcodebuild / xctest を executable name 完全一致の `pkill -g -x` で終了します。`TEST_HOST`（`DockBridge`）は testmanagerd がプロセスグループの外で起動するため、ステップ開始前の PID をスナップショットし、それ以外のホストだけを `kill` します。他ジョブの既存プロセスは巻き込みません（#267）。
 
 ## 失敗時の解析資料
 
