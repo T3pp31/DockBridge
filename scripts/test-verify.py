@@ -46,6 +46,22 @@ class VerifyCliTests(unittest.TestCase):
         failures = [r for r in results if r.status != "pass"]
         self.assertEqual(failures, [], f"unexpected fast guard failures: {failures}")
 
+    def test_cargo_heavy_python_tests_are_serialized(self) -> None:
+        self.assertEqual(
+            MODULE.PYTHON_TEST_SERIAL_SCRIPTS,
+            {
+                "test-rust-test-docs.py",
+                "test-verify-vendored-sftp-fork.py",
+                "test-xtask-fixture.py",
+            },
+        )
+
+    def test_ci_runs_python_tests_through_fast_verification_runner(self) -> None:
+        workflow = (REPO_ROOT / ".github/workflows/ci.yml").read_text()
+        rust_job = workflow.split("\n  rust:\n", 1)[1].split("\n  msrv:\n", 1)[0]
+        self.assertEqual(rust_job.count("run: python3 -B scripts/verify.py --fast"), 1)
+        self.assertNotRegex(rust_job, r"run: python3 scripts/test-[^/\s]+\.py")
+
     def test_xcodebuild_test_command_uses_ad_hoc_signing(self) -> None:
         command = MODULE.xcodebuild_test_command("xcodebuild")
         self.assertEqual(

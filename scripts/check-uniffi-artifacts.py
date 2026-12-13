@@ -49,6 +49,7 @@ def main():
     generated = root / "apps/macos/DockBridge/Generated"
     library = root / "target" / profile / "libdockbridge_uniffi.a"
     stamp = root / "target" / profile / "uniffi-artifacts.stamp"
+    library_stamp = pathlib.Path(str(library) + ".build.stamp")
     artifacts = [
         library,
         generated / "DockBridgeUniffi.swift",
@@ -85,8 +86,10 @@ def main():
             stale_witnesses.append(("artifact stamp", stamp, newest_input))
     if library_inputs:
         newest_library_input = max(library_inputs, key=lambda path: path.stat().st_mtime)
-        if newest_library_input.stat().st_mtime > library.stat().st_mtime:
-            stale_witnesses.append(("static library", library, newest_library_input))
+        library_freshness = library_stamp if library_stamp.is_file() else library
+        library_label = "static library build stamp" if library_stamp.is_file() else "static library"
+        if newest_library_input.stat().st_mtime > library_freshness.stat().st_mtime:
+            stale_witnesses.append((library_label, library_freshness, newest_library_input))
     if stale_witnesses:
         instructions()
         for label, path, newest_input in stale_witnesses:

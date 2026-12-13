@@ -241,14 +241,9 @@ class CommentRatchetTests(unittest.TestCase):
             result = self.run_check(root)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_ci_runs_checker_and_its_tests(self):
+    def test_ci_runs_checker_and_its_tests_through_fast_verification(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        self.assertIn("run: python3 scripts/check-comments.py", workflow)
-        self.assertIn("run: python3 scripts/test-comments.py", workflow)
-        self.assertLess(
-            workflow.index("run: python3 scripts/check-comments.py"),
-            workflow.index("run: python3 scripts/test-comments.py"),
-        )
+        self.assertIn("run: python3 -B scripts/verify.py --fast", workflow)
 
 
 if __name__ == "__main__":
