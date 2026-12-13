@@ -812,13 +812,29 @@ final class ConnectionListViewModel: ObservableObject {
                 profile.authType == .privateKey ? try keychain.loadPassphrase(account: account) : nil)
     }
 
+    private func storedCredentialsForConnection(
+        profile: ConnectionProfile
+    ) async throws -> (password: String?, passphrase: String?) {
+        if let credentials = transientCredentials[profile.id] {
+            return (profile.authType == .password ? credentials.password?.text : nil,
+                    profile.authType == .privateKey ? credentials.passphrase?.text : nil)
+        }
+        let account = keychain.keychainAccount(for: profile.id, kind: "profile")
+        let keychain = keychain
+        let authType = profile.authType
+        return try await BlockingWork.run(priority: .userInitiated) {
+            (authType == .password ? try keychain.loadPassword(account: account) : nil,
+             authType == .privateKey ? try keychain.loadPassphrase(account: account) : nil)
+        }
+    }
+
     private func performConnect(
         profile: ConnectionProfile,
         connectProfile: ConnectionProfile,
         allowCredentialPrompt: Bool,
         promptCredential: (kind: CredentialPromptKind, value: SensitiveString)?
     ) async throws {
-        let credentials = try credentialsForConnection(profile: connectProfile)
+        let credentials = try await storedCredentialsForConnection(profile: connectProfile)
         var password = credentials.password
         var passphrase = credentials.passphrase
 

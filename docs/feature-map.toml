@@ -28,6 +28,7 @@ test_ids = [
   "testLoadProfilesRejectsSymlinkedStoreFile",
   "testProtectedKeyReloadCachesKeyAndSkipsRepeatedKeychainReads",
   "testDeleteKeyInvalidatesCachedSigningKey",
+  "testConnectLoadsSavedKeychainCredentialsOffMainThread",
 ]
 
 [[feature]]
