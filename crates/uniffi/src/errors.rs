@@ -86,21 +86,6 @@ fn map_message(message: String) -> DockBridgeError {
     }
 }
 
-fn map_io_error(error: std::io::Error) -> DockBridgeError {
-    use std::io::ErrorKind;
-    let kind = error.kind();
-    let message = error.to_string();
-    match kind {
-        ErrorKind::TimedOut => DockBridgeError::Timeout { message },
-        ErrorKind::UnexpectedEof
-        | ErrorKind::ConnectionReset
-        | ErrorKind::ConnectionAborted
-        | ErrorKind::BrokenPipe
-        | ErrorKind::NotConnected => DockBridgeError::ConnectionLost { message },
-        _ => DockBridgeError::Other { message },
-    }
-}
-
 impl From<dockbridge_core::AppError> for DockBridgeError {
     fn from(error: dockbridge_core::AppError) -> Self {
         use dockbridge_core::error::RemoteStatusCode;
@@ -204,7 +189,9 @@ impl From<dockbridge_core::AppError> for DockBridgeError {
                     message: error.to_string(),
                 },
             },
-            App::Io(error) => map_io_error(error),
+            App::Io(error) => DockBridgeError::Other {
+                message: error.to_string(),
+            },
         }
     }
 }

@@ -91,7 +91,10 @@ fn background_transfer_result(
             break;
         }
     }
-    match connection_failure.or(first_failure) {
+    if let Some(message) = connection_failure {
+        return Err(DockBridgeError::ConnectionLost { message });
+    }
+    match first_failure {
         Some(message) => Err(map_error_string(message)),
         None => Ok(()),
     }

@@ -937,7 +937,7 @@ async fn async_connection_lost_result_removes_session_without_blocking_runtime()
 }
 
 #[tokio::test]
-async fn async_other_connection_lost_message_removes_session() {
+async fn async_other_connection_lost_message_keeps_session() {
     let server = TestSftpServer::start().await;
     let handler = Arc::new(RecordingDisconnectHandler::default());
     let client = client_with_session(server.connect_session().await, handler.clone());
@@ -952,11 +952,8 @@ async fn async_other_connection_lost_message_removes_session() {
         .await;
 
     assert!(matches!(result, Err(DockBridgeError::Other { .. })));
-    assert!(!client.sessions.lock().await.contains_key(&1));
-    assert_eq!(
-        *handler.events.lock().unwrap(),
-        vec![(1, "SFTP error: connection lost".to_string())]
-    );
+    assert!(client.sessions.lock().await.contains_key(&1));
+    assert!(handler.events.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -1136,11 +1133,11 @@ fn background_transfer_result_prioritizes_connection_failure() {
         .expect_err("failed transfer tasks must become an error");
 
     match error {
-        DockBridgeError::Other { message } => {
+        DockBridgeError::ConnectionLost { message } => {
             assert!(message.contains("connection lost"), "{message}");
             assert!(!message.contains("permission denied"), "{message}");
         }
-        other => panic!("expected Other error, got {other:?}"),
+        other => panic!("expected ConnectionLost error, got {other:?}"),
     }
 }
 
@@ -1352,6 +1349,18 @@ fn map_app_error_classifies_connection_variants() {
             },
         ),
         (
+            AppError::Connection(ConnectionError::ConnectFailed {
+                host: "example.com".to_string(),
+                port: 2222,
+                message: "connection reset".to_string(),
+            }),
+            DockBridgeError::ConnectFailed {
+                host: "example.com".to_string(),
+                port: 2222,
+                message: "connection reset".to_string(),
+            },
+        ),
+        (
             AppError::Connection(ConnectionError::Timeout { timeout_secs: 30 }),
             DockBridgeError::Timeout {
                 message: "connection timed out after 30 seconds".to_string(),
@@ -1540,6 +1549,15 @@ fn map_app_error_classifies_sftp_variants() {
         );
     }
 
+    assert_eq!(
+        map_app_error(AppError::Sftp(SftpError::ListFailed {
+            path: "/p".to_string(),
+            message: "session closed".to_string(),
+        })),
+        DockBridgeError::ConnectionLost {
+            message: "failed to list directory '/p': session closed".to_string(),
+        }
+    );
     assert_eq!(
         map_app_error(AppError::Sftp(SftpError::InvalidRemotePath {
             path: "../bad".to_string(),
@@ -1762,35 +1780,27 @@ fn map_app_error_classifies_config_variants() {
 }
 
 #[test]
-fn map_app_error_classifies_io_error_kinds() {
+fn map_app_error_keeps_io_errors_untyped() {
     use std::io::ErrorKind;
 
-    let timeout = std::io::Error::new(ErrorKind::TimedOut, "io timeout");
-    let timeout_message = timeout.to_string();
-    assert_eq!(
-        map_app_error(timeout.into()),
-        DockBridgeError::Timeout {
-            message: timeout_message,
-        }
-    );
-
-    let broken_pipe = std::io::Error::new(ErrorKind::BrokenPipe, "pipe closed");
-    let broken_pipe_message = broken_pipe.to_string();
-    assert_eq!(
-        map_app_error(broken_pipe.into()),
-        DockBridgeError::ConnectionLost {
-            message: broken_pipe_message,
-        }
-    );
-
-    let not_found = std::io::Error::new(ErrorKind::NotFound, "missing");
-    let not_found_message = not_found.to_string();
-    assert_eq!(
-        map_app_error(not_found.into()),
-        DockBridgeError::Other {
-            message: not_found_message,
-        }
-    );
+    for kind in [
+        ErrorKind::TimedOut,
+        ErrorKind::UnexpectedEof,
+        ErrorKind::ConnectionReset,
+        ErrorKind::ConnectionAborted,
+        ErrorKind::BrokenPipe,
+        ErrorKind::NotConnected,
+        ErrorKind::NotFound,
+        ErrorKind::PermissionDenied,
+    ] {
+        let error = std::io::Error::new(kind, "local io failure");
+        let message = error.to_string();
+        assert_eq!(
+            map_app_error(error.into()),
+            DockBridgeError::Other { message },
+            "{kind:?} must not be treated as an SSH session failure"
+        );
+    }
 }
 
 type RecordedHostKeyChallenge = (String, u16, String, Option<String>);
