@@ -360,6 +360,9 @@ final class MainViewModel: ObservableObject {
     private let containerHomeURL: URL
     private var localInfoLoadGeneration = 0
     private var defaultLocalAccessURL: URL?
+    /// Access independently retained for external-edit files so changing the
+    /// mutable default folder cannot revoke their active security scope.
+    private var remoteEditAccessRoots = Set<URL>()
     private var lastAppliedDefaultLocalPath: String
     private var lastAppliedDefaultLocalBookmark: Data?
     private var localLoadGeneration = 0
@@ -1187,6 +1190,13 @@ final class MainViewModel: ObservableObject {
             guard interactive, let selectedRoot = chooseUserAccessibleDownloadRoot() else { return nil }
             accessRoot = selectedRoot
         }
+        if !remoteEditAccessRoots.contains(accessRoot) {
+            guard bookmarkService.beginAccessing(accessRoot) else {
+                errorMessage = SecurityScopedBookmarkError.accessDenied.localizedDescription
+                return nil
+            }
+            remoteEditAccessRoots.insert(accessRoot)
+        }
         return accessRoot.appendingPathComponent(Self.remoteOpenScopedTempFolderName, isDirectory: true)
     }
 
@@ -1601,8 +1611,12 @@ final class MainViewModel: ObservableObject {
     }
 
     /// Resumes any pending overwrite confirmation so a batch transfer awaiting
-    /// user input does not hang when the view model is torn down.
+    /// user input does not hang when the view model is torn down, and releases
+    /// independently retained external-edit security scopes exactly once.
     deinit {
+        for root in remoteEditAccessRoots {
+            bookmarkService.stopAccessing(root)
+        }
         if let continuation = overwriteAskContinuation {
             overwriteAskContinuation = nil
             continuation.resume(returning: false)

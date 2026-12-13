@@ -104,11 +104,12 @@ final class MainViewModelTestabilityTests: XCTestCase {
     }
 
     private func makeScopedRemoteEditViewModel(
-        downloadDirectoryChooser: @escaping () -> URL?
+        downloadDirectoryChooser: @escaping () -> URL?,
+        bookmarkService: SecurityScopedBookmarkService? = nil
     ) -> MainViewModel {
         MainViewModel(
             settings: settings,
-            bookmarkService: makeInMemoryBookmarkService(),
+            bookmarkService: bookmarkService ?? makeInMemoryBookmarkService(),
             pathBookmarkStore: pathBookmarkStore,
             bridge: bridge,
             connectionList: connectionList,
@@ -1475,6 +1476,10 @@ final class MainViewModelTestabilityTests: XCTestCase {
         let expectedRoot = selectedRoot.appendingPathComponent(".DockBridge-open", isDirectory: true)
         XCTAssertTrue(MainViewModel.isURL(session.localURL, sameOrInside: expectedRoot))
         XCTAssertTrue(FileManager.default.fileExists(atPath: session.localURL.path))
+        let sessionDirectory = session.localURL.deletingLastPathComponent().deletingLastPathComponent()
+        let sessionAttributes = try FileManager.default.attributesOfItem(atPath: sessionDirectory.path)
+        let sessionPermissions = try XCTUnwrap(sessionAttributes[.posixPermissions] as? NSNumber)
+        XCTAssertEqual(sessionPermissions.intValue & 0o777, 0o700)
         XCTAssertEqual(chooserCalls, 1)
         let download = try XCTUnwrap(bridge.downloaded.first)
         XCTAssertTrue(MainViewModel.isURL(
@@ -1486,6 +1491,32 @@ final class MainViewModelTestabilityTests: XCTestCase {
 
         XCTAssertEqual(chooserCalls, 1)
         XCTAssertEqual(bridge.downloaded.count, 2)
+    }
+
+    func testRemoteEditAccessSurvivesDefaultFolderChange() async throws {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
+        bridge.downloadFileContents = "downloaded"
+        let scopedBookmarkService = makeInMemoryBookmarkService()
+        let selectedRoot = baseDirectory.appendingPathComponent("initial-user-selected", isDirectory: true)
+        try FileManager.default.createDirectory(at: selectedRoot, withIntermediateDirectories: true)
+        let scopedViewModel = makeScopedRemoteEditViewModel(
+            downloadDirectoryChooser: { selectedRoot },
+            bookmarkService: scopedBookmarkService
+        )
+
+        await scopedViewModel.openRemoteFile(makeRemoteItem(name: "file.txt", path: "/srv/file.txt"))
+
+        XCTAssertFalse(scopedViewModel.remoteEditSessions.isEmpty)
+        let replacementRoot = baseDirectory.appendingPathComponent("replacement-user-selected", isDirectory: true)
+        try FileManager.default.createDirectory(at: replacementRoot, withIntermediateDirectories: true)
+        var config = settings.loadConfig()
+        config.defaultLocalBookmark = try scopedBookmarkService.createBookmark(for: replacementRoot)
+        config.defaultLocalPath = replacementRoot.path
+
+        scopedViewModel.applyDefaultLocalConfig(config)
+
+        XCTAssertTrue(scopedBookmarkService.isAccessActive(for: selectedRoot))
+        XCTAssertTrue(scopedBookmarkService.isAccessActive(for: replacementRoot))
     }
 
     func testRemoteEditSandboxSelectionCancellationDoesNotDownload() async {
@@ -1842,6 +1873,48 @@ final class MainViewModelTestabilityTests: XCTestCase {
     }
 
     // MARK: - Legacy session compatibility
+
+    func testCleanupScansResolvedAndFallbackTempRoots() throws {
+        let currentRoot = baseDirectory.appendingPathComponent("current-remote-edits", isDirectory: true)
+        let legacyDirectory = remoteEditTempRoot
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: legacyDirectory,
+            withIntermediateDirectories: true
+        )
+        let legacyFile = legacyDirectory.appendingPathComponent("config.txt")
+        try "clean".write(to: legacyFile, atomically: true, encoding: .utf8)
+        let attributes = try FileManager.default.attributesOfItem(atPath: legacyFile.path)
+        let snapshot = MainViewModel.RemoteEditFileSnapshot(
+            modifiedAt: attributes[.modificationDate] as? Date,
+            size: (attributes[.size] as? NSNumber)?.intValue,
+            fileIdentifier: (attributes[.systemFileNumber] as? NSNumber)?.stringValue
+        )
+        let metadata = MainViewModel.RemoteEditRecoveryMetadata(
+            remotePath: "/srv/config.txt",
+            connectionIdentity: "endpoint:user@example.com:22",
+            localFileName: "config.txt",
+            lastUploadedSnapshot: snapshot
+        )
+        try JSONEncoder().encode(metadata).write(
+            to: legacyDirectory.appendingPathComponent(".dockbridge-session.json")
+        )
+        let editStore = RemoteEditSessionStore(
+            bridge: bridge,
+            remoteEditTempRoot: remoteEditTempRoot,
+            openFileOperation: { _ in true }
+        )
+        var resolverModes: [Bool] = []
+        editStore.remoteEditTempRootResolver = { interactive in
+            resolverModes.append(interactive)
+            return currentRoot
+        }
+
+        editStore.cleanupRemoteOpenTemp()
+
+        XCTAssertEqual(resolverModes, [false])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacyDirectory.path))
+    }
 
     func testCleanupPreservesLegacySessionWithoutContentDirectory() throws {
         // A session created before the `content` subdirectory existed stored

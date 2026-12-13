@@ -172,7 +172,8 @@ final class RemoteEditSessionStore: ObservableObject {
         do {
             try FileManager.default.createDirectory(
                 at: sessionDirectory,
-                withIntermediateDirectories: true
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
             )
         } catch {
             errorMessage = error.dockBridgeUserMessage
@@ -398,7 +399,32 @@ final class RemoteEditSessionStore: ObservableObject {
     /// Removes clean leftovers from previous runs. Any directory carrying an
     /// unsynced marker is deliberately retained for manual recovery.
     func cleanupRemoteOpenTemp() {
-        let tempRoot = remoteEditTempRootResolver?(false) ?? remoteEditTempRoot
+        let primaryTempRoot = remoteEditTempRootResolver?(false) ?? remoteEditTempRoot
+        var tempRoots = [primaryTempRoot]
+        if primaryTempRoot.standardizedFileURL.path != remoteEditTempRoot.standardizedFileURL.path {
+            tempRoots.append(remoteEditTempRoot)
+        }
+
+        var preservedCount = 0
+        var preservedRootPaths: [String] = []
+        for tempRoot in tempRoots {
+            let count = cleanupRemoteOpenTemp(in: tempRoot)
+            if count > 0 {
+                preservedCount += count
+                preservedRootPaths.append(tempRoot.path)
+            }
+        }
+
+        if preservedCount > 0, errorMessage == nil {
+            errorMessage = String(
+                format: String(localized: "Preserved %lld unsynced external edit(s) in %@."),
+                Int64(preservedCount),
+                preservedRootPaths.joined(separator: ", ")
+            )
+        }
+    }
+
+    private func cleanupRemoteOpenTemp(in tempRoot: URL) -> Int {
         // A session file lives in `<session>/content/<file>`; the session
         // directory is two levels up. Legacy sessions (pre-content) placed
         // the file directly in `<session>/<file>`, so derive both candidates
@@ -411,7 +437,7 @@ final class RemoteEditSessionStore: ObservableObject {
             at: tempRoot,
             includingPropertiesForKeys: [.isDirectoryKey],
             options: [.skipsSubdirectoryDescendants]
-        ) else { return }
+        ) else { return 0 }
 
         var preserved: [URL] = []
         for dir in directories {
@@ -483,13 +509,7 @@ final class RemoteEditSessionStore: ObservableObject {
             try? FileManager.default.removeItem(at: dir)
         }
 
-        if !preserved.isEmpty, errorMessage == nil {
-            errorMessage = String(
-                format: String(localized: "Preserved %lld unsynced external edit(s) in %@."),
-                Int64(preserved.count),
-                tempRoot.path
-            )
-        }
+        return preserved.count
     }
 
     private var currentRemoteEditConnectionIdentity: String? {
