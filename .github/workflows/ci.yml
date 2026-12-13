@@ -392,10 +392,7 @@ jobs:
           # but this prevents any unintended bin-cache interaction across jobs.
           cache-bin: false
 
-      - name: Build Rust static library
-        run: ./scripts/build-rust.sh "" debug
-
-      - name: Generate UniFFI bindings
+      - name: Build Rust library and generate UniFFI bindings
         run: ./scripts/generate-uniffi.sh "" debug
 
       - name: Verify localization catalog (en + ja)
