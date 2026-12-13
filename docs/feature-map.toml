@@ -329,6 +329,7 @@ user_goal = "新しいリリースを確認し、検証手順つきのリリー�
 entry_points = ["apps/macos/DockBridge/Views/Update/UpdateAvailableView.swift"]
 implementation = [
   "apps/macos/DockBridge/ViewModels/UpdateCheckViewModel.swift",
+  "apps/macos/DockBridge/Services/AppUpdateService.swift",
   "apps/macos/DockBridge/Services/AppUpdateDownloadService.swift",
   "apps/macos/DockBridge/Services/ReleaseCodeSignatureVerifier.swift",
 ]
@@ -336,6 +337,8 @@ verification = ["macos"]
 test_ids = [
   "testCheckOnLaunchPresentsWithoutHostKeyPrompt",
   "testDownloadVerifyAndRevealRejectsChecksumMismatch",
+  "testCheckForUpdateWiresRetryAfterDeltaSecondsToRateLimitError",
+  "testCheckForUpdateWiresRetryAfterHttpDateToRateLimitError",
 ]
 
 [[feature]]
