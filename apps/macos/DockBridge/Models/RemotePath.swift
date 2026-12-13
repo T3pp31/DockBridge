@@ -25,9 +25,7 @@ enum RemotePathError: LocalizedError {
 
 enum RemotePath {
     static func isValidEntryName(_ name: String) -> Bool {
-        guard !name.isEmpty, name != ".", name != ".." else { return false }
-        if name.contains("/") || name.contains("\0") { return false }
-        return true
+        EntryNameValidator.isValidSingleComponent(name)
     }
 
     static func join(_ base: String, _ name: String) -> String {

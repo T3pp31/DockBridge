@@ -50,12 +50,37 @@ protocol ProfileCredentialStoring: Sendable {
 /// Master-key operations kept separate from profile credentials so read failures
 /// can be exercised without locking or changing the user's Keychain.
 protocol ProfileEncryptionKeyStoring: Sendable {
+    /// Changes after key data is saved or deleted in this process so cached keys can be invalidated.
+    var keyDataRevision: UInt64 { get }
     func saveKeyData(_ data: Data, account: String) throws
     func loadKeyData(account: String) throws -> Data?
 }
 
+extension ProfileEncryptionKeyStoring {
+    var keyDataRevision: UInt64 { 0 }
+}
+
 final class KeychainService: ProfileCredentialStoring, ProfileEncryptionKeyStoring, @unchecked Sendable {
     static let shared = KeychainService()
+
+    private static let keyDataRevisionLock = NSLock()
+    private static var mutableKeyDataRevision: UInt64 = 0
+
+    private static var currentKeyDataRevision: UInt64 {
+        keyDataRevisionLock.lock()
+        defer { keyDataRevisionLock.unlock() }
+        return mutableKeyDataRevision
+    }
+
+    private static func noteKeyDataMutation() {
+        keyDataRevisionLock.lock()
+        mutableKeyDataRevision += 1
+        keyDataRevisionLock.unlock()
+    }
+
+    var keyDataRevision: UInt64 {
+        Self.currentKeyDataRevision
+    }
 
     private let serviceName: String
     private let useDataProtectionKeychain: Bool
@@ -96,6 +121,7 @@ final class KeychainService: ProfileCredentialStoring, ProfileEncryptionKeyStori
 
     func saveKeyData(_ data: Data, account: String) throws {
         try save(data: data, account: account, kind: "encryption-key")
+        Self.noteKeyDataMutation()
     }
 
     func loadKeyData(account: String) throws -> Data? {
@@ -104,6 +130,7 @@ final class KeychainService: ProfileCredentialStoring, ProfileEncryptionKeyStori
 
     func deleteKeyData(account: String) throws {
         try deleteData(account: account, kind: "encryption-key")
+        Self.noteKeyDataMutation()
     }
 
     func keychainAccount(for profileID: UUID, kind: String) -> String {

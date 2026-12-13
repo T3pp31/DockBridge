@@ -122,6 +122,82 @@ final class ProfileEncryptionServiceTests: XCTestCase {
         }
     }
 
+    func testEncryptAndDecryptReuseCachedMasterKey() throws {
+        let countingKeychain = CountingProfileEncryptionKeyStore()
+        let cachedService = ProfileEncryptionService(keychain: countingKeychain)
+        let profile = StoredConnectionProfile(
+            from: ConnectionProfile(name: "Cached", host: "cache.example.com", username: "user")
+        )
+
+        let firstEnvelope = try cachedService.encrypt([profile])
+        let secondEnvelope = try cachedService.encrypt([profile])
+        XCTAssertEqual(try cachedService.decrypt(firstEnvelope), [profile])
+        XCTAssertEqual(try cachedService.decrypt(secondEnvelope), [profile])
+
+        XCTAssertEqual(countingKeychain.loadCount, 1)
+        XCTAssertEqual(countingKeychain.saveCount, 1)
+    }
+
+    func testConcurrentCallsOnOneServiceCreateAndLoadMasterKeyOnce() async throws {
+        let countingKeychain = CountingProfileEncryptionKeyStore()
+        let cachedService = ProfileEncryptionService(keychain: countingKeychain)
+        let profile = StoredConnectionProfile(
+            from: ConnectionProfile(name: "Concurrent cache", host: "cache.example.com", username: "user")
+        )
+
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<32 {
+                group.addTask {
+                    _ = try cachedService.encrypt([profile])
+                }
+            }
+            try await group.waitForAll()
+        }
+
+        XCTAssertEqual(countingKeychain.loadCount, 1)
+        XCTAssertEqual(countingKeychain.saveCount, 1)
+    }
+
+    func testMasterKeyRotationInvalidatesCachedKey() throws {
+        let countingKeychain = CountingProfileEncryptionKeyStore()
+        let cachedService = ProfileEncryptionService(keychain: countingKeychain)
+        let profile = StoredConnectionProfile(
+            from: ConnectionProfile(name: "Rotated cache", host: "cache.example.com", username: "user")
+        )
+        _ = try cachedService.encrypt([profile])
+        XCTAssertEqual(countingKeychain.loadCount, 1)
+
+        try countingKeychain.saveKeyData(
+            Data(repeating: 0x42, count: 32),
+            account: ProfileEncryptionService.masterKeyAccount
+        )
+        let rotatedEnvelope = try cachedService.encrypt([profile])
+
+        XCTAssertEqual(countingKeychain.loadCount, 2)
+        XCTAssertEqual(try cachedService.decrypt(rotatedEnvelope), [profile])
+        XCTAssertEqual(countingKeychain.loadCount, 2)
+    }
+
+    func testMasterKeyDeletionInvalidatesCachedKey() throws {
+        let countingKeychain = CountingProfileEncryptionKeyStore()
+        let cachedService = ProfileEncryptionService(keychain: countingKeychain)
+        let profile = StoredConnectionProfile(
+            from: ConnectionProfile(name: "Deleted cache", host: "cache.example.com", username: "user")
+        )
+        let envelope = try cachedService.encrypt([profile])
+        XCTAssertEqual(countingKeychain.loadCount, 1)
+
+        countingKeychain.deleteKeyData(account: ProfileEncryptionService.masterKeyAccount)
+
+        XCTAssertThrowsError(try cachedService.decrypt(envelope)) { error in
+            guard case .decryptionFailed = error as? ProfileEncryptionError else {
+                XCTFail("Expected decryptionFailed, got: \(error)")
+                return
+            }
+        }
+        XCTAssertEqual(countingKeychain.loadCount, 2)
+    }
+
     func testEncryptWithoutKeyCreationFailsWhenMasterKeyMissingAndSucceedsOncePresent() throws {
         let profile = StoredConnectionProfile(
             from: ConnectionProfile(name: "Existing", host: "host.example.com", username: "user")
@@ -154,6 +230,54 @@ struct ReadDeniedProfileEncryptionKeyStore: ProfileEncryptionKeyStoring {
     func saveKeyData(_ data: Data, account: String) throws {
         XCTFail("Reading profiles must not replace an inaccessible master key")
         throw KeychainServiceError.keyReadDenied(status)
+    }
+}
+
+final class CountingProfileEncryptionKeyStore: ProfileEncryptionKeyStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var keyData: Data?
+    private var loads = 0
+    private var saves = 0
+    private var revision: UInt64 = 0
+
+    var keyDataRevision: UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return revision
+    }
+
+    var loadCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return loads
+    }
+
+    var saveCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return saves
+    }
+
+    func loadKeyData(account: String) throws -> Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        loads += 1
+        return keyData
+    }
+
+    func saveKeyData(_ data: Data, account: String) throws {
+        lock.lock()
+        keyData = data
+        saves += 1
+        revision += 1
+        lock.unlock()
+    }
+
+    func deleteKeyData(account: String) {
+        lock.lock()
+        keyData = nil
+        revision += 1
+        lock.unlock()
     }
 }
 

@@ -47,6 +47,9 @@ final class ProfileTrustSigningKeyStore: @unchecked Sendable {
     /// it holds a different key), subsequent protected-key loads skip the
     /// extra legacy lookup (issue #1441).
     private var legacyKeyCleanupCompleted = false
+    /// Guarded by `Self.keychainLock`; Keychain data is cached only after a
+    /// successful load or creation so transient Keychain errors do not stick.
+    private var cachedKey: SymmetricKey?
 
     init(serviceName: String = "com.dockbridge", operations: KeychainOperations = .live) {
         self.serviceName = serviceName
@@ -67,8 +70,17 @@ final class ProfileTrustSigningKeyStore: @unchecked Sendable {
         Self.keychainLock.lock()
         defer { Self.keychainLock.unlock() }
 
+        if let cachedKey {
+            if !legacyKeyCleanupCompleted {
+                let data = cachedKey.withUnsafeBytes { Data($0) }
+                cleanupLegacyKeyIfMatching(data)
+            }
+            return cachedKey
+        }
         if let data = try loadKeyData() {
-            return SymmetricKey(data: data)
+            let key = SymmetricKey(data: data)
+            cachedKey = key
+            return key
         }
 
         var bytes = [UInt8](repeating: 0, count: 32)
@@ -82,13 +94,16 @@ final class ProfileTrustSigningKeyStore: @unchecked Sendable {
         // `loadKeyData()` above already confirmed neither protected nor legacy
         // key existed before creation.
         legacyKeyCleanupCompleted = true
-        return SymmetricKey(data: stored)
+        let key = SymmetricKey(data: stored)
+        cachedKey = key
+        return key
     }
 
     func deleteKey() throws {
         Self.keychainLock.lock()
         defer { Self.keychainLock.unlock() }
         legacyKeyCleanupCompleted = false
+        cachedKey = nil
 
         // Delete the legacy item first so it cannot migrate back after
         // deletion. If legacy deletion fails, fail closed: deleting the

@@ -17,11 +17,17 @@ entry_points = ["apps/macos/DockBridge/Views/Connection/ConnectionListView.swift
 implementation = [
   "apps/macos/DockBridge/ViewModels/ConnectionListViewModel.swift",
   "apps/macos/DockBridge/Services/ConnectionStore.swift",
+  "apps/macos/DockBridge/Services/ProfileTrustStore.swift",
+  "apps/macos/DockBridge/Services/ProfileTrustSigningKeyStore.swift",
+  "apps/macos/DockBridge/Services/SecureLocalFileReader.swift",
 ]
 verification = ["macos"]
 test_ids = [
   "testSaveDeletesPasswordWhenSwitchingToPrivateKey",
   "testDeleteUpdatesListAndSelectionWhenTrustRemovalFails",
+  "testLoadProfilesRejectsSymlinkedStoreFile",
+  "testProtectedKeyReloadCachesKeyAndSkipsRepeatedKeychainReads",
+  "testDeleteKeyInvalidatesCachedSigningKey",
 ]
 
 [[feature]]
@@ -121,6 +127,11 @@ test_ids = [
   "testAuthMessagesMapToEditConnection",
   "testDisconnectedMapsToReconnect",
   "testProfileMentionedReturnsNilWhenAmbiguous",
+  "testProfileMentionedDoesNotMatchHostInsideSubdomain",
+  "testProfileMentionedDoesNotMatchNameInsideLongerWord",
+  "testProfileMentionedMatchesHostBeforeJapaneseParticle",
+  "testProfileMentionedFindsLaterBoundaryMatchAfterInvalidOccurrence",
+  "testProfileMentionedAppliesBoundaryToUserHostToken",
   "testTransferFailuresMapToShowInQueue",
 ]
 
@@ -182,12 +193,14 @@ implementation = [
   "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
   "apps/macos/DockBridge/Views/Main/FileDropModifiers.swift",
   "apps/macos/DockBridge/Models/LocalFileItem.swift",
+  "apps/macos/DockBridge/Models/EntryNameValidator.swift",
   "apps/macos/DockBridge/Services/LocalFileOperationService.swift",
 ]
 verification = ["macos"]
 test_ids = [
   "testCommitLocalMkdirCreatesDirectoryInCurrentLocalPath",
   "testCommitLocalRenameRenamesItemAndUpdatesSelection",
+  "testRenameRejectsNamesThatEscapeTheCurrentDirectory",
   "testLocalFileTableRowsRespectFilter",
   "testJumpToLocalBookmarkSchedulesSingleLocalReload",
   "testJumpToSecurityScopedLocalBookmarkSchedulesSingleLocalReload",
@@ -328,6 +341,10 @@ implementation = [
 verification = ["macos"]
 test_ids = [
   "testAddAndFilterBookmarksByPaneAndProfile",
+  "testResolveLocalAccessReleasesOnlyItsOwnReferenceForSharedURL",
+  "testResolveLocalAccessReleasesPreviousBookmarkAfterSwitching",
+  "testResolveLocalAccessKeepsPreviousBookmarkWhenNewAccessFails",
+  "testRestoreAccessDoesNotOwnBookmarkWhenBeginFails",
   "testNavigateRecordsBackStack",
   "testGoToPathResolverExpandsHomeAndRequiresDirectory",
   "testGoToPathResolverNormalizesRemoteInput",
@@ -364,6 +381,10 @@ verification = ["macos"]
 test_ids = [
   "testSaveLoadDeletePassword",
   "testEncryptDecryptRoundTrip",
+  "testEncryptAndDecryptReuseCachedMasterKey",
+  "testConcurrentCallsOnOneServiceCreateAndLoadMasterKeyOnce",
+  "testMasterKeyRotationInvalidatesCachedKey",
+  "testMasterKeyDeletionInvalidatesCachedKey",
   "testClearingSecretInvalidatesObservedText",
 ]
 

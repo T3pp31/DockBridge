@@ -267,7 +267,6 @@
     "Removing the backing pathname is safe while the image remains",
     "Removing the session claims the disconnect event, even if aborting",
     "Repair loose permissions before reading (SecureLocalFileReader",
-    "Report a permission failure while saving as a write failure.",
     "Report them as verificationFailed instead of silently accepting",
     "Reserved indicator slot keeps row alignment stable while a",
     "Resolve only the parent: a symlink entry must not be treated as its target.",
