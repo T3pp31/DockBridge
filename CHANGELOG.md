@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - ディレクトリ転送時のツリー走査を1回に統合し、空ディレクトリ再現用の一覧取得とファイル一覧取得の重複を削減 (#1582)。
+- バッチ内のファイル転送を既定2件・最大4件の設定可能な並列数で実行し、小ファイル多数転送でファイルごとのSFTP往復を重ねられるようにした (#1584)。
 
 ### Fixed
 

@@ -1,8 +1,10 @@
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
+use futures_util::stream::{self, StreamExt};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{AppConfig, DirectoryWalkLimits};
@@ -91,6 +93,11 @@ pub struct BatchResult {
     pub skipped: u64,
 }
 
+enum BatchTaskOutcome {
+    Success(TransferTask),
+    Error(Option<TransferTask>),
+}
+
 /// Transfer tasks that have been registered in the queue but not started yet.
 #[derive(Debug)]
 pub struct PreparedEntryTasks {
@@ -99,12 +106,13 @@ pub struct PreparedEntryTasks {
     pub skipped: u64,
 }
 
-/// Sequential transfer queue manager.
+/// Bounded-parallel transfer queue manager.
 pub struct TransferManager {
     next_id: AtomicU64,
     retry_count: u32,
     chunk_size: usize,
     download_pipeline_depth: usize,
+    file_parallelism: usize,
     directory_walk_limits: DirectoryWalkLimits,
     tasks: Mutex<Vec<TransferTask>>,
     overwrite_policies: Mutex<HashMap<u64, TransferOverwritePolicy>>,
@@ -134,6 +142,9 @@ impl TransferManager {
             retry_count: config.transfer_retry_count,
             chunk_size: config.transfer_chunk_size_bytes,
             download_pipeline_depth: config.transfer_download_pipeline_depth,
+            file_parallelism: crate::config::clamp_transfer_file_parallelism(
+                config.transfer_file_parallelism,
+            ),
             directory_walk_limits: config.directory_walk_limits(),
             tasks: Mutex::new(Vec::new()),
             overwrite_policies: Mutex::new(HashMap::new()),
@@ -853,8 +864,8 @@ impl TransferManager {
     /// Enqueues and executes upload tasks for a local file or directory tree.
     ///
     /// All discovered files are registered as `Pending` tasks first (so they
-    /// are immediately visible in the queue), then each is executed. A
-    /// per-file transfer failure does NOT abort the batch: the task is left
+    /// are immediately visible in the queue), then executed with bounded
+    /// file-level parallelism. A per-file transfer failure does NOT abort the batch: the task is left
     /// `Failed` and remaining files still transfer (issue #311). A
     /// [`BatchResult`] summarizes success / failure / skipped counts.
     pub async fn enqueue_upload_entry(
@@ -1037,40 +1048,80 @@ impl TransferManager {
         })
     }
 
+    async fn execute_task_batch<F, Fut>(
+        &self,
+        tasks: Vec<TransferTask>,
+        parallelism: usize,
+        execute: F,
+    ) -> Result<(Vec<TransferTask>, BatchResult), TransferError>
+    where
+        F: Fn(TransferTask) -> Fut,
+        Fut: Future<Output = Result<TransferTask, TransferError>>,
+    {
+        let outcomes: Vec<(usize, BatchTaskOutcome)> = stream::iter(tasks.into_iter().enumerate())
+            .map(|(index, task)| {
+                let task_id = task.id;
+                let execution = execute(task);
+                async move {
+                    let outcome = match execution.await {
+                        Ok(final_task) => BatchTaskOutcome::Success(final_task),
+                        Err(_) => BatchTaskOutcome::Error(self.find_task(task_id)),
+                    };
+                    (index, outcome)
+                }
+            })
+            .buffer_unordered(parallelism)
+            .collect()
+            .await;
+
+        let mut ordered = outcomes;
+        ordered.sort_unstable_by_key(|(index, _)| *index);
+        let mut batch = BatchResult::default();
+        let mut executed = Vec::with_capacity(ordered.len());
+        for (_, outcome) in ordered {
+            match outcome {
+                BatchTaskOutcome::Success(final_task) => {
+                    match final_task.status {
+                        TransferStatus::Completed => batch.succeeded += 1,
+                        TransferStatus::Cancelled | TransferStatus::Failed { .. } => {
+                            batch.failed += 1
+                        }
+                        _ => {}
+                    }
+                    executed.push(final_task);
+                }
+                BatchTaskOutcome::Error(current) => {
+                    batch.failed += 1;
+                    if let Some(current) = current {
+                        executed.push(current);
+                    }
+                }
+            }
+        }
+        Ok((executed, batch))
+    }
+
     pub async fn execute_upload_tasks(
         &self,
         session: &SshSession,
         tasks: Vec<TransferTask>,
         overwrite_policy: TransferOverwritePolicy,
     ) -> Result<(Vec<TransferTask>, BatchResult), TransferError> {
-        let mut batch = BatchResult::default();
-        let mut executed = Vec::with_capacity(tasks.len());
-        for task in tasks {
-            let task_id = task.id;
-            let final_task = match self.run_upload_task(session, task, overwrite_policy).await {
-                Ok(final_task) => final_task,
-                Err(_) => {
-                    batch.failed += 1;
-                    if let Some(current) = self.find_task(task_id) {
-                        executed.push(current);
-                    }
-                    continue;
-                }
-            };
-            match final_task.status {
-                TransferStatus::Completed => batch.succeeded += 1,
-                TransferStatus::Cancelled | TransferStatus::Failed { .. } => batch.failed += 1,
-                _ => {}
-            }
-            executed.push(final_task);
-        }
-        Ok((executed, batch))
+        let parallelism = if has_duplicate_remote_destinations(&tasks) {
+            1
+        } else {
+            self.file_parallelism
+        };
+        self.execute_task_batch(tasks, parallelism, |task| {
+            self.run_upload_task(session, task, overwrite_policy)
+        })
+        .await
     }
 
     /// Enqueues and executes download tasks for a remote file or directory tree.
     ///
-    /// All discovered files are registered as `Pending` first, then executed
-    /// sequentially; a per-file failure does not abort the batch (issue #311).
+    /// All discovered files are registered as `Pending` first, then executed with
+    /// bounded file-level parallelism; a per-file failure does not abort the batch (issue #311).
     pub async fn enqueue_download_entry(
         &self,
         session: &SshSession,
@@ -1251,31 +1302,15 @@ impl TransferManager {
         tasks: Vec<TransferTask>,
         overwrite_policy: TransferOverwritePolicy,
     ) -> Result<(Vec<TransferTask>, BatchResult), TransferError> {
-        let mut batch = BatchResult::default();
-        let mut executed = Vec::with_capacity(tasks.len());
-        for task in tasks {
-            let task_id = task.id;
-            let final_task = match self
-                .run_download_task(session, task, overwrite_policy)
-                .await
-            {
-                Ok(final_task) => final_task,
-                Err(_) => {
-                    batch.failed += 1;
-                    if let Some(current) = self.find_task(task_id) {
-                        executed.push(current);
-                    }
-                    continue;
-                }
-            };
-            match final_task.status {
-                TransferStatus::Completed => batch.succeeded += 1,
-                TransferStatus::Cancelled | TransferStatus::Failed { .. } => batch.failed += 1,
-                _ => {}
-            }
-            executed.push(final_task);
-        }
-        Ok((executed, batch))
+        let parallelism = if has_duplicate_local_destinations(&tasks) {
+            1
+        } else {
+            self.file_parallelism
+        };
+        self.execute_task_batch(tasks, parallelism, |task| {
+            self.run_download_task(session, task, overwrite_policy)
+        })
+        .await
     }
 
     #[cfg(test)]
@@ -1310,6 +1345,22 @@ fn transfer_error_from_sftp(error: SftpError) -> TransferError {
     }
 }
 
+/// Duplicate upload destinations must stay input-ordered so overwrite checks
+/// observe earlier completions.
+fn has_duplicate_remote_destinations(tasks: &[TransferTask]) -> bool {
+    let mut seen = HashSet::new();
+    tasks
+        .iter()
+        .any(|task| !seen.insert(task.remote_path.as_str()))
+}
+
+/// Duplicate download destinations must stay input-ordered so overwrite checks
+/// observe earlier completions.
+fn has_duplicate_local_destinations(tasks: &[TransferTask]) -> bool {
+    let mut seen = HashSet::new();
+    tasks.iter().any(|task| !seen.insert(&task.local_path))
+}
+
 fn transfer_error_from_message(message: String) -> TransferError {
     TransferError::RetriesExhausted {
         attempts: 1,
@@ -1322,12 +1373,12 @@ mod tests {
     use super::*;
 
     use std::sync::Arc;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use super::retry::{backoff_delay_ms, is_non_retryable_error};
     use crate::error::RemoteStatusCode;
 
-    use crate::sftp::test_server::TestSftpServer;
+    use crate::sftp::test_server::{spawn_tcp_delay_proxy, TestSftpServer};
 
     fn test_endpoint() -> TransferEndpoint {
         TransferEndpoint::new("example.com", 22, "test")
@@ -2702,6 +2753,306 @@ mod tests {
                 TransferDirection::Upload => assert!(!server.remote_file_exists("/upload/first")),
                 TransferDirection::Download => assert!(!first_path.exists()),
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn upload_batch_file_parallelism_is_configurable_and_bounded() {
+        for (parallelism, expected_max_in_progress) in [(1_usize, 1_usize), (2, 2)] {
+            let config = AppConfig {
+                transfer_retry_count: 0,
+                transfer_file_parallelism: parallelism,
+                ..AppConfig::default()
+            };
+            let manager = TransferManager::new(&config);
+            let server = TestSftpServer::start().await;
+            let session = server.connect_session().await;
+            let directory = tempfile::tempdir().unwrap();
+            let first_path = directory.path().join("first.txt");
+            let second_path = directory.path().join("second.txt");
+            tokio::fs::write(&first_path, b"first").await.unwrap();
+            tokio::fs::write(&second_path, b"second").await.unwrap();
+            let tasks = [
+                manager.make_test_task(
+                    0,
+                    TransferDirection::Upload,
+                    &first_path,
+                    "/upload/first.txt",
+                ),
+                manager.make_test_task(
+                    0,
+                    TransferDirection::Upload,
+                    &second_path,
+                    "/upload/second.txt",
+                ),
+            ]
+            .to_vec();
+            server.failures.hang_write.store(true, Ordering::SeqCst);
+
+            let execution = manager.execute_upload_tasks(
+                &session,
+                tasks,
+                TransferOverwritePolicy::FailIfExists,
+            );
+            let observation = async {
+                let mut max_in_progress = 0_usize;
+                let wait_result = tokio::time::timeout(Duration::from_secs(2), async {
+                    loop {
+                        let in_progress = manager
+                            .get_transfer_queue()
+                            .iter()
+                            .filter(|task| task.status == TransferStatus::InProgress)
+                            .count();
+                        max_in_progress = max_in_progress.max(in_progress);
+                        let write_started = server.failures.write_count.load(Ordering::SeqCst) != 0;
+                        if in_progress >= expected_max_in_progress && write_started {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await;
+                assert!(
+                    wait_result.is_ok(),
+                    "parallelism {parallelism} did not reach the expected transfer state"
+                );
+
+                if expected_max_in_progress == 1 {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    let in_progress = manager
+                        .get_transfer_queue()
+                        .iter()
+                        .filter(|task| task.status == TransferStatus::InProgress)
+                        .count();
+                    max_in_progress = max_in_progress.max(in_progress);
+                }
+
+                server.failures.hang_write.store(false, Ordering::SeqCst);
+                server.failures.write_unhang.notify_waiters();
+                max_in_progress
+            };
+            let (execution_result, max_in_progress) = tokio::join!(execution, observation);
+            let (finished, batch) = execution_result.unwrap();
+
+            assert_eq!(max_in_progress, expected_max_in_progress);
+            assert_eq!(batch.succeeded, 2);
+            assert_eq!(batch.failed, 0);
+            assert!(finished
+                .iter()
+                .all(|task| task.status == TransferStatus::Completed));
+            assert_eq!(finished[0].remote_path, "/upload/first.txt");
+            assert_eq!(finished[1].remote_path, "/upload/second.txt");
+        }
+    }
+
+    #[tokio::test]
+    async fn upload_batch_duplicate_remote_destinations_stay_ordered() {
+        let config = AppConfig {
+            transfer_retry_count: 0,
+            transfer_file_parallelism: 4,
+            ..AppConfig::default()
+        };
+        let manager = TransferManager::new(&config);
+        let server = TestSftpServer::start().await;
+        let session = server.connect_session().await;
+        let directory = tempfile::tempdir().unwrap();
+        let first_path = directory.path().join("first.txt");
+        let second_path = directory.path().join("second.txt");
+        tokio::fs::write(&first_path, b"first").await.unwrap();
+        tokio::fs::write(&second_path, b"second").await.unwrap();
+        let remote = "/upload/duplicate-destination.txt";
+        let tasks = [
+            manager.make_test_task(0, TransferDirection::Upload, &first_path, remote),
+            manager.make_test_task(0, TransferDirection::Upload, &second_path, remote),
+        ]
+        .to_vec();
+        server.failures.hang_write.store(true, Ordering::SeqCst);
+
+        let execution =
+            manager.execute_upload_tasks(&session, tasks, TransferOverwritePolicy::FailIfExists);
+        let observation = async {
+            let mut max_in_progress = 0_usize;
+            let wait_result = tokio::time::timeout(Duration::from_secs(2), async {
+                while server.failures.write_count.load(Ordering::SeqCst) == 0 {
+                    let in_progress = manager
+                        .get_transfer_queue()
+                        .iter()
+                        .filter(|task| task.status == TransferStatus::InProgress)
+                        .count();
+                    max_in_progress = max_in_progress.max(in_progress);
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await;
+            assert!(
+                wait_result.is_ok(),
+                "the first upload did not start writing"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let in_progress = manager
+                .get_transfer_queue()
+                .iter()
+                .filter(|task| task.status == TransferStatus::InProgress)
+                .count();
+            max_in_progress = max_in_progress.max(in_progress);
+
+            server.failures.hang_write.store(false, Ordering::SeqCst);
+            server.failures.write_unhang.notify_waiters();
+            max_in_progress
+        };
+        let (execution_result, max_in_progress) = tokio::join!(execution, observation);
+        let (finished, batch) = execution_result.unwrap();
+
+        assert_eq!(max_in_progress, 1);
+        assert_eq!(batch.succeeded, 1);
+        assert_eq!(batch.failed, 1);
+        assert_eq!(finished.len(), 2);
+        assert_eq!(finished[0].status, TransferStatus::Completed);
+        assert!(matches!(finished[1].status, TransferStatus::Failed { .. }));
+        assert_eq!(
+            std::fs::read(server.root.join("upload/duplicate-destination.txt")).unwrap(),
+            b"first"
+        );
+    }
+
+    #[tokio::test]
+    async fn download_batch_duplicate_local_destinations_stay_ordered() {
+        let config = AppConfig {
+            transfer_retry_count: 0,
+            transfer_file_parallelism: 4,
+            ..AppConfig::default()
+        };
+        let manager = TransferManager::new(&config);
+        let server = TestSftpServer::start().await;
+        server
+            .write_remote_file("/download/duplicate-source-a.txt", b"first")
+            .await;
+        server
+            .write_remote_file("/download/duplicate-source-b.txt", b"second")
+            .await;
+        let session = server.connect_session().await;
+        let directory = tempfile::tempdir().unwrap();
+        let local_path = directory.path().join("shared.txt");
+        let tasks = [
+            manager.make_test_task(
+                0,
+                TransferDirection::Download,
+                &local_path,
+                "/download/duplicate-source-a.txt",
+            ),
+            manager.make_test_task(
+                0,
+                TransferDirection::Download,
+                &local_path,
+                "/download/duplicate-source-b.txt",
+            ),
+        ]
+        .to_vec();
+        server
+            .failures
+            .pause_before_read_reply
+            .store(true, Ordering::SeqCst);
+
+        let execution =
+            manager.execute_download_tasks(&session, tasks, TransferOverwritePolicy::FailIfExists);
+        let observation = async {
+            let mut max_in_progress = 0_usize;
+            let wait_result = tokio::time::timeout(Duration::from_secs(2), async {
+                while server
+                    .failures
+                    .pause_before_read_reply
+                    .load(Ordering::SeqCst)
+                {
+                    let in_progress = manager
+                        .get_transfer_queue()
+                        .iter()
+                        .filter(|task| task.status == TransferStatus::InProgress)
+                        .count();
+                    max_in_progress = max_in_progress.max(in_progress);
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await;
+            assert!(
+                wait_result.is_ok(),
+                "the first download did not start reading"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let in_progress = manager
+                .get_transfer_queue()
+                .iter()
+                .filter(|task| task.status == TransferStatus::InProgress)
+                .count();
+            max_in_progress = max_in_progress.max(in_progress);
+
+            server.failures.continue_read.notify_one();
+            max_in_progress
+        };
+        let (execution_result, max_in_progress) = tokio::join!(execution, observation);
+        let (finished, batch) = execution_result.unwrap();
+
+        assert_eq!(max_in_progress, 1);
+        assert_eq!(batch.succeeded, 1);
+        assert_eq!(batch.failed, 1);
+        assert_eq!(finished.len(), 2);
+        assert_eq!(finished[0].status, TransferStatus::Completed);
+        assert!(matches!(finished[1].status, TransferStatus::Failed { .. }));
+        assert_eq!(std::fs::read(&local_path).unwrap(), b"first");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn bench_small_file_batch_file_parallelism() {
+        const FILE_COUNT: usize = 8;
+        let one_way = Duration::from_millis(20);
+        let server = TestSftpServer::start().await;
+        let proxy_addr = spawn_tcp_delay_proxy(server.addr, one_way).await;
+        let session = server.connect_session_to(proxy_addr.port()).await;
+        let local_dir = tempfile::tempdir().unwrap();
+        let upload_root = local_dir.path().join("batchsrc");
+        std::fs::create_dir_all(&upload_root).unwrap();
+        for index in 0..FILE_COUNT {
+            tokio::fs::write(upload_root.join(format!("file{index}.txt")), b"small")
+                .await
+                .unwrap();
+            server
+                .write_remote_file(&format!("/bench-download-source/file{index}.txt"), b"small")
+                .await;
+        }
+
+        for parallelism in [1_usize, 2, 4] {
+            let config = AppConfig {
+                transfer_retry_count: 0,
+                transfer_file_parallelism: parallelism,
+                ..AppConfig::default()
+            };
+            let manager = TransferManager::new(&config);
+
+            let started = Instant::now();
+            let (_, batch) = manager
+                .enqueue_upload_entry(
+                    &session,
+                    &upload_root,
+                    format!("/bench-upload-file-parallelism/p{parallelism}"),
+                )
+                .await
+                .unwrap();
+            let upload_ms = started.elapsed().as_millis();
+            assert_eq!(batch.succeeded, FILE_COUNT as u64);
+
+            let download_dir = local_dir.path().join(format!("download-p{parallelism}"));
+            std::fs::create_dir_all(&download_dir).unwrap();
+            let started = Instant::now();
+            let (_, batch) = manager
+                .enqueue_download_entry(&session, "/bench-download-source", &download_dir)
+                .await
+                .unwrap();
+            let download_ms = started.elapsed().as_millis();
+            assert_eq!(batch.succeeded, FILE_COUNT as u64);
+
+            eprintln!(
+                "bench_small_file_batch_file_parallelism files={FILE_COUNT} parallelism={parallelism} upload_ms={upload_ms} download_ms={download_ms}"
+            );
         }
     }
 

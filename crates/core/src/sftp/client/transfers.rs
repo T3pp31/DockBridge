@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{clamp_transfer_chunk_size, DEFAULT_TRANSFER_DOWNLOAD_PIPELINE_DEPTH};
@@ -448,10 +449,50 @@ impl<'a> SftpClient<'a> {
                     .await?;
             }
 
+            let mut files = Vec::with_capacity(result.files.len());
             for entry in &result.files {
                 let remote_path = join_remote_path(&remote_root, &entry.relative_path)?;
-                self.upload(&entry.local_path, &remote_path).await?;
-                on_file_completed(&remote_path);
+                files.push((entry.local_path.clone(), remote_path));
+            }
+
+            let cancellation = CancellationToken::new();
+            let mut pending = files.into_iter();
+            let mut in_flight = FuturesUnordered::new();
+            let mut first_error = None;
+            loop {
+                while first_error.is_none() && in_flight.len() < self.session.file_parallelism() {
+                    let Some((local_path, remote_path)) = pending.next() else {
+                        break;
+                    };
+                    let cancellation = cancellation.clone();
+                    in_flight.push(async move {
+                        self.upload_cancellable(
+                            &local_path,
+                            &remote_path,
+                            default_chunk_size(),
+                            TransferOverwritePolicy::default(),
+                            cancellation,
+                            |_| {},
+                        )
+                        .await
+                        .map(|()| remote_path)
+                    });
+                }
+                let Some(result) = in_flight.next().await else {
+                    break;
+                };
+                match result {
+                    Ok(remote_path) => on_file_completed(&remote_path),
+                    Err(error) => {
+                        if first_error.is_none() {
+                            first_error = Some(error);
+                            cancellation.cancel();
+                        }
+                    }
+                }
+            }
+            if let Some(error) = first_error {
+                return Err(error);
             }
             if !result.skipped.is_empty() {
                 tracing::warn!(
@@ -523,7 +564,8 @@ impl<'a> SftpClient<'a> {
                 created_dirs.insert(local_dir);
             }
 
-            for entry in &result.files {
+            let mut files = Vec::with_capacity(result.files.len());
+            for entry in result.files {
                 let local_path = local_root.join(&entry.relative_path);
                 ensure_local_path_within_root(&local_root, &local_path).await?;
                 if let Some(parent) = local_path.parent() {
@@ -548,12 +590,46 @@ impl<'a> SftpClient<'a> {
                         }
                     }
                 }
+                files.push((entry, local_path));
+            }
 
-                on_entry(RemoteFileEntry {
-                    remote_path: entry.remote_path.clone(),
-                    relative_path: entry.relative_path.clone(),
-                });
-                self.download(&entry.remote_path, &local_path).await?;
+            let cancellation = CancellationToken::new();
+            let mut pending = files.into_iter();
+            let mut in_flight = FuturesUnordered::new();
+            let mut first_error = None;
+            loop {
+                while first_error.is_none() && in_flight.len() < self.session.file_parallelism() {
+                    let Some((entry, local_path)) = pending.next() else {
+                        break;
+                    };
+                    let remote_path = entry.remote_path.clone();
+                    on_entry(entry);
+                    let cancellation = cancellation.clone();
+                    in_flight.push(async move {
+                        self.download_cancellable(
+                            &remote_path,
+                            &local_path,
+                            default_chunk_size(),
+                            DEFAULT_TRANSFER_DOWNLOAD_PIPELINE_DEPTH,
+                            TransferOverwritePolicy::default(),
+                            cancellation,
+                            |_| {},
+                        )
+                        .await
+                    });
+                }
+                let Some(result) = in_flight.next().await else {
+                    break;
+                };
+                if let Err(error) = result {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                        cancellation.cancel();
+                    }
+                }
+            }
+            if let Some(error) = first_error {
+                return Err(error);
             }
             if !result.skipped.is_empty() {
                 tracing::warn!(

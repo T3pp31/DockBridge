@@ -165,6 +165,7 @@ implementation = [
   "crates/core/src/sftp/client/upload_io.rs",
   "crates/core/src/sftp/path.rs",
   "crates/core/src/sftp/tree.rs",
+  "crates/core/src/ssh/session.rs",
   "crates/core/src/transfer/manager.rs",
 ]
 verification = ["rust"]
@@ -179,6 +180,10 @@ test_ids = [
   "download_cancellable_resumes_existing_partial_to_final_file",
   "download_entry_mirrors_empty_remote_directories",
   "enqueue_download_entry_continues_after_one_file_failure",
+  "upload_batch_file_parallelism_is_configurable_and_bounded",
+  "upload_batch_duplicate_remote_destinations_stay_ordered",
+  "download_batch_duplicate_local_destinations_stay_ordered",
+  "download_entries_admits_multiple_files_before_first_completes",
   "walk_remote_directory_deduplicates_duplicate_entries_with_single_opendir",
   "download_initial_failure_uses_deterministic_partial_and_retry_resumes",
   "upload_initial_failure_uses_deterministic_partial_and_retry_resumes",
@@ -283,6 +288,7 @@ implementation = [
 verification = ["rust", "macos"]
 test_ids = [
   "testLoadConfigClampsUploadPipelineDepthToSupportedRange",
+  "testLoadConfigClampsFileParallelismToSupportedRange",
   "testEncodedConfigRoundTripPreservesEveryNonDefaultField",
 ]
 

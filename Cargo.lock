@@ -798,6 +798,7 @@ dependencies = [
  "base64",
  "bssh-russh-sftp",
  "dirs",
+ "futures-util",
  "hmac",
  "libc",
  "proptest",

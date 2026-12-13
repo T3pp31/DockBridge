@@ -7,6 +7,7 @@ struct AppConfig: Codable, Equatable, Sendable {
     var transferChunkSizeBytes: UInt64
     var transferDownloadPipelineDepth: UInt64
     var transferUploadPipelineDepth: UInt64 = 64
+    var transferFileParallelism: UInt64 = 2
     var sshInactivityTimeoutSecs: UInt64?
     var sshKeepaliveIntervalSecs: UInt64
     var defaultLocalPath: String
@@ -31,6 +32,7 @@ struct AppConfig: Codable, Equatable, Sendable {
         case transferChunkSizeBytes
         case transferDownloadPipelineDepth
         case transferUploadPipelineDepth
+        case transferFileParallelism
         case sshInactivityTimeoutSecs
         case sshKeepaliveIntervalSecs
         case defaultLocalPath
@@ -61,6 +63,7 @@ struct AppConfig: Codable, Equatable, Sendable {
             transferChunkSizeBytes: transferChunkSizeBytes,
             transferDownloadPipelineDepth: transferDownloadPipelineDepth,
             transferUploadPipelineDepth: transferUploadPipelineDepth,
+            transferFileParallelism: transferFileParallelism,
             sshInactivityTimeoutSecs: sshInactivityTimeoutSecs,
             sshKeepaliveIntervalSecs: sshKeepaliveIntervalSecs,
             knownHostsPath: knownHostsPath,
@@ -90,6 +93,10 @@ extension AppConfig {
             UInt64.self,
             forKey: .transferUploadPipelineDepth
         ) ?? defaults.transferUploadPipelineDepth
+        transferFileParallelism = try container.decodeIfPresent(
+            UInt64.self,
+            forKey: .transferFileParallelism
+        ) ?? defaults.transferFileParallelism
         if container.contains(.sshInactivityTimeoutSecs) {
             sshInactivityTimeoutSecs = try container.decodeIfPresent(
                 UInt64.self,
@@ -134,6 +141,7 @@ extension AppConfig {
         transferChunkSizeBytes = 262_144
         transferDownloadPipelineDepth = 64
         transferUploadPipelineDepth = 64
+        transferFileParallelism = 2
         sshInactivityTimeoutSecs = 600
         sshKeepaliveIntervalSecs = 30
         defaultLocalPath = DefaultLocalPathResolver.containerHomeURL().path
@@ -160,6 +168,7 @@ extension AppConfig {
         try container.encode(transferChunkSizeBytes, forKey: .transferChunkSizeBytes)
         try container.encode(transferDownloadPipelineDepth, forKey: .transferDownloadPipelineDepth)
         try container.encode(transferUploadPipelineDepth, forKey: .transferUploadPipelineDepth)
+        try container.encode(transferFileParallelism, forKey: .transferFileParallelism)
         // Encode nil explicitly so a disabled timeout survives a round trip.
         try container.encode(sshInactivityTimeoutSecs, forKey: .sshInactivityTimeoutSecs)
         try container.encode(sshKeepaliveIntervalSecs, forKey: .sshKeepaliveIntervalSecs)

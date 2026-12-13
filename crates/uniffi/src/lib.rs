@@ -159,6 +159,11 @@ impl DockBridgeClient {
                 app_config.transfer_upload_pipeline_depth,
             )
             .map_err(map_error)?,
+            transfer_file_parallelism: u64_to_usize_or_invalid(
+                "transfer_file_parallelism",
+                app_config.transfer_file_parallelism,
+            )
+            .map_err(map_error)?,
             ssh_inactivity_timeout_secs: app_config.ssh_inactivity_timeout_secs,
             ssh_keepalive_interval_secs: app_config.ssh_keepalive_interval_secs,
         }

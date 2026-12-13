@@ -1,6 +1,4 @@
-use std::collections::VecDeque;
 use std::io::{self, ErrorKind};
-use std::net::SocketAddr;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -9,7 +7,6 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
 use tokio_util::sync::CancellationToken;
 
 use super::errors::{
@@ -37,7 +34,9 @@ use super::upload_io::upload_from_reader;
 use super::SftpClient;
 use crate::config::{DEFAULT_TRANSFER_CHUNK_SIZE_BYTES, MIN_TRANSFER_CHUNK_SIZE_BYTES};
 use crate::error::{AuthError, RemoteStatusCode, SftpError};
-use crate::sftp::test_server::{list_partial_paths, TestSftpServer, KEYBOARD_INTERACTIVE_SECRET};
+use crate::sftp::test_server::{
+    list_partial_paths, spawn_tcp_delay_proxy, TestSftpServer, KEYBOARD_INTERACTIVE_SECRET,
+};
 use crate::sftp::tree::walk_remote_directory;
 use crate::transfer_overwrite::TransferOverwritePolicy;
 use russh_sftp::client::error::Error as SftpClientError;
@@ -2733,6 +2732,63 @@ async fn upload_entry_mirrors_empty_directories_with_bounded_mkdirs() {
 }
 
 #[tokio::test]
+async fn download_entries_admits_multiple_files_before_first_completes() {
+    let server = TestSftpServer::start().await;
+    server
+        .write_remote_file("/download/parallel-tree/first.txt", b"first")
+        .await;
+    server
+        .write_remote_file("/download/parallel-tree/second.txt", b"second")
+        .await;
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session);
+    let local_dir = tempfile::tempdir().unwrap();
+    let reported = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let reported_in_callback = Arc::clone(&reported);
+    server
+        .failures
+        .pause_before_read_reply
+        .store(true, Ordering::SeqCst);
+
+    let execution =
+        client.download_entries("/download/parallel-tree", local_dir.path(), move |entry| {
+            reported_in_callback.lock().unwrap().push(entry.remote_path);
+        });
+    let observation = async {
+        let wait_result = tokio::time::timeout(Duration::from_secs(2), async {
+            while server
+                .failures
+                .pause_before_read_reply
+                .load(Ordering::SeqCst)
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        assert!(
+            wait_result.is_ok(),
+            "the first download did not start reading"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let reported_count = reported.lock().unwrap().len();
+        server.failures.continue_read.notify_one();
+        reported_count
+    };
+    let (execution_result, reported_count) = tokio::join!(execution, observation);
+
+    execution_result.unwrap();
+    assert_eq!(reported_count, 2);
+    assert_eq!(
+        std::fs::read(local_dir.path().join("parallel-tree/first.txt")).unwrap(),
+        b"first"
+    );
+    assert_eq!(
+        std::fs::read(local_dir.path().join("parallel-tree/second.txt")).unwrap(),
+        b"second"
+    );
+}
+
+#[tokio::test]
 async fn download_entry_propagates_missing_path_list_error() {
     // Given: a remote path that does not exist
     let server = TestSftpServer::start().await;
@@ -3658,84 +3714,6 @@ async fn bench_download_high_latency_depth64() {
         BENCH_BYTES as u64
     );
     eprintln!("bench_download_high_latency_depth64 elapsed_ms={elapsed_ms}");
-}
-
-/// One-way delay line: bytes leave `delay` after they arrive, preserving
-/// inter-arrival gaps so multiple in-flight SFTP packets experience RTT
-/// rather than serialized server-side sleeps.
-async fn delay_copy<R, W>(mut reader: R, mut writer: W, delay: Duration)
-where
-    R: tokio::io::AsyncRead + Unpin,
-    W: tokio::io::AsyncWrite + Unpin,
-{
-    let mut pending: VecDeque<(Instant, Vec<u8>)> = VecDeque::new();
-    let mut buf = vec![0_u8; 64 * 1024];
-    let mut eof = false;
-    loop {
-        while let Some((when, _)) = pending.front() {
-            if Instant::now() < *when {
-                break;
-            }
-            let data = pending.pop_front().unwrap().1;
-            if writer.write_all(&data).await.is_err() {
-                return;
-            }
-        }
-        if eof && pending.is_empty() {
-            let _ = writer.shutdown().await;
-            return;
-        }
-        if eof {
-            let wait = pending
-                .front()
-                .map(|(when, _)| when.saturating_duration_since(Instant::now()))
-                .unwrap_or(Duration::ZERO);
-            tokio::time::sleep(wait).await;
-            continue;
-        }
-        if let Some((when, _)) = pending.front() {
-            let wait = when.saturating_duration_since(Instant::now());
-            tokio::select! {
-                n = reader.read(&mut buf) => {
-                    match n {
-                        Ok(0) | Err(_) => eof = true,
-                        Ok(n) => pending.push_back((Instant::now() + delay, buf[..n].to_vec())),
-                    }
-                }
-                _ = tokio::time::sleep(wait) => {}
-            }
-        } else {
-            match reader.read(&mut buf).await {
-                Ok(0) | Err(_) => eof = true,
-                Ok(n) => pending.push_back((Instant::now() + delay, buf[..n].to_vec())),
-            }
-        }
-    }
-}
-
-async fn spawn_tcp_delay_proxy(upstream: SocketAddr, one_way: Duration) -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        loop {
-            let Ok((client, _)) = listener.accept().await else {
-                break;
-            };
-            tokio::spawn(async move {
-                let Ok(server) = TcpStream::connect(upstream).await else {
-                    return;
-                };
-                let _ = client.set_nodelay(true);
-                let _ = server.set_nodelay(true);
-                let (client_reader, client_writer) = client.into_split();
-                let (server_reader, server_writer) = server.into_split();
-                let to_server = tokio::spawn(delay_copy(client_reader, server_writer, one_way));
-                let to_client = tokio::spawn(delay_copy(server_reader, client_writer, one_way));
-                let _ = tokio::join!(to_server, to_client);
-            });
-        }
-    });
-    addr
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
