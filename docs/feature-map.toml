@@ -352,6 +352,7 @@ test_ids = [
   "testRemoteEditSandboxSelectionCancellationDoesNotDownload",
   "testRemoteEditBeginAccessFailureDoesNotDownload",
   "testRemoteEditAccessReleasedWhenSessionStops",
+  "testRemoteEditAccessReleasedAfterSessionDirectoryDeletion",
   "testRemoteEditAccessReleasedOnViewModelDeinit",
   "testRemoteEditNonSandboxUsesFallbackTempRootWithoutPicker",
   "testRemoteEditRefusesSymbolicLinkTempRoot",

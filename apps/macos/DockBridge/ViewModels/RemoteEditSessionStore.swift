@@ -312,9 +312,6 @@ final class RemoteEditSessionStore: ObservableObject {
 
         if isDirty {
             try? writePendingMarker(for: session)
-        }
-        remoteEditSessions.removeAll { $0.id == session.id }
-        if isDirty {
             errorMessage = String(
                 format: String(localized: "Stopped watching %@. The unsynced local copy was preserved at %@."),
                 session.localURL.lastPathComponent,
@@ -323,6 +320,7 @@ final class RemoteEditSessionStore: ObservableObject {
         } else {
             try? FileManager.default.removeItem(at: directory)
         }
+        remoteEditSessions.removeAll { $0.id == session.id }
         if remoteEditSessions.isEmpty {
             stopRemoteEditMonitoring()
         }

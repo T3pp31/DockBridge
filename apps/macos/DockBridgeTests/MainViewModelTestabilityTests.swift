@@ -162,6 +162,31 @@ final class MainViewModelTestabilityTests: XCTestCase {
         }
     }
 
+    private final class SecurityScopeReleaseProbe: @unchecked Sendable {
+        private let lock = NSLock()
+        private var sessionDirectoryPath: String?
+        private var existedAtRelease: Bool?
+
+        var sessionDirectoryExistedAtRelease: Bool? {
+            lock.withLock { existedAtRelease }
+        }
+
+        func setSessionDirectoryPath(_ path: String) {
+            lock.withLock {
+                sessionDirectoryPath = path
+            }
+        }
+
+        func recordStop(for url: URL, expectedRoot: URL) {
+            lock.withLock {
+                guard existedAtRelease == nil,
+                      url == expectedRoot,
+                      let sessionDirectoryPath else { return }
+                existedAtRelease = FileManager.default.fileExists(atPath: sessionDirectoryPath)
+            }
+        }
+    }
+
     private func makeLocalListingProbeViewModel(probe: LocalListingProbe) -> MainViewModel {
         MainViewModel(
             settings: settings,
@@ -1606,6 +1631,44 @@ final class MainViewModelTestabilityTests: XCTestCase {
         scopedViewModel.stopRemoteEditSession(session)
 
         XCTAssertEqual(scopedBookmarkService.accessCount(for: selectedRoot), 1)
+    }
+
+    func testRemoteEditAccessReleasedAfterSessionDirectoryDeletion() async throws {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
+        bridge.downloadFileContents = "downloaded"
+        let releaseProbe = SecurityScopeReleaseProbe()
+        let selectedRoot = baseDirectory.appendingPathComponent("ordered-release-user-selected", isDirectory: true)
+        try FileManager.default.createDirectory(at: selectedRoot, withIntermediateDirectories: true)
+        let scopedBookmarkService = SecurityScopedBookmarkService(
+            startAccess: { _ in true },
+            stopAccess: { url in
+                releaseProbe.recordStop(for: url, expectedRoot: selectedRoot)
+            },
+            createBookmarkData: { url, _ in try JSONEncoder().encode(url) },
+            resolveBookmarkData: { data in (try JSONDecoder().decode(URL.self, from: data), false) }
+        )
+        let scopedViewModel = makeScopedRemoteEditViewModel(
+            downloadDirectoryChooser: { selectedRoot },
+            bookmarkService: scopedBookmarkService
+        )
+
+        await scopedViewModel.openRemoteFile(makeRemoteItem(name: "file.txt", path: "/srv/file.txt"))
+
+        let session = try XCTUnwrap(scopedViewModel.remoteEditSessions.first)
+        let sessionDirectory = session.localURL.deletingLastPathComponent().deletingLastPathComponent()
+        releaseProbe.setSessionDirectoryPath(sessionDirectory.path)
+        let replacementRoot = baseDirectory.appendingPathComponent("ordered-release-replacement", isDirectory: true)
+        try FileManager.default.createDirectory(at: replacementRoot, withIntermediateDirectories: true)
+        var config = settings.loadConfig()
+        config.defaultLocalBookmark = try scopedBookmarkService.createBookmark(for: replacementRoot)
+        config.defaultLocalPath = replacementRoot.path
+        scopedViewModel.applyDefaultLocalConfig(config)
+
+        scopedViewModel.stopRemoteEditSession(session)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sessionDirectory.path))
+        XCTAssertEqual(releaseProbe.sessionDirectoryExistedAtRelease, false)
+        XCTAssertEqual(scopedBookmarkService.accessCount(for: selectedRoot), 0)
     }
 
     func testRemoteEditAccessReleasedOnViewModelDeinit() async throws {
