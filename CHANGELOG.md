@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- プロファイルの暗号化マスターキーと信頼署名キーをプロセス内でキャッシュし、保存・読込ごとの同期的なKeychain参照を削減 (#1562, #1563)。
 - ディレクトリ転送時のツリー走査を1回に統合し、空ディレクトリ再現用の一覧取得とファイル一覧取得の重複を削減 (#1582)。
 
 ### Fixed

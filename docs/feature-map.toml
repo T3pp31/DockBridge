@@ -18,6 +18,7 @@ implementation = [
   "apps/macos/DockBridge/ViewModels/ConnectionListViewModel.swift",
   "apps/macos/DockBridge/Services/ConnectionStore.swift",
   "apps/macos/DockBridge/Services/ProfileTrustStore.swift",
+  "apps/macos/DockBridge/Services/ProfileTrustSigningKeyStore.swift",
   "apps/macos/DockBridge/Services/SecureLocalFileReader.swift",
 ]
 verification = ["macos"]
@@ -25,6 +26,8 @@ test_ids = [
   "testSaveDeletesPasswordWhenSwitchingToPrivateKey",
   "testDeleteUpdatesListAndSelectionWhenTrustRemovalFails",
   "testLoadProfilesRejectsSymlinkedStoreFile",
+  "testProtectedKeyReloadCachesKeyAndSkipsRepeatedKeychainReads",
+  "testDeleteKeyInvalidatesCachedSigningKey",
 ]
 
 [[feature]]
@@ -314,6 +317,10 @@ verification = ["macos"]
 test_ids = [
   "testSaveLoadDeletePassword",
   "testEncryptDecryptRoundTrip",
+  "testEncryptAndDecryptReuseCachedMasterKey",
+  "testConcurrentCallsOnOneServiceCreateAndLoadMasterKeyOnce",
+  "testMasterKeyRotationInvalidatesCachedKey",
+  "testMasterKeyDeletionInvalidatesCachedKey",
   "testClearingSecretInvalidatesObservedText",
 ]
 

@@ -85,7 +85,7 @@ final class ConnectionStoreTests: XCTestCase {
 
             try store.saveProfiles(updated + [added])
 
-            XCTAssertEqual(reads.count - readsBefore, 2, "Batch size: \(count)")
+            XCTAssertEqual(reads.count - readsBefore, 0, "Batch size: \(count)")
             XCTAssertEqual(try trustStore.loadTrustedEndpoints(), Dictionary(
                 uniqueKeysWithValues: (updated + [unrelated]).map { ($0.id, TrustedProfileEndpoint(profile: $0)) }
             ))
@@ -109,7 +109,7 @@ final class ConnectionStoreTests: XCTestCase {
 
             XCTAssertEqual(try store.upsert(profiles[0]), profiles)
 
-            XCTAssertEqual(reads.count - readsBefore, 2, "Profile count: \(count)")
+            XCTAssertEqual(reads.count - readsBefore, 0, "Profile count: \(count)")
             XCTAssertEqual(try trustStore.loadTrustedEndpoints(), Dictionary(
                 uniqueKeysWithValues: profiles.map { ($0.id, TrustedProfileEndpoint(profile: $0)) }
             ))
@@ -131,7 +131,7 @@ final class ConnectionStoreTests: XCTestCase {
 
             try store.trustProfiles(added + [updated])
 
-            XCTAssertEqual(reads.count - readsBefore, 2, "Batch size: \(count)")
+            XCTAssertEqual(reads.count - readsBefore, 0, "Batch size: \(count)")
             XCTAssertEqual(try trustStore.loadTrustedEndpoints(), Dictionary(
                 uniqueKeysWithValues: (added + [updated, unrelated]).map { ($0.id, TrustedProfileEndpoint(profile: $0)) }
             ))
@@ -164,7 +164,7 @@ final class ConnectionStoreTests: XCTestCase {
 
         try store.saveProfiles([added])
 
-        XCTAssertEqual(reads.count - readsBefore, 1)
+        XCTAssertEqual(reads.count - readsBefore, 0)
         XCTAssertEqual(try Data(contentsOf: trustURL), originalTrust)
         XCTAssertEqual(try trustStore.loadTrustedEndpoints(), [unrelated.id: TrustedProfileEndpoint(profile: unrelated)])
     }

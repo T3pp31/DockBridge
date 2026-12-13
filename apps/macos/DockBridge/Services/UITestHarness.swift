@@ -39,6 +39,13 @@
     final class UITestKeychain: ProfileCredentialStoring, ProfileEncryptionKeyStoring, @unchecked Sendable {
         private let lock = NSLock()
         private var secrets: [String: Data] = [:]
+        private var revision: UInt64 = 0
+
+        var keyDataRevision: UInt64 {
+            lock.lock()
+            defer { lock.unlock() }
+            return revision
+        }
 
         func savePassword(_ password: String, account: String) {
             save(secret: password, account: account, kind: "password")
@@ -90,12 +97,18 @@
             lock.lock()
             defer { lock.unlock() }
             secrets.removeValue(forKey: storageKey(account: account, kind: kind))
+            if kind == "encryption-key" {
+                revision += 1
+            }
         }
 
         private func save(data: Data, account: String, kind: String) {
             lock.lock()
             defer { lock.unlock() }
             secrets[storageKey(account: account, kind: kind)] = data
+            if kind == "encryption-key" {
+                revision += 1
+            }
         }
 
         private func loadData(account: String, kind: String) -> Data? {
