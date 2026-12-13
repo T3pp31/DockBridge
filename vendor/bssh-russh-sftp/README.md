@@ -13,6 +13,7 @@ Pipelined helpers on `client::fs::File` keep many SFTP requests in flight at onc
 - `File::write_all_pipelined(reader, max_inflight)` streams a reader to the remote file with up to `max_inflight` concurrent `SSH_FXP_WRITE`s.
 - `File::read_to_writer_pipelined(writer, max_inflight)` streams the remote file to a writer with up to `max_inflight` concurrent `SSH_FXP_READ`s, reassembling chunks in offset order so the output matches a sequential read.
 - `File::read_to_owned_chunk_writer_pipelined(writer, max_inflight)` provides the same ordered stream through owned `Vec<u8>` chunks so positional local writers can avoid copying each chunk.
+- `File::read_exact_to_owned_chunk_writer_pipelined(writer, max_inflight, len)` uses the same pipelined owned-chunk path for exactly bounded prefix reads, treating EOF before `len` bytes as an error.
 
 Re-applied on sync from `patches/pipelined-file-io.patch`.
 

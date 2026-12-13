@@ -30,9 +30,7 @@ use super::transfer_common::{
     partial_file_name, partial_local_path_for_suffix, random_partial_suffix, resume_partial_suffix,
     UPLOAD_REQUEST_TIMEOUT,
 };
-use super::transfer_resume::{
-    find_resumable_download_offset, find_resumable_upload_offset, RESUME_VERIFICATION_BYTES,
-};
+use super::transfer_resume::{find_resumable_download_offset, find_resumable_upload_offset};
 use super::upload_io::upload_from_reader;
 use super::SftpClient;
 use crate::config::{DEFAULT_TRANSFER_CHUNK_SIZE_BYTES, MIN_TRANSFER_CHUNK_SIZE_BYTES};
@@ -42,6 +40,8 @@ use crate::sftp::tree::walk_remote_directory;
 use crate::transfer_overwrite::TransferOverwritePolicy;
 use russh_sftp::client::error::Error as SftpClientError;
 use russh_sftp::client::fs::OwnedChunkWriter;
+
+const TEST_RESUME_VERIFICATION_PIPELINE_DEPTH: usize = 8;
 
 struct AcceptAllPromptProxy;
 #[async_trait::async_trait]
@@ -2012,6 +2012,7 @@ async fn find_resumable_download_offset_ignores_symlinked_partial() {
         payload.len() as u64,
         "/local/file.txt",
         "/download/file.txt",
+        TEST_RESUME_VERIFICATION_PIPELINE_DEPTH,
     );
     assert_eq!(offset.await, None);
 }
@@ -4792,7 +4793,7 @@ async fn upload_cancels_while_resume_verification_is_waiting_for_read() {
     let client = SftpClient::new(&session);
     let local_dir = tempfile::tempdir().unwrap();
     let local_path = local_dir.path().join("file.bin");
-    let chunk = RESUME_VERIFICATION_BYTES as usize;
+    let chunk = DEFAULT_TRANSFER_CHUNK_SIZE_BYTES;
     let payload = vec![b'A'; chunk * 3 + 17];
     tokio::fs::write(&local_path, &payload).await.unwrap();
     let remote = "/upload/file.bin";
@@ -4896,7 +4897,7 @@ async fn upload_resumes_matching_multiple_verification_chunks() {
     let client = SftpClient::new(&session);
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("file.bin");
-    let chunk = RESUME_VERIFICATION_BYTES as usize;
+    let chunk = DEFAULT_TRANSFER_CHUNK_SIZE_BYTES;
     let payload: Vec<u8> = (0..chunk * 3 + 17)
         .map(|index| ((index * 37 + index / chunk) % 251) as u8)
         .collect();
@@ -4909,11 +4910,23 @@ async fn upload_resumes_matching_multiple_verification_chunks() {
     );
     let offset = chunk * 2 + 3;
     server.write_remote_file(&partial, &payload[..offset]).await;
+    server.failures.read_requests.lock().unwrap().clear();
     assert_eq!(
         find_resumable_upload_offset(&client, payload.len() as u64, "/upload", &local, remote,)
             .await
             .unwrap(),
         Some(offset as u64)
+    );
+    let verification_reads = server.failures.read_requests.lock().unwrap().clone();
+    assert!(
+        verification_reads.len() > 1,
+        "large verification prefixes must use multiple pipelined READs: {verification_reads:?}"
+    );
+    assert!(
+        verification_reads
+            .iter()
+            .all(|(read_offset, len)| read_offset.saturating_add(*len as u64) <= offset as u64),
+        "verification must not read past the saved prefix: {verification_reads:?}"
     );
 
     client.upload(&source, remote).await.unwrap();
@@ -4964,7 +4977,7 @@ async fn upload_restarts_when_partial_differs_after_first_verification_chunk() {
     let client = SftpClient::new(&session);
     let local_dir = tempfile::tempdir().unwrap();
     let local_path = local_dir.path().join("file.bin");
-    let payload = vec![b'N'; RESUME_VERIFICATION_BYTES as usize * 2 + 1];
+    let payload = vec![b'N'; DEFAULT_TRANSFER_CHUNK_SIZE_BYTES * 2 + 1];
     tokio::fs::write(&local_path, &payload).await.unwrap();
     let remote = "/upload/file.bin";
     let partial_name = format!(
@@ -4972,8 +4985,8 @@ async fn upload_restarts_when_partial_differs_after_first_verification_chunk() {
         resume_partial_suffix(&local_path.display().to_string(), remote)
     );
     let partial = {
-        let mut bytes = payload[..RESUME_VERIFICATION_BYTES as usize + 3].to_vec();
-        bytes[RESUME_VERIFICATION_BYTES as usize + 1] = b'O';
+        let mut bytes = payload[..DEFAULT_TRANSFER_CHUNK_SIZE_BYTES + 3].to_vec();
+        bytes[DEFAULT_TRANSFER_CHUNK_SIZE_BYTES + 1] = b'O';
         bytes
     };
     server
@@ -5305,6 +5318,7 @@ async fn download_resumes_from_leftover_local_partial() {
             12,
             &local_path.display().to_string(),
             "/download/file.bin",
+            TEST_RESUME_VERIFICATION_PIPELINE_DEPTH,
         )
         .await,
         Some(4)
@@ -5407,7 +5421,7 @@ async fn download_initial_failure_uses_deterministic_partial_and_retry_resumes()
 #[tokio::test]
 async fn download_resumes_matching_partials_across_verification_chunks() {
     let server = TestSftpServer::start().await;
-    let chunk_size = RESUME_VERIFICATION_BYTES as usize;
+    let chunk_size = DEFAULT_TRANSFER_CHUNK_SIZE_BYTES;
     let payload: Vec<u8> = (0..chunk_size * 3 + 2)
         .map(|index| (index % 251) as u8)
         .collect();
@@ -5429,6 +5443,7 @@ async fn download_resumes_matching_partials_across_verification_chunks() {
             .await
             .unwrap();
 
+        server.failures.read_requests.lock().unwrap().clear();
         assert_eq!(
             find_resumable_download_offset(
                 &mut client.sftp().open("/download/file.bin").await.unwrap(),
@@ -5436,10 +5451,22 @@ async fn download_resumes_matching_partials_across_verification_chunks() {
                 payload.len() as u64,
                 &local,
                 "/download/file.bin",
+                TEST_RESUME_VERIFICATION_PIPELINE_DEPTH,
             )
             .await,
             Some(saved_size as u64),
             "matching partial must resume at {saved_size}"
+        );
+        let verification_reads = server.failures.read_requests.lock().unwrap().clone();
+        assert!(
+            verification_reads.len() > 1,
+            "large verification prefixes must use multiple pipelined READs: {verification_reads:?}"
+        );
+        assert!(
+            verification_reads
+                .iter()
+                .all(|(offset, len)| offset.saturating_add(*len as u64) <= saved_size as u64),
+            "verification must not read past the saved prefix: {verification_reads:?}"
         );
         client
             .download("/download/file.bin", &local_path)
@@ -5493,7 +5520,8 @@ async fn download_preserves_partial_after_verification_read_error_and_resumes_on
             local_dir.path(),
             payload.len() as u64,
             &local,
-            remote
+            remote,
+            TEST_RESUME_VERIFICATION_PIPELINE_DEPTH
         )
         .await,
         Some(4)
@@ -5614,7 +5642,7 @@ async fn download_verifies_the_same_handle_when_remote_path_is_replaced() {
 #[tokio::test]
 async fn download_resumes_after_matching_multiple_verification_chunks() {
     let server = TestSftpServer::start().await;
-    let chunk = RESUME_VERIFICATION_BYTES as usize;
+    let chunk = DEFAULT_TRANSFER_CHUNK_SIZE_BYTES;
     let payload: Vec<u8> = (0..chunk * 3 + 13)
         .map(|index| ((index * 37 + index / chunk) % 251) as u8)
         .collect();
@@ -5640,7 +5668,8 @@ async fn download_resumes_after_matching_multiple_verification_chunks() {
                 local_dir.path(),
                 payload.len() as u64,
                 &local,
-                remote
+                remote,
+                TEST_RESUME_VERIFICATION_PIPELINE_DEPTH
             )
             .await,
             Some(saved_size as u64)
@@ -5681,6 +5710,7 @@ async fn download_preserves_resume_partial_after_verification_read_error() {
             payload.len() as u64,
             &local,
             remote,
+            TEST_RESUME_VERIFICATION_PIPELINE_DEPTH,
         )
         .await,
         None
@@ -5789,7 +5819,7 @@ async fn download_restarts_from_zero_when_partial_prefix_mismatches() {
 #[tokio::test]
 async fn download_restarts_when_partial_differs_after_first_verification_chunk() {
     let server = TestSftpServer::start().await;
-    let chunk_size = RESUME_VERIFICATION_BYTES as usize;
+    let chunk_size = DEFAULT_TRANSFER_CHUNK_SIZE_BYTES;
     let remote_content = vec![b'N'; chunk_size * 2 + 1];
     server
         .write_remote_file("/download/file.bin", &remote_content)

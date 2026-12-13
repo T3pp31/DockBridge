@@ -287,6 +287,38 @@ impl File {
     where
         W: OwnedChunkWriter,
     {
+        self.read_to_owned_chunk_writer_pipelined_impl(writer, max_inflight, None)
+            .await
+    }
+
+    /// Streams exactly `len` bytes from the current position to an owned-chunk
+    /// writer with pipelined reads. Unlike the unbounded variant, EOF or a
+    /// short read before `len` bytes is an error.
+    pub async fn read_exact_to_owned_chunk_writer_pipelined<W>(
+        &mut self,
+        writer: &mut W,
+        max_inflight: usize,
+        len: u64,
+    ) -> SftpResult<u64>
+    where
+        W: OwnedChunkWriter,
+    {
+        let exact_end = self.pos.checked_add(len).ok_or_else(|| {
+            Error::UnexpectedBehavior("exact pipelined read length overflows u64".to_owned())
+        })?;
+        self.read_to_owned_chunk_writer_pipelined_impl(writer, max_inflight, Some(exact_end))
+            .await
+    }
+
+    async fn read_to_owned_chunk_writer_pipelined_impl<W>(
+        &mut self,
+        writer: &mut W,
+        max_inflight: usize,
+        exact_end: Option<u64>,
+    ) -> SftpResult<u64>
+    where
+        W: OwnedChunkWriter,
+    {
         use futures::stream::{FuturesUnordered, StreamExt};
         use std::collections::BTreeMap;
 
@@ -297,12 +329,15 @@ impl File {
         }
 
         let chunk_size = self.effective_read_len()?;
-        let file_end = self
-            .metadata()
-            .await
-            .ok()
-            .and_then(|m| m.size)
-            .filter(|&size| size >= self.pos);
+        let file_end = match exact_end {
+            Some(end) => Some(end),
+            None => self
+                .metadata()
+                .await
+                .ok()
+                .and_then(|m| m.size)
+                .filter(|&size| size >= self.pos),
+        };
 
         let mut total: u64 = 0;
         let mut next_offset = self.pos;

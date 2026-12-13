@@ -1,6 +1,7 @@
-use std::path::Path;
+use std::{io, path::Path};
 
-use russh_sftp::client::fs::File as RemoteFileHandle;
+use russh_sftp::client::fs::{File as RemoteFileHandle, OwnedChunkWriter};
+use tokio::io::AsyncReadExt;
 
 use crate::error::SftpError;
 use crate::sftp::path::join_remote_path;
@@ -10,8 +11,70 @@ use super::transfer_common::{
 };
 use super::SftpClient;
 
-/// Maximum buffer size used while comparing the complete saved prefix.
-pub(super) const RESUME_VERIFICATION_BYTES: u64 = 64 * 1024;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResumePrefixVerification {
+    Matches,
+    Mismatch,
+    LocalReadFailed,
+    RemoteReadFailed,
+}
+
+struct ResumePrefixCompareWriter {
+    local_file: tokio::fs::File,
+    local_prefix: Vec<u8>,
+    mismatch: bool,
+    local_read_failed: bool,
+}
+
+impl ResumePrefixCompareWriter {
+    fn new(local_file: tokio::fs::File) -> Self {
+        Self {
+            local_file,
+            local_prefix: Vec::new(),
+            mismatch: false,
+            local_read_failed: false,
+        }
+    }
+}
+
+impl OwnedChunkWriter for ResumePrefixCompareWriter {
+    async fn write_chunk(&mut self, chunk: Vec<u8>) -> io::Result<()> {
+        self.local_prefix.clear();
+        self.local_prefix.resize(chunk.len(), 0);
+        if let Err(error) = self.local_file.read_exact(&mut self.local_prefix).await {
+            self.local_read_failed = true;
+            return Err(io::Error::other(format!(
+                "local resume verification read failed: {error}"
+            )));
+        }
+        if self.local_prefix != chunk {
+            self.mismatch = true;
+            return Err(io::Error::other("resume prefix mismatch"));
+        }
+        Ok(())
+    }
+}
+
+async fn verify_remote_prefix_exact(
+    verification_file: &mut RemoteFileHandle,
+    local_file: tokio::fs::File,
+    size: u64,
+    pipeline_depth: usize,
+) -> ResumePrefixVerification {
+    let mut writer = ResumePrefixCompareWriter::new(local_file);
+    let result = verification_file
+        .read_exact_to_owned_chunk_writer_pipelined(&mut writer, pipeline_depth, size)
+        .await;
+    if result.is_ok() {
+        ResumePrefixVerification::Matches
+    } else if writer.mismatch {
+        ResumePrefixVerification::Mismatch
+    } else if writer.local_read_failed {
+        ResumePrefixVerification::LocalReadFailed
+    } else {
+        ResumePrefixVerification::RemoteReadFailed
+    }
+}
 
 /// Returns the byte offset to continue a previous download attempt from, when
 /// a leftover local partial for this `(local, remote)` pair exists, is a
@@ -30,6 +93,7 @@ pub(super) async fn find_resumable_download_offset(
     remote_size: u64,
     local: &str,
     remote: &str,
+    pipeline_depth: usize,
 ) -> Option<u64> {
     let partial_path =
         partial_local_path_for_suffix(local_parent, &resume_partial_suffix(local, remote));
@@ -41,35 +105,22 @@ pub(super) async fn find_resumable_download_offset(
 
     // Verify the entire saved prefix on the download handle. The caller seeks
     // to the selected resume offset (or zero on rejection) before copying.
-    let mut partial_file = tokio::fs::File::open(&partial_path).await.ok()?;
-    let mut remote_prefix = vec![0u8; RESUME_VERIFICATION_BYTES as usize];
-    let mut partial_prefix = vec![0u8; RESUME_VERIFICATION_BYTES as usize];
-    let mut remaining = size;
-    use tokio::io::AsyncReadExt;
-    while remaining > 0 {
-        let verify_len = remaining.min(RESUME_VERIFICATION_BYTES) as usize;
-        if let Err(error) = verification_file
-            .read_exact(&mut remote_prefix[..verify_len])
-            .await
-        {
-            tracing::debug!(%error, "remote resume verification read failed; retaining saved partial");
-            return None;
-        }
-        if let Err(error) = partial_file
-            .read_exact(&mut partial_prefix[..verify_len])
-            .await
-        {
-            tracing::debug!(%error, "local resume verification read failed; retaining saved partial");
-            return None;
-        }
-        if remote_prefix[..verify_len] != partial_prefix[..verify_len] {
-            drop(partial_file);
+    let partial_file = tokio::fs::File::open(&partial_path).await.ok()?;
+    match verify_remote_prefix_exact(verification_file, partial_file, size, pipeline_depth).await {
+        ResumePrefixVerification::Matches => Some(size),
+        ResumePrefixVerification::Mismatch => {
             let _ = tokio::fs::remove_file(&partial_path).await;
-            return None;
+            None
         }
-        remaining -= verify_len as u64;
+        ResumePrefixVerification::LocalReadFailed => {
+            tracing::debug!("local resume verification read failed; retaining saved partial");
+            None
+        }
+        ResumePrefixVerification::RemoteReadFailed => {
+            tracing::debug!("remote resume verification read failed; retaining saved partial");
+            None
+        }
     }
-    Some(size)
 }
 
 /// Returns the byte offset to continue a previous attempt from, when a
@@ -110,30 +161,22 @@ pub(super) async fn find_resumable_upload_offset(
     let Ok(mut partial_file) = client.sftp().open(&partial_path).await else {
         return Ok(None);
     };
-    let Ok(mut verification_file) = tokio::fs::File::open(local).await else {
+    let Ok(verification_file) = tokio::fs::File::open(local).await else {
         return Ok(None);
     };
-    let mut partial_prefix = vec![0u8; RESUME_VERIFICATION_BYTES as usize];
-    let mut local_prefix = vec![0u8; RESUME_VERIFICATION_BYTES as usize];
-    let mut remaining = size;
-    use tokio::io::AsyncReadExt;
-    while remaining > 0 {
-        let verify_len = remaining.min(RESUME_VERIFICATION_BYTES) as usize;
-        if partial_file
-            .read_exact(&mut partial_prefix[..verify_len])
-            .await
-            .is_err()
-            || verification_file
-                .read_exact(&mut local_prefix[..verify_len])
-                .await
-                .is_err()
-            || partial_prefix[..verify_len] != local_prefix[..verify_len]
-        {
-            drop(partial_file);
-            let _ = client.delete(&partial_path).await;
-            return Ok(None);
-        }
-        remaining -= verify_len as u64;
+    if verify_remote_prefix_exact(
+        &mut partial_file,
+        verification_file,
+        size,
+        client.session.upload_pipeline_depth(),
+    )
+    .await
+        == ResumePrefixVerification::Matches
+    {
+        Ok(Some(size))
+    } else {
+        drop(partial_file);
+        let _ = client.delete(&partial_path).await;
+        Ok(None)
     }
-    Ok(Some(size))
 }
