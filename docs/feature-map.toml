@@ -58,6 +58,8 @@ test_ids = [
   "testHandleSFTPURLNormalizesDotSegmentsWithoutAcceptingParentTraversal",
   "testHandleSFTPURLRejectsControlCharactersInRemotePath",
   "testHandleSFTPURLRejectsControlCharactersInEndpoint",
+  "testConfirmExternalSFTPRequestReportsWhenMatchingProfileChanged",
+  "testConfirmExternalSFTPRequestReportsWhenMatchingProfileWasDeleted",
 ]
 
 [[feature]]

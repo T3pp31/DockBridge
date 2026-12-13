@@ -147,21 +147,7 @@ struct ConnectionListView: View {
                 viewModel.cancelExternalSFTPRequest()
             }
         } message: { request in
-            VStack(alignment: .leading, spacing: 4) {
-                Text(String(
-                    format: String(localized: "Endpoint: %@"),
-                    request.profile.endpointLabel
-                ))
-                if let remotePath = request.profile.initialRemotePath {
-                    Text(String(
-                        format: String(localized: "Remote path: %@"),
-                        remotePath
-                    ))
-                }
-                Text(request.isNewProfile
-                    ? String(localized: "Choose whether to save this endpoint as a new connection profile.")
-                    : String(localized: "Connect only if you expected this link."))
-            }
+            Text(externalSFTPMessage(for: request))
         }
         .errorAlert(message: $viewModel.errorMessage, onDismiss: viewModel.dismissErrorMessage)
         .sheet(item: Binding(
@@ -321,6 +307,23 @@ struct ConnectionListView: View {
             }
         }
         .frame(width: 18, height: 18)
+    }
+
+    private func externalSFTPMessage(for request: ConnectionListViewModel.ExternalSFTPRequest) -> String {
+        var lines = [String(
+            format: String(localized: "Endpoint: %@"),
+            request.profile.endpointLabel
+        )]
+        if let remotePath = request.profile.initialRemotePath {
+            lines.append(String(
+                format: String(localized: "Remote path: %@"),
+                remotePath
+            ))
+        }
+        lines.append(request.isNewProfile
+            ? String(localized: "Choose whether to save this endpoint as a new connection profile.")
+            : String(localized: "Connect only if you expected this link."))
+        return lines.joined(separator: "\n")
     }
 
     private func singleSelectedProfile(from ids: Set<UUID>) -> ConnectionProfile? {

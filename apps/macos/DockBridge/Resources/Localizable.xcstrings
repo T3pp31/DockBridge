@@ -171,6 +171,23 @@
         }
       }
     },
+    "The connection profile changed before the sftp link was confirmed. Open the link again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connection profile changed before the sftp link was confirmed. Open the link again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認前に接続プロファイルが変更されました。リンクを開き直してください。"
+          }
+        }
+      }
+    },
     "Save Profile": {
       "extractionState": "manual",
       "localizations": {
