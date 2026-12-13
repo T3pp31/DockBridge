@@ -60,7 +60,7 @@ extension DockBridgeError {
         case .InvalidRemotePath:
             return String(localized: "The remote path is invalid.")
         case .WalkLimitExceeded:
-            return String(localized: "The folder is too large to browse or transfer within the configured limits.")
+            return String(localized: "The folder is too large to browse within the configured limits.")
         case .Cancelled:
             return String(localized: "Cancelled")
         case .Config(let message), .Other(let message):

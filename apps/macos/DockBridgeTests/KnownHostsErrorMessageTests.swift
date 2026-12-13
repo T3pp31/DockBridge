@@ -281,7 +281,7 @@ final class KnownHostsErrorMessageTests: XCTestCase {
         )
         XCTAssertEqual(
             DockBridgeError.WalkLimitExceeded(limit: "max_files", value: 100, path: "/tree").dockBridgeUserMessage,
-            String(localized: "The folder is too large to browse or transfer within the configured limits.")
+            String(localized: "The folder is too large to browse within the configured limits.")
         )
 
         XCTAssertTrue(DockBridgeError.ConnectionLost(message: "broken pipe").isConnectionLost)
@@ -347,6 +347,19 @@ final class ErrorRecoveryKindTests: XCTestCase {
         )
         XCTAssertEqual(
             ErrorRecoveryClassifier.recoveryKind(for: friendly, isDisconnected: false),
+            .none
+        )
+    }
+
+    func testWalkLimitFailureDoesNotShowMissingQueueItem() {
+        let message = DockBridgeError.WalkLimitExceeded(
+            limit: "max_files",
+            value: 100,
+            path: "/tree"
+        ).dockBridgeUserMessage
+
+        XCTAssertEqual(
+            ErrorRecoveryClassifier.recoveryKind(for: message, isDisconnected: false),
             .none
         )
     }
