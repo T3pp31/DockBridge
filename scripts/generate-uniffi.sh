@@ -31,7 +31,10 @@ if [[ -n "$RUST_TARGET" ]]; then
 else
   LIB_PATH="$CARGO_TARGET_DIR/${PROFILE_DIR}/libdockbridge_uniffi.a"
 fi
-STAMP_PATH="$(dirname "$LIB_PATH")/uniffi-artifacts.stamp"
+# This path is the generation-marker contract consumed by
+# scripts/check-uniffi-artifacts.py. Keep it in the Xcode-visible target
+# directory even when generating bindings from a target-triple-specific library.
+STAMP_PATH="$ROOT/target/${PROFILE_DIR}/uniffi-artifacts.stamp"
 
 # Refresh embedded UniFFI metadata before generation, even when the .a exists.
 # Cargo handles incremental freshness; build-rust.sh also honors the explicit
@@ -51,28 +54,7 @@ SNAPSHOT_PATHS=(
   "$HEADER_DIR/dockbridge_uniffiFFI.h"
   "$HEADER_DIR/module.modulemap"
 )
-python3 - "$MTIME_SNAPSHOT" "${SNAPSHOT_PATHS[@]}" <<'SNAPSHOT'
-import hashlib
-import json
-import os
-import sys
-
-snapshot = {}
-for name in sys.argv[2:]:
-    try:
-        with open(name, "rb") as artifact:
-            digest = hashlib.sha256(artifact.read()).hexdigest()
-        stat = os.stat(name)
-    except FileNotFoundError:
-        continue
-    snapshot[name] = {
-        "sha256": digest,
-        "atime_ns": stat.st_atime_ns,
-        "mtime_ns": stat.st_mtime_ns,
-    }
-with open(sys.argv[1], "w") as output:
-    json.dump(snapshot, output)
-SNAPSHOT
+python3 scripts/uniffi-mtime-guard.py snapshot "$MTIME_SNAPSHOT" "${SNAPSHOT_PATHS[@]}"
 
 # bindgen is a build-time code generator, so keep its compile in the dev
 # profile even when generating bindings for a release library (issue #1593).
@@ -129,23 +111,7 @@ PATCH
 # Byte-identical regeneration must not make Xcode recompile Swift only because
 # an output mtime changed (issue #1591). Restore the prior timestamps for those
 # unchanged outputs; changed files keep the timestamps assigned by generation.
-python3 - "$MTIME_SNAPSHOT" <<'RESTORE'
-import hashlib
-import json
-import os
-import sys
-
-with open(sys.argv[1]) as snapshot_file:
-    snapshot = json.load(snapshot_file)
-for name, prior in snapshot.items():
-    try:
-        with open(name, "rb") as artifact:
-            digest = hashlib.sha256(artifact.read()).hexdigest()
-    except FileNotFoundError:
-        continue
-    if digest == prior["sha256"]:
-        os.utime(name, ns=(prior["atime_ns"], prior["mtime_ns"]))
-RESTORE
+python3 scripts/uniffi-mtime-guard.py restore "$MTIME_SNAPSHOT"
 
 ARTIFACTS=(
   "$LIB_PATH"
@@ -162,6 +128,7 @@ done
 
 # The Xcode preBuild check uses this stamp to know whether generation completed
 # after the newest Rust input, independently of unchanged artifact mtimes (issue #1591).
+mkdir -p "$(dirname "$STAMP_PATH")"
 touch "$STAMP_PATH"
 
 echo "Swift bindings written to $OUT_DIR"

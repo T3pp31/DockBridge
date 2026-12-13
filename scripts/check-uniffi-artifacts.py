@@ -3,21 +3,27 @@
 import pathlib
 import sys
 
-FIXED_INPUTS = (
+CARGO_FIXED_INPUTS = (
     "Cargo.toml",
     "Cargo.lock",
     "rust-toolchain.toml",
+)
+GENERATION_FIXED_INPUTS = (
     "scripts/build-rust.sh",
     "scripts/generate-uniffi.sh",
+    "scripts/uniffi-mtime-guard.py",
 )
 INPUT_SUFFIXES = {".rs", ".toml", ".udl"}
 
 
-def rust_inputs(root):
-    for rel in FIXED_INPUTS:
+def fixed_inputs(root, relative_paths):
+    for rel in relative_paths:
         path = root / rel
         if path.is_file():
             yield path
+
+
+def rust_source_inputs(root):
     for top in ("crates/core", "crates/uniffi", "vendor"):
         base = root / top
         if not base.is_dir():
@@ -41,16 +47,25 @@ def main():
         return 2
 
     generated = root / "apps/macos/DockBridge/Generated"
+    library = root / "target" / profile / "libdockbridge_uniffi.a"
     stamp = root / "target" / profile / "uniffi-artifacts.stamp"
-    outputs = [
-        root / "target" / profile / "libdockbridge_uniffi.a",
+    artifacts = [
+        library,
         generated / "DockBridgeUniffi.swift",
         generated / "Headers/dockbridge_uniffiFFI.h",
         generated / "Headers/module.modulemap",
-        stamp,
     ]
-    missing = [path for path in outputs if not path.is_file()]
-    inputs = list(rust_inputs(root))
+    missing = [path for path in [*artifacts, stamp] if not path.is_file()]
+    source_inputs = list(rust_source_inputs(root))
+    generation_inputs = [
+        *source_inputs,
+        *fixed_inputs(root, CARGO_FIXED_INPUTS),
+        *fixed_inputs(root, GENERATION_FIXED_INPUTS),
+    ]
+    library_inputs = [
+        *source_inputs,
+        *fixed_inputs(root, CARGO_FIXED_INPUTS),
+    ]
 
     def instructions():
         print("error: Rust/UniFFI artifacts are missing or stale.", file=sys.stderr)
@@ -63,13 +78,21 @@ def main():
             print(f"  missing: {path}", file=sys.stderr)
         return 1
 
-    if inputs:
-        newest_input = max(inputs, key=lambda path: path.stat().st_mtime)
+    stale_witnesses = []
+    if generation_inputs:
+        newest_input = max(generation_inputs, key=lambda path: path.stat().st_mtime)
         if newest_input.stat().st_mtime > stamp.stat().st_mtime:
-            instructions()
-            print(f"  newest input: {newest_input}", file=sys.stderr)
-            print(f"  artifact stamp: {stamp}", file=sys.stderr)
-            return 1
+            stale_witnesses.append(("artifact stamp", stamp, newest_input))
+    if library_inputs:
+        newest_library_input = max(library_inputs, key=lambda path: path.stat().st_mtime)
+        if newest_library_input.stat().st_mtime > library.stat().st_mtime:
+            stale_witnesses.append(("static library", library, newest_library_input))
+    if stale_witnesses:
+        instructions()
+        for label, path, newest_input in stale_witnesses:
+            print(f"  newest input for {label}: {newest_input}", file=sys.stderr)
+            print(f"  stale {label}: {path}", file=sys.stderr)
+        return 1
 
     print(f"Rust/UniFFI artifacts are present for the {profile} profile.")
     return 0

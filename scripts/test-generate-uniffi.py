@@ -60,8 +60,8 @@ if os.environ.get("MOCK_REUSE_OUTPUTS") == "1" and (out / "DockBridgeUniffi.swif
         buf.deallocate()
         return value
     }""")
-(out / "dockbridge_uniffiFFI.h").write_text("fixture header")
-(out / "dockbridge_uniffiFFI.modulemap").write_text("fixture modulemap")
+(out / "dockbridge_uniffiFFI.h").write_text("fixture header: " + library.read_text())
+(out / "dockbridge_uniffiFFI.modulemap").write_text("fixture modulemap: " + library.read_text())
 '''
 
 
@@ -71,7 +71,7 @@ class GenerateUniffiTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = pathlib.Path(temporary.name) / "repo"
         (self.root / "scripts").mkdir(parents=True)
-        for script in ("generate-uniffi.sh", "build-rust.sh"):
+        for script in ("generate-uniffi.sh", "build-rust.sh", "uniffi-mtime-guard.py"):
             shutil.copy2(SCRIPTS / script, self.root / "scripts" / script)
         source = self.root / "crates/uniffi/api.txt"
         source.parent.mkdir(parents=True)
@@ -148,11 +148,20 @@ class GenerateUniffiTests(unittest.TestCase):
     def test_changed_api_is_reflected_on_second_generation(self):
         self.cache_bindgen()
         self.assert_generated(self.generate())
+        artifacts = [
+            self.out / "DockBridgeUniffi.swift",
+            self.out / "Headers/dockbridge_uniffiFFI.h",
+            self.out / "Headers/module.modulemap",
+        ]
+        for artifact in artifacts:
+            os.utime(artifact, (100, 100))
         (self.root / "crates/uniffi/api.txt").write_text("updated API with new function")
         self.events_path.unlink()
         result = self.generate()
         self.assert_generated(result, api="updated API with new function")
         self.assertEqual(self.events()[0][1][0], "build")
+        for artifact in artifacts:
+            self.assertGreater(artifact.stat().st_mtime, 100, artifact)
 
     def test_missing_library_and_default_target_directory(self):
         self.env.pop("CARGO_TARGET_DIR")
@@ -217,6 +226,7 @@ class GenerateUniffiTests(unittest.TestCase):
             self.root / "vendor/fork/src/lib.rs",
             self.root / "scripts/build-rust.sh",
             self.root / "scripts/generate-uniffi.sh",
+            self.root / "scripts/uniffi-mtime-guard.py",
         ]
         for path in input_paths:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -260,7 +270,40 @@ class GenerateUniffiTests(unittest.TestCase):
         os.utime(inputs[1], (300, 300))
         result = self.check_artifacts()
         self.assertEqual(result.returncode, 1)
-        self.assertIn("newest input:", result.stderr)
+        self.assertIn("newest input for artifact stamp:", result.stderr)
+
+    def test_check_uniffi_artifacts_accepts_old_identical_bindings_with_fresh_stamp_and_library(self):
+        _, outputs = self.seed_artifact_check_fixture()
+        for artifact in outputs[1:4]:
+            os.utime(artifact, (150, 150))
+        result = self.check_artifacts()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_check_uniffi_artifacts_allows_generation_script_newer_than_library(self):
+        inputs, outputs = self.seed_artifact_check_fixture()
+        os.utime(self.root / "scripts/generate-uniffi.sh", (180, 180))
+        os.utime(outputs[0], (150, 150))
+        os.utime(outputs[-1], (200, 200))
+        result = self.check_artifacts()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_check_uniffi_artifacts_rejects_stale_library_even_with_fresh_stamp(self):
+        inputs, outputs = self.seed_artifact_check_fixture()
+        os.utime(inputs[1], (180, 180))
+        os.utime(outputs[0], (150, 150))
+        result = self.check_artifacts()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("stale static library:", result.stderr)
+        self.assertNotIn("stale artifact stamp:", result.stderr)
+
+    def test_check_uniffi_artifacts_rejects_stale_stamp_even_with_fresh_library(self):
+        inputs, outputs = self.seed_artifact_check_fixture()
+        os.utime(inputs[1], (180, 180))
+        os.utime(outputs[-1], (150, 150))
+        result = self.check_artifacts()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("stale artifact stamp:", result.stderr)
+        self.assertNotIn("stale static library:", result.stderr)
 
     def test_check_uniffi_artifacts_ignores_cli_only_changes(self):
         self.seed_artifact_check_fixture()
@@ -279,7 +322,7 @@ class GenerateUniffiTests(unittest.TestCase):
             self.out / "Headers/dockbridge_uniffiFFI.h",
             self.out / "Headers/module.modulemap",
         ]
-        stamp = self.target_dir / "release/uniffi-artifacts.stamp"
+        stamp = self.root / "target/release/uniffi-artifacts.stamp"
         for artifact in [*artifacts, stamp]:
             os.utime(artifact, (100, 100))
         self.env["MOCK_REUSE_OUTPUTS"] = "1"
@@ -288,6 +331,15 @@ class GenerateUniffiTests(unittest.TestCase):
         for artifact in artifacts:
             self.assertEqual(artifact.stat().st_mtime, 100, artifact)
         self.assertGreater(stamp.stat().st_mtime, 100)
+
+    def test_target_triple_generation_writes_stamp_to_xcode_visible_profile_directory(self):
+        target = "x86_64-apple-darwin"
+        self.seed_library(target)
+        self.cache_bindgen()
+        result = self.generate(target)
+        self.assert_generated(result, target)
+        self.assertTrue((self.root / "target/release/uniffi-artifacts.stamp").is_file())
+        self.assertFalse((self.target_dir / target / "release/uniffi-artifacts.stamp").exists())
 
     def test_xcode_project_verifies_prebuilt_uniffi_artifacts_in_sandbox(self):
         repo_root = SCRIPTS.parent
@@ -301,7 +353,9 @@ class GenerateUniffiTests(unittest.TestCase):
         self.assertIn("RUST_PROFILE: debug", project_yml)
         self.assertIn("RUST_PROFILE: release", project_yml)
         self.assertIn("target/$(RUST_PROFILE)/libdockbridge_uniffi.a", project_yml)
-        self.assertIn("target/$(RUST_PROFILE)/uniffi-artifacts.stamp", project_yml)
+        self.assertIn("target/$(RUST_PROFILE)/uniffi-artifacts.verified", project_yml)
+        self.assertIn("name: Sync Rust Library Link Input", project_yml)
+        self.assertIn("RustLibraryLinkInput.swift", project_yml)
         self.assertIn('name = "Verify Rust Artifacts";', pbxproj)
         self.assertNotIn("alwaysOutOfDate = 1;", pbxproj)
         self.assertEqual(pbxproj.count("ENABLE_USER_SCRIPT_SANDBOXING = YES;"), 2)

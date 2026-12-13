@@ -21,6 +21,7 @@ class MacOSRustCITests(unittest.TestCase):
         job = re.search(r"^  macos:\n(.*?)(?=^  [\w-]+:|\Z)", workflow, re.M | re.S)
         self.assertIsNotNone(job, "macOS job must exist")
         self.job = job.group(1)
+        self.assertNotIn("Build Rust static library", self.job)
         step = re.search(
             rf"^      - name: {re.escape(STEP_NAME)}\n(.*?)(?=^      - name: |\Z)",
             self.job, re.M | re.S,

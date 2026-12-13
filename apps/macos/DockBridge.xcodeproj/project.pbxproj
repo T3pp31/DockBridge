@@ -31,6 +31,7 @@
 		1CA9409C8154A82603FC6EB0 /* FileDropModifiers.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEBA48C74CF2F9352ACB3588 /* FileDropModifiers.swift */; };
 		1E4AB966167587EA3DA353FA /* AppLogging.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F0A8FC180036720A1E1B562 /* AppLogging.swift */; };
 		22F0346967C64A0DCCCCC2C8 /* PanePathBars.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67A23285DD9B005BFEEC9BCF /* PanePathBars.swift */; };
+		231D6910A4277207B184429A /* RustLibraryLinkInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA811C8167FF0C8DF98872DE /* RustLibraryLinkInput.swift */; };
 		24F48CF420C2FE345B5F1634 /* AccessibilityID.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7114BB1BB26D28FFD52CF451 /* AccessibilityID.swift */; };
 		26A740AF409D0ABA5AEBCA64 /* AppUpdateServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1520CCAC400776080BF1092D /* AppUpdateServiceTests.swift */; };
 		28A82A68AA487B301B182B1A /* ConnectionListViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 429B8932C928CB6004435E93 /* ConnectionListViewModel.swift */; };
@@ -250,6 +251,7 @@
 		A833F66657F3A025E0304BD0 /* LocalPaneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalPaneView.swift; sourceTree = "<group>"; };
 		A93BBBC44AB84EBC2EB919B1 /* ReleaseCodeSignatureVerifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleaseCodeSignatureVerifier.swift; sourceTree = "<group>"; };
 		A948294B5A3D77C637E6A5B5 /* RemotePaneSheetsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemotePaneSheetsTests.swift; sourceTree = "<group>"; };
+		AA811C8167FF0C8DF98872DE /* RustLibraryLinkInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RustLibraryLinkInput.swift; sourceTree = "<group>"; };
 		AAE3604B17D67E05C9E12536 /* AuthType.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthType.swift; sourceTree = "<group>"; };
 		AB947153986B1F62E0F7BFE9 /* AppClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppClock.swift; sourceTree = "<group>"; };
 		AC8A8349F14B1DEB96BAE1E9 /* AppUpdateDownloadService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdateDownloadService.swift; sourceTree = "<group>"; };
@@ -371,6 +373,7 @@
 			children = (
 				8B1A74D1D672892716B4E9F7 /* AppUpdateReleaseConfig.swift */,
 				0C3DD773B195E0553CA6AEEF /* DockBridgeUniffi.swift */,
+				AA811C8167FF0C8DF98872DE /* RustLibraryLinkInput.swift */,
 			);
 			path = Generated;
 			sourceTree = "<group>";
@@ -611,6 +614,7 @@
 			buildPhases = (
 				0DF11FCB6E1EA7E33E9FDAC1 /* Generate AppUpdate Release Config */,
 				AE7584DB3FECF5871E4B50AE /* Verify Rust Artifacts */,
+				93171C58C3E13815999CD1B1 /* Sync Rust Library Link Input */,
 				24118F555DBB1496A265D185 /* Sources */,
 				752CD2D0C8C2F0C96591E41A /* Resources */,
 				F237171785F52D87CD46728E /* Generate Dock App Icon icns */,
@@ -734,6 +738,26 @@
 			shellPath = /bin/bash;
 			shellScript = "set -euo pipefail\nROOT=\"$SRCROOT/../..\"\n\"$ROOT/scripts/generate-app-update-config.sh\"\n";
 		};
+		93171C58C3E13815999CD1B1 /* Sync Rust Library Link Input */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(PROJECT_DIR)/../../target/$(RUST_PROFILE)/libdockbridge_uniffi.a",
+			);
+			name = "Sync Rust Library Link Input";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(SRCROOT)/DockBridge/Generated/RustLibraryLinkInput.swift",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "set -euo pipefail\ntouch \"$SRCROOT/DockBridge/Generated/RustLibraryLinkInput.swift\"\n";
+		};
 		AE7584DB3FECF5871E4B50AE /* Verify Rust Artifacts */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -749,6 +773,7 @@
 				"$(PROJECT_DIR)/../../vendor",
 				"$(PROJECT_DIR)/../../scripts/build-rust.sh",
 				"$(PROJECT_DIR)/../../scripts/generate-uniffi.sh",
+				"$(PROJECT_DIR)/../../scripts/uniffi-mtime-guard.py",
 				"$(PROJECT_DIR)/../../scripts/check-uniffi-artifacts.py",
 				"$(PROJECT_DIR)/../../target/$(RUST_PROFILE)/libdockbridge_uniffi.a",
 				"$(SRCROOT)/DockBridge/Generated/DockBridgeUniffi.swift",
@@ -759,11 +784,11 @@
 			outputFileListPaths = (
 			);
 			outputPaths = (
-				"$(PROJECT_DIR)/../../target/$(RUST_PROFILE)/uniffi-artifacts.stamp",
+				"$(PROJECT_DIR)/../../target/$(RUST_PROFILE)/uniffi-artifacts.verified",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
-			shellScript = "set -euo pipefail\nROOT=\"$SRCROOT/../..\"\nPROFILE=\"${RUST_PROFILE:-release}\"\npython3 \"$ROOT/scripts/check-uniffi-artifacts.py\" \"$ROOT\" \"$PROFILE\"\n";
+			shellScript = "set -euo pipefail\nROOT=\"$SRCROOT/../..\"\nPROFILE=\"${RUST_PROFILE:-release}\"\npython3 \"$ROOT/scripts/check-uniffi-artifacts.py\" \"$ROOT\" \"$PROFILE\"\ntouch \"$ROOT/target/$PROFILE/uniffi-artifacts.verified\"\n";
 		};
 		F237171785F52D87CD46728E /* Generate Dock App Icon icns */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -918,6 +943,7 @@
 				8E9B53D4CF0F96972531B000 /* RemoteSession.swift in Sources */,
 				D677359913F96A9AB4605445 /* RustBridgeActor.swift in Sources */,
 				BB0BCC3443CF3CA5586818E0 /* RustBridgeService.swift in Sources */,
+				231D6910A4277207B184429A /* RustLibraryLinkInput.swift in Sources */,
 				193104B086D05A2689E325D2 /* SSHConfigParser.swift in Sources */,
 				105770DB717D22E0B22AD381 /* SecureLocalFileReader.swift in Sources */,
 				55F2C781CE7B26E654490E9A /* SecurityScopedBookmarkService.swift in Sources */,
