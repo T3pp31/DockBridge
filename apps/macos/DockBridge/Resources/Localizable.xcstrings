@@ -6108,6 +6108,40 @@
           }
         }
       }
+    },
+    "The external edit temporary folder is a symbolic link. Remove it and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The external edit temporary folder is a symbolic link. Remove it and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外部編集用の一時フォルダがシンボリックリンクです。削除してからもう一度お試しください。"
+          }
+        }
+      }
+    },
+    "The external edit temporary folder path is not a directory. Remove it and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The external edit temporary folder path is not a directory. Remove it and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外部編集用の一時フォルダのパスがディレクトリではありません。削除してからもう一度お試しください。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

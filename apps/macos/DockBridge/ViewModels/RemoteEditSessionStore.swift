@@ -159,13 +159,14 @@ final class RemoteEditSessionStore: ObservableObject {
 
         guard let delegate else { return }
 
-        let tempRoot: URL
+        let resolvedTempRoot: URL
         if let remoteEditTempRootResolver {
             guard let resolvedRoot = remoteEditTempRootResolver(true) else { return }
-            tempRoot = resolvedRoot
+            resolvedTempRoot = resolvedRoot
         } else {
-            tempRoot = remoteEditTempRoot
+            resolvedTempRoot = remoteEditTempRoot
         }
+        guard let tempRoot = validatedRemoteEditTempRoot(resolvedTempRoot) else { return }
         let sessionDirectory = tempRoot
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
 
@@ -424,7 +425,32 @@ final class RemoteEditSessionStore: ObservableObject {
         }
     }
 
+    /// Rejects a temp root that would make downloads or cleanup operate
+    /// through a user-writable symbolic link or non-directory placeholder.
+    private func validatedRemoteEditTempRoot(_ tempRoot: URL) -> URL? {
+        if Self.isSymbolicLink(at: tempRoot) {
+            errorMessage = String(
+                localized: "The external edit temporary folder is a symbolic link. Remove it and try again."
+            )
+            return nil
+        }
+        var isDirectory = ObjCBool(false)
+        if FileManager.default.fileExists(atPath: tempRoot.path, isDirectory: &isDirectory),
+           !isDirectory.boolValue {
+            errorMessage = String(
+                localized: "The external edit temporary folder path is not a directory. Remove it and try again."
+            )
+            return nil
+        }
+        return tempRoot
+    }
+
+    private static func isSymbolicLink(at url: URL) -> Bool {
+        (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil
+    }
+
     private func cleanupRemoteOpenTemp(in tempRoot: URL) -> Int {
+        guard validatedRemoteEditTempRoot(tempRoot) != nil else { return 0 }
         // A session file lives in `<session>/content/<file>`; the session
         // directory is two levels up. Legacy sessions (pre-content) placed
         // the file directly in `<session>/<file>`, so derive both candidates

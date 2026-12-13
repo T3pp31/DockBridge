@@ -94,9 +94,11 @@ final class MainViewModelTestabilityTests: XCTestCase {
         return defaults
     }
 
-    private func makeInMemoryBookmarkService() -> SecurityScopedBookmarkService {
+    private func makeInMemoryBookmarkService(
+        startAccess: @escaping @Sendable (URL) -> Bool = { _ in true }
+    ) -> SecurityScopedBookmarkService {
         SecurityScopedBookmarkService(
-            startAccess: { _ in true },
+            startAccess: startAccess,
             stopAccess: { _ in () },
             createBookmarkData: { url, _ in try JSONEncoder().encode(url) },
             resolveBookmarkData: { data in (try JSONDecoder().decode(URL.self, from: data), false) }
@@ -1519,6 +1521,36 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertTrue(scopedBookmarkService.isAccessActive(for: replacementRoot))
     }
 
+    func testRemoteEditSandboxIgnoresContainerDefaultBookmark() async throws {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
+        bridge.downloadFileContents = "downloaded"
+        let scopedBookmarkService = makeInMemoryBookmarkService()
+        let selectedRoot = baseDirectory.appendingPathComponent("replacement-selected", isDirectory: true)
+        try FileManager.default.createDirectory(at: selectedRoot, withIntermediateDirectories: true)
+        var chooserCalls = 0
+        let scopedViewModel = makeScopedRemoteEditViewModel(
+            downloadDirectoryChooser: {
+                chooserCalls += 1
+                return selectedRoot
+            },
+            bookmarkService: scopedBookmarkService
+        )
+        let containerRoot = baseDirectory
+            .appendingPathComponent("app-container", isDirectory: true)
+            .appendingPathComponent("Downloads", isDirectory: true)
+        var config = settings.loadConfig()
+        config.defaultLocalBookmark = try scopedBookmarkService.createBookmark(for: containerRoot)
+        config.defaultLocalPath = containerRoot.path
+        scopedViewModel.applyDefaultLocalConfig(config)
+
+        await scopedViewModel.openRemoteFile(makeRemoteItem(name: "file.txt", path: "/srv/file.txt"))
+
+        XCTAssertEqual(chooserCalls, 1)
+        let session = try XCTUnwrap(scopedViewModel.remoteEditSessions.first)
+        let expectedRoot = selectedRoot.appendingPathComponent(".DockBridge-open", isDirectory: true)
+        XCTAssertTrue(MainViewModel.isURL(session.localURL, sameOrInside: expectedRoot))
+    }
+
     func testRemoteEditSandboxSelectionCancellationDoesNotDownload() async {
         bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
         bridge.downloadFileContents = "downloaded"
@@ -1533,6 +1565,135 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertEqual(chooserCalls, 1)
         XCTAssertTrue(bridge.downloaded.isEmpty)
         XCTAssertTrue(scopedViewModel.remoteEditSessions.isEmpty)
+    }
+
+    func testRemoteEditBeginAccessFailureDoesNotDownload() async {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
+        bridge.downloadFileContents = "downloaded"
+        let failingBookmarkService = makeInMemoryBookmarkService(startAccess: { _ in false })
+        let selectedRoot = baseDirectory.appendingPathComponent("denied-user-selected", isDirectory: true)
+        let scopedViewModel = makeScopedRemoteEditViewModel(
+            downloadDirectoryChooser: { selectedRoot },
+            bookmarkService: failingBookmarkService
+        )
+
+        await scopedViewModel.openRemoteFile(makeRemoteItem(name: "file.txt", path: "/srv/file.txt"))
+
+        XCTAssertTrue(bridge.downloaded.isEmpty)
+        XCTAssertTrue(scopedViewModel.remoteEditSessions.isEmpty)
+        XCTAssertEqual(
+            scopedViewModel.errorMessage,
+            SecurityScopedBookmarkError.accessDenied.localizedDescription
+        )
+    }
+
+    func testRemoteEditAccessReleasedWhenSessionStops() async throws {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
+        bridge.downloadFileContents = "downloaded"
+        let scopedBookmarkService = makeInMemoryBookmarkService()
+        let selectedRoot = baseDirectory.appendingPathComponent("release-user-selected", isDirectory: true)
+        try FileManager.default.createDirectory(at: selectedRoot, withIntermediateDirectories: true)
+        let scopedViewModel = makeScopedRemoteEditViewModel(
+            downloadDirectoryChooser: { selectedRoot },
+            bookmarkService: scopedBookmarkService
+        )
+
+        await scopedViewModel.openRemoteFile(makeRemoteItem(name: "file.txt", path: "/srv/file.txt"))
+
+        let session = try XCTUnwrap(scopedViewModel.remoteEditSessions.first)
+        XCTAssertEqual(scopedBookmarkService.accessCount(for: selectedRoot), 2)
+
+        scopedViewModel.stopRemoteEditSession(session)
+
+        XCTAssertEqual(scopedBookmarkService.accessCount(for: selectedRoot), 1)
+    }
+
+    func testRemoteEditAccessReleasedOnViewModelDeinit() async throws {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
+        bridge.downloadFileContents = "downloaded"
+        let scopedBookmarkService = makeInMemoryBookmarkService()
+        let selectedRoot = baseDirectory.appendingPathComponent("deinit-user-selected", isDirectory: true)
+        try FileManager.default.createDirectory(at: selectedRoot, withIntermediateDirectories: true)
+        var scopedViewModel: MainViewModel? = makeScopedRemoteEditViewModel(
+            downloadDirectoryChooser: { selectedRoot },
+            bookmarkService: scopedBookmarkService
+        )
+        weak var weakViewModel = scopedViewModel
+
+        await scopedViewModel?.openRemoteFile(makeRemoteItem(name: "file.txt", path: "/srv/file.txt"))
+
+        XCTAssertEqual(scopedBookmarkService.accessCount(for: selectedRoot), 2)
+
+        scopedViewModel = nil
+        for _ in 0..<10 where weakViewModel != nil {
+            await Task.yield()
+        }
+
+        XCTAssertNil(weakViewModel)
+        XCTAssertEqual(scopedBookmarkService.accessCount(for: selectedRoot), 0)
+    }
+
+    func testRemoteEditNonSandboxUsesFallbackTempRootWithoutPicker() async throws {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
+        bridge.downloadFileContents = "downloaded"
+        var chooserCalls = 0
+        let unsandboxedViewModel = MainViewModel(
+            settings: settings,
+            bookmarkService: makeInMemoryBookmarkService(),
+            pathBookmarkStore: pathBookmarkStore,
+            bridge: bridge,
+            connectionList: connectionList,
+            transferQueue: transferQueue,
+            openFileOperation: { _ in true },
+            downloadDirectoryChooser: {
+                chooserCalls += 1
+                return nil
+            },
+            isSandboxed: false,
+            containerHomeURL: baseDirectory.appendingPathComponent("app-container", isDirectory: true)
+        )
+
+        await unsandboxedViewModel.openRemoteFile(makeRemoteItem(name: "file.txt", path: "/srv/file.txt"))
+
+        XCTAssertEqual(chooserCalls, 0)
+        let session = try XCTUnwrap(unsandboxedViewModel.remoteEditSessions.first)
+        let expectedRoot = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("DockBridge-open", isDirectory: true)
+        XCTAssertTrue(MainViewModel.isURL(session.localURL, sameOrInside: expectedRoot))
+        unsandboxedViewModel.stopRemoteEditSession(session)
+    }
+
+    func testRemoteEditRefusesSymbolicLinkTempRoot() async throws {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
+        bridge.downloadFileContents = "downloaded"
+        let targetRoot = baseDirectory.appendingPathComponent("symlink-target", isDirectory: true)
+        try FileManager.default.createDirectory(at: targetRoot, withIntermediateDirectories: true)
+        let symlinkRoot = baseDirectory.appendingPathComponent("symlinked-remote-edit-root", isDirectory: true)
+        try FileManager.default.createSymbolicLink(
+            atPath: symlinkRoot.path,
+            withDestinationPath: targetRoot.path
+        )
+        let symlinkedViewModel = MainViewModel(
+            settings: settings,
+            bookmarkService: makeInMemoryBookmarkService(),
+            pathBookmarkStore: pathBookmarkStore,
+            bridge: bridge,
+            connectionList: connectionList,
+            transferQueue: transferQueue,
+            remoteEditTempRoot: symlinkRoot,
+            openFileOperation: { _ in true },
+            isSandboxed: false,
+            containerHomeURL: baseDirectory.appendingPathComponent("app-container", isDirectory: true)
+        )
+
+        await symlinkedViewModel.openRemoteFile(makeRemoteItem(name: "file.txt", path: "/srv/file.txt"))
+
+        XCTAssertTrue(bridge.downloaded.isEmpty)
+        XCTAssertTrue(symlinkedViewModel.remoteEditSessions.isEmpty)
+        XCTAssertEqual(
+            symlinkedViewModel.errorMessage,
+            String(localized: "The external edit temporary folder is a symbolic link. Remove it and try again.")
+        )
     }
 
     func testRemoteEditErrorPropagatesFromStoreToViewModel() async {
@@ -1873,6 +2034,31 @@ final class MainViewModelTestabilityTests: XCTestCase {
     }
 
     // MARK: - Legacy session compatibility
+
+    func testCleanupRefusesSymbolicLinkTempRoot() throws {
+        let targetRoot = baseDirectory.appendingPathComponent("cleanup-symlink-target", isDirectory: true)
+        try FileManager.default.createDirectory(at: targetRoot, withIntermediateDirectories: true)
+        let protectedFile = targetRoot.appendingPathComponent("important.txt")
+        try "keep".write(to: protectedFile, atomically: true, encoding: .utf8)
+        let symlinkRoot = baseDirectory.appendingPathComponent("cleanup-symlink-root", isDirectory: true)
+        try FileManager.default.createSymbolicLink(
+            atPath: symlinkRoot.path,
+            withDestinationPath: targetRoot.path
+        )
+        let editStore = RemoteEditSessionStore(
+            bridge: bridge,
+            remoteEditTempRoot: symlinkRoot,
+            openFileOperation: { _ in true }
+        )
+
+        editStore.cleanupRemoteOpenTemp()
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: protectedFile.path))
+        XCTAssertEqual(
+            editStore.errorMessage,
+            String(localized: "The external edit temporary folder is a symbolic link. Remove it and try again.")
+        )
+    }
 
     func testCleanupScansResolvedAndFallbackTempRoots() throws {
         let currentRoot = baseDirectory.appendingPathComponent("current-remote-edits", isDirectory: true)

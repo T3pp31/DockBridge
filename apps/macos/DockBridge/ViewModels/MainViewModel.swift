@@ -475,6 +475,11 @@ final class MainViewModel: ObservableObject {
                 }
             }
             .store(in: &cancellables)
+        remoteEditStore.$remoteEditSessions
+            .sink { [weak self] sessions in
+                self?.releaseUnusedRemoteEditAccessRoots(for: sessions)
+            }
+            .store(in: &cancellables)
         refreshPathBookmarks()
     }
 
@@ -1149,7 +1154,7 @@ final class MainViewModel: ObservableObject {
     }
 
     private func chooseUserAccessibleDownloadDestination(proposedDestination: URL) -> URL? {
-        guard let selectedRoot = chooseUserAccessibleDownloadRoot() else { return nil }
+        guard let selectedRoot = chooseAndPersistUserAccessibleDownloadRoot() else { return nil }
         return Self.resolvedUserAccessibleDownloadDestination(
             proposedDestination: proposedDestination,
             selectedRoot: selectedRoot,
@@ -1157,7 +1162,7 @@ final class MainViewModel: ObservableObject {
         )
     }
 
-    private func chooseUserAccessibleDownloadRoot() -> URL? {
+    private func chooseAndPersistUserAccessibleDownloadRoot() -> URL? {
         guard let url = downloadDirectoryChooser() else { return nil }
 
         guard !Self.isURL(url, sameOrInside: containerHomeURL) else {
@@ -1184,13 +1189,14 @@ final class MainViewModel: ObservableObject {
     private func resolvedRemoteEditTempRoot(interactive: Bool, fallbackRoot: URL) -> URL? {
         guard isSandboxed else { return fallbackRoot }
         let accessRoot: URL
-        if let existingRoot = defaultLocalAccessURL {
+        if let existingRoot = defaultLocalAccessURL,
+           !Self.isURL(existingRoot, sameOrInside: containerHomeURL) {
             accessRoot = existingRoot
         } else {
-            guard interactive, let selectedRoot = chooseUserAccessibleDownloadRoot() else { return nil }
+            guard interactive, let selectedRoot = chooseAndPersistUserAccessibleDownloadRoot() else { return nil }
             accessRoot = selectedRoot
         }
-        if !remoteEditAccessRoots.contains(accessRoot) {
+        if interactive, !remoteEditAccessRoots.contains(accessRoot) {
             guard bookmarkService.beginAccessing(accessRoot) else {
                 errorMessage = SecurityScopedBookmarkError.accessDenied.localizedDescription
                 return nil
@@ -1198,6 +1204,18 @@ final class MainViewModel: ObservableObject {
             remoteEditAccessRoots.insert(accessRoot)
         }
         return accessRoot.appendingPathComponent(Self.remoteOpenScopedTempFolderName, isDirectory: true)
+    }
+
+    private func releaseUnusedRemoteEditAccessRoots(for sessions: [RemoteEditSession]) {
+        let retainedRoots = remoteEditAccessRoots
+        for root in retainedRoots {
+            let isInUse = sessions.contains { session in
+                Self.isURL(session.localURL, sameOrInside: root)
+            }
+            guard !isInUse else { continue }
+            bookmarkService.stopAccessing(root)
+            remoteEditAccessRoots.remove(root)
+        }
     }
 
     static func resolvedUserAccessibleDownloadDestination(
@@ -1612,10 +1630,13 @@ final class MainViewModel: ObservableObject {
 
     /// Resumes any pending overwrite confirmation so a batch transfer awaiting
     /// user input does not hang when the view model is torn down, and releases
-    /// independently retained external-edit security scopes exactly once.
+    /// security scopes retained by the view model exactly once.
     deinit {
         for root in remoteEditAccessRoots {
             bookmarkService.stopAccessing(root)
+        }
+        if let scopedURL = defaultLocalAccessURL {
+            bookmarkService.stopAccessing(scopedURL)
         }
         if let continuation = overwriteAskContinuation {
             overwriteAskContinuation = nil
