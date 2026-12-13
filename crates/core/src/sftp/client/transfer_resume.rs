@@ -39,7 +39,6 @@ impl ResumePrefixCompareWriter {
 
 impl OwnedChunkWriter for ResumePrefixCompareWriter {
     async fn write_chunk(&mut self, chunk: Vec<u8>) -> io::Result<()> {
-        self.local_prefix.clear();
         self.local_prefix.resize(chunk.len(), 0);
         if let Err(error) = self.local_file.read_exact(&mut self.local_prefix).await {
             self.local_read_failed = true;
@@ -65,14 +64,26 @@ async fn verify_remote_prefix_exact(
     let result = verification_file
         .read_exact_to_owned_chunk_writer_pipelined(&mut writer, pipeline_depth, size)
         .await;
-    if result.is_ok() {
-        ResumePrefixVerification::Matches
-    } else if writer.mismatch {
-        ResumePrefixVerification::Mismatch
-    } else if writer.local_read_failed {
-        ResumePrefixVerification::LocalReadFailed
-    } else {
-        ResumePrefixVerification::RemoteReadFailed
+    match result {
+        Ok(total) if total == size => ResumePrefixVerification::Matches,
+        Ok(total) => {
+            tracing::debug!(
+                total,
+                expected = size,
+                "resume prefix verification ended before the requested length"
+            );
+            ResumePrefixVerification::RemoteReadFailed
+        }
+        Err(error) => {
+            tracing::debug!(%error, "resume prefix verification read failed");
+            if writer.mismatch {
+                ResumePrefixVerification::Mismatch
+            } else if writer.local_read_failed {
+                ResumePrefixVerification::LocalReadFailed
+            } else {
+                ResumePrefixVerification::RemoteReadFailed
+            }
+        }
     }
 }
 
@@ -137,6 +148,7 @@ pub(super) async fn find_resumable_upload_offset(
     parent: &str,
     local: &str,
     remote: &str,
+    pipeline_depth: usize,
 ) -> Result<Option<u64>, SftpError> {
     let partial_path = join_remote_path(
         parent,
@@ -164,19 +176,16 @@ pub(super) async fn find_resumable_upload_offset(
     let Ok(verification_file) = tokio::fs::File::open(local).await else {
         return Ok(None);
     };
-    if verify_remote_prefix_exact(
-        &mut partial_file,
-        verification_file,
-        size,
-        client.session.upload_pipeline_depth(),
-    )
-    .await
-        == ResumePrefixVerification::Matches
+    match verify_remote_prefix_exact(&mut partial_file, verification_file, size, pipeline_depth)
+        .await
     {
-        Ok(Some(size))
-    } else {
-        drop(partial_file);
-        let _ = client.delete(&partial_path).await;
-        Ok(None)
+        ResumePrefixVerification::Matches => Ok(Some(size)),
+        ResumePrefixVerification::Mismatch
+        | ResumePrefixVerification::LocalReadFailed
+        | ResumePrefixVerification::RemoteReadFailed => {
+            drop(partial_file);
+            let _ = client.delete(&partial_path).await;
+            Ok(None)
+        }
     }
 }

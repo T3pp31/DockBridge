@@ -4744,9 +4744,16 @@ async fn upload_restarts_without_following_partial_symlink() {
     std::os::unix::fs::symlink("victim.bin", &planted_link).unwrap();
 
     assert_eq!(
-        find_resumable_upload_offset(&client, payload.len() as u64, "/upload", &local, remote,)
-            .await
-            .unwrap(),
+        find_resumable_upload_offset(
+            &client,
+            payload.len() as u64,
+            "/upload",
+            &local,
+            remote,
+            TEST_RESUME_VERIFICATION_PIPELINE_DEPTH,
+        )
+        .await
+        .unwrap(),
         None
     );
     // Recheck at reopen too, even if the caller already verified a prefix.
@@ -4912,9 +4919,16 @@ async fn upload_resumes_matching_multiple_verification_chunks() {
     server.write_remote_file(&partial, &payload[..offset]).await;
     server.failures.read_requests.lock().unwrap().clear();
     assert_eq!(
-        find_resumable_upload_offset(&client, payload.len() as u64, "/upload", &local, remote,)
-            .await
-            .unwrap(),
+        find_resumable_upload_offset(
+            &client,
+            payload.len() as u64,
+            "/upload",
+            &local,
+            remote,
+            TEST_RESUME_VERIFICATION_PIPELINE_DEPTH,
+        )
+        .await
+        .unwrap(),
         Some(offset as u64)
     );
     let verification_reads = server.failures.read_requests.lock().unwrap().clone();
@@ -5072,11 +5086,17 @@ async fn upload_resume_retains_partial_when_size_is_unknown_and_resumes_on_retry
             resume_partial_suffix(&local, remote)
         );
         server.write_remote_file(&partial_path, &payload[..4]).await;
-        let offset =
-            find_resumable_upload_offset(&client, payload.len() as u64, "/upload", &local, remote)
-                .await
-                .unwrap()
-                .unwrap();
+        let offset = find_resumable_upload_offset(
+            &client,
+            payload.len() as u64,
+            "/upload",
+            &local,
+            remote,
+            TEST_RESUME_VERIFICATION_PIPELINE_DEPTH,
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(offset, 4);
 
         // Fail only the recheck after successful content verification.
@@ -5125,9 +5145,16 @@ async fn upload_resume_retains_partial_when_size_is_unknown_and_resumes_on_retry
         assert_ne!(fresh.partial_path_for_test(), partial_path);
         fresh.abort(true).await.unwrap();
         assert_eq!(
-            find_resumable_upload_offset(&client, payload.len() as u64, "/upload", &local, remote,)
-                .await
-                .unwrap(),
+            find_resumable_upload_offset(
+                &client,
+                payload.len() as u64,
+                "/upload",
+                &local,
+                remote,
+                TEST_RESUME_VERIFICATION_PIPELINE_DEPTH,
+            )
+            .await
+            .unwrap(),
             Some(offset)
         );
         client.upload(&local_path, remote).await.unwrap();
@@ -5529,6 +5556,46 @@ async fn download_preserves_partial_after_verification_read_error_and_resumes_on
     client.download(remote, &local_path).await.unwrap();
     assert_eq!(tokio::fs::read(&local_path).await.unwrap(), payload);
     assert!(list_partial_paths(local_dir.path()).is_empty());
+}
+
+#[tokio::test]
+async fn download_rejects_resume_when_remote_truncated_during_verification() {
+    let server = TestSftpServer::start().await;
+    let remote = "/download/file.bin";
+    let payload: Vec<u8> = (0..200).map(|index| (index % 251) as u8).collect();
+    server.write_remote_file(remote, &payload).await;
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session);
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("file.bin");
+    let local = local_path.display().to_string();
+    let saved = &payload[..100];
+    let partial_path = local_dir.path().join(format!(
+        ".dockbridge-{}.partial",
+        resume_partial_suffix(&local, remote)
+    ));
+    tokio::fs::write(&partial_path, saved).await.unwrap();
+
+    let mut handle = client.sftp().open(remote).await.unwrap();
+    tokio::fs::write(server.root.join("download/file.bin"), &payload[..50])
+        .await
+        .unwrap();
+
+    assert_eq!(
+        find_resumable_download_offset(
+            &mut handle,
+            local_dir.path(),
+            payload.len() as u64,
+            &local,
+            remote,
+            TEST_RESUME_VERIFICATION_PIPELINE_DEPTH,
+        )
+        .await,
+        None,
+        "a short exact verification read must not be treated as a match"
+    );
+    assert_eq!(tokio::fs::read(&partial_path).await.unwrap(), saved);
+    assert_eq!(list_partial_paths(local_dir.path()), vec![partial_path]);
 }
 
 #[tokio::test]

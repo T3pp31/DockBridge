@@ -306,8 +306,15 @@ impl File {
         let exact_end = self.pos.checked_add(len).ok_or_else(|| {
             Error::UnexpectedBehavior("exact pipelined read length overflows u64".to_owned())
         })?;
-        self.read_to_owned_chunk_writer_pipelined_impl(writer, max_inflight, Some(exact_end))
-            .await
+        let total = self
+            .read_to_owned_chunk_writer_pipelined_impl(writer, max_inflight, Some(exact_end))
+            .await?;
+        if total != len {
+            return Err(Error::UnexpectedBehavior(format!(
+                "exact pipelined read ended after {total} bytes, expected {len}"
+            )));
+        }
+        Ok(total)
     }
 
     async fn read_to_owned_chunk_writer_pipelined_impl<W>(

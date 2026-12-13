@@ -90,7 +90,14 @@ impl<'a> SftpClient<'a> {
                 let offset = tokio::select! {
                     biased;
                     () = cancellation.cancelled() => return Err(SftpError::Cancelled),
-                    offset = find_resumable_upload_offset(self, size, &parent, &local, &remote) => offset,
+                    offset = find_resumable_upload_offset(
+                        self,
+                        size,
+                        &parent,
+                        &local,
+                        &remote,
+                        self.session.upload_pipeline_depth(),
+                    ) => offset,
                 };
                 if cancellation.is_cancelled() {
                     return Err(SftpError::Cancelled);

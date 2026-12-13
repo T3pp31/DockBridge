@@ -186,6 +186,7 @@ test_ids = [
   "walk_remote_directory_deduplicates_duplicate_entries_with_single_opendir",
   "download_initial_failure_uses_deterministic_partial_and_retry_resumes",
   "download_resumes_after_matching_multiple_verification_chunks",
+  "download_rejects_resume_when_remote_truncated_during_verification",
   "upload_initial_failure_uses_deterministic_partial_and_retry_resumes",
   "upload_resumes_matching_multiple_verification_chunks",
   "upload_remote_write_failure_after_progress_keeps_deterministic_partial",
