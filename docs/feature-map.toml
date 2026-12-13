@@ -28,6 +28,8 @@ test_ids = [
   "testLoadProfilesRejectsSymlinkedStoreFile",
   "testProtectedKeyReloadCachesKeyAndSkipsRepeatedKeychainReads",
   "testDeleteKeyInvalidatesCachedSigningKey",
+  "testDeleteKeyInvalidatesCachedSigningKeyAcrossInstances",
+  "testObservedKeyAbsenceInvalidatesCachedSigningKeyAcrossInstances",
 ]
 
 [[feature]]
@@ -385,6 +387,9 @@ test_ids = [
   "testConcurrentCallsOnOneServiceCreateAndLoadMasterKeyOnce",
   "testMasterKeyRotationInvalidatesCachedKey",
   "testMasterKeyDeletionInvalidatesCachedKey",
+  "testMasterKeyChangeDuringLoadRetriesAndUsesCurrentKey",
+  "testMasterKeyCreationReloadsStoredKeyAfterConcurrentRotation",
+  "testMasterKeyLoadErrorAfterRevisionMismatchIsNotHiddenByStaleCache",
   "testClearingSecretInvalidatesObservedText",
 ]
 

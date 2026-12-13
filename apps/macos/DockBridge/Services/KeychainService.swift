@@ -56,10 +56,6 @@ protocol ProfileEncryptionKeyStoring: Sendable {
     func loadKeyData(account: String) throws -> Data?
 }
 
-extension ProfileEncryptionKeyStoring {
-    var keyDataRevision: UInt64 { 0 }
-}
-
 final class KeychainService: ProfileCredentialStoring, ProfileEncryptionKeyStoring, @unchecked Sendable {
     static let shared = KeychainService()
 

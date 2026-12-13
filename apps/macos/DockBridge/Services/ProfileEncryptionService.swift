@@ -122,13 +122,34 @@ final class ProfileEncryptionService: @unchecked Sendable {
     }
 
     private func loadMasterKey(allowCreation: Bool) throws -> SymmetricKey {
-        if let cachedMasterKey = currentCachedMasterKey(revision: keychain.keyDataRevision) {
+        try masterKey(
+            allowCreation: allowCreation,
+            missingKeyError: .encryptionFailed(
+                String(localized: "Master encryption key is missing from Keychain.")
+            )
+        )
+    }
+
+    private func requireMasterKey() throws -> SymmetricKey {
+        try masterKey(
+            allowCreation: false,
+            missingKeyError: .decryptionFailed(
+                String(localized: "Master encryption key is missing from Keychain.")
+            )
+        )
+    }
+
+    private func masterKey(
+        allowCreation: Bool,
+        missingKeyError: ProfileEncryptionError
+    ) throws -> SymmetricKey {
+        if let cachedMasterKey = currentCachedMasterKey() {
             return cachedMasterKey
         }
 
         Self.masterKeyLock.lock()
         defer { Self.masterKeyLock.unlock() }
-        if let cachedMasterKey = currentCachedMasterKey(revision: keychain.keyDataRevision) {
+        if let cachedMasterKey = currentCachedMasterKey() {
             return cachedMasterKey
         }
 
@@ -140,36 +161,18 @@ final class ProfileEncryptionService: @unchecked Sendable {
         }
 
         guard allowCreation else {
-            throw ProfileEncryptionError.encryptionFailed(
-                String(localized: "Master encryption key is missing from Keychain.")
-            )
+            throw missingKeyError
         }
 
-        let key = SymmetricKey(size: .bits256)
-        let keyData = key.withUnsafeBytes { Data($0) }
-        try keychain.saveKeyData(keyData, account: Self.masterKeyAccount)
-        cacheMasterKey(key, revision: keychain.keyDataRevision)
-        return key
-    }
-
-    private func requireMasterKey() throws -> SymmetricKey {
-        if let cachedMasterKey = currentCachedMasterKey(revision: keychain.keyDataRevision) {
-            return cachedMasterKey
+        let generatedKey = SymmetricKey(size: .bits256)
+        let generatedKeyData = generatedKey.withUnsafeBytes { Data($0) }
+        try keychain.saveKeyData(generatedKeyData, account: Self.masterKeyAccount)
+        let stored = try loadMasterKeyDataConsistently()
+        guard let storedData = stored.data else {
+            throw missingKeyError
         }
-
-        Self.masterKeyLock.lock()
-        defer { Self.masterKeyLock.unlock() }
-        if let cachedMasterKey = currentCachedMasterKey(revision: keychain.keyDataRevision) {
-            return cachedMasterKey
-        }
-        let loaded = try loadMasterKeyDataConsistently()
-        guard let existing = loaded.data else {
-            throw ProfileEncryptionError.decryptionFailed(
-                String(localized: "Master encryption key is missing from Keychain.")
-            )
-        }
-        let key = SymmetricKey(data: existing)
-        cacheMasterKey(key, revision: loaded.revision)
+        let key = SymmetricKey(data: storedData)
+        cacheMasterKey(key, revision: stored.revision)
         return key
     }
 
@@ -184,11 +187,16 @@ final class ProfileEncryptionService: @unchecked Sendable {
         }
     }
 
-    private func currentCachedMasterKey(revision: UInt64) -> SymmetricKey? {
+    private func currentCachedMasterKey() -> SymmetricKey? {
         masterKeyCacheLock.lock()
-        defer { masterKeyCacheLock.unlock() }
-        guard cachedMasterKey?.revision == revision else { return nil }
-        return cachedMasterKey?.key
+        let revision = keychain.keyDataRevision
+        guard let cachedMasterKey, cachedMasterKey.revision == revision else {
+            masterKeyCacheLock.unlock()
+            return nil
+        }
+        masterKeyCacheLock.unlock()
+        guard keychain.keyDataRevision == revision else { return nil }
+        return cachedMasterKey.key
     }
 
     private func cacheMasterKey(_ key: SymmetricKey, revision: UInt64) {
