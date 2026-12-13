@@ -11,7 +11,7 @@ use russh::mac;
 use russh::Preferred;
 use ssh_key::{Algorithm, EcdsaCurve, HashAlg};
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, DEFAULT_TRANSFER_PIPELINE_MEMORY_BUDGET_BYTES};
 
 const ALLOWED_KEX: &[kex::Name] = &[
     // Post-quantum hybrid (ML-KEM-768 + X25519), preferred first so servers
@@ -67,17 +67,18 @@ const ALLOWED_COMPRESSION: &[compression::Name] = &[compression::NONE];
 
 /// Initial SSH channel window advertised to the server.
 ///
-/// This matches the default transfer pipeline budget (`64 × 256 KiB`) so a
-/// high-RTT server can keep the pipeline full. It does not add buffering beyond
+/// This matches `DEFAULT_TRANSFER_PIPELINE_MEMORY_BUDGET_BYTES` so a high-RTT
+/// server can keep the default pipeline full. It does not add buffering beyond
 /// that existing transfer budget; the window only authorizes bytes already
 /// bounded by the SFTP pipeline.
-pub(crate) const SSH_CHANNEL_WINDOW_SIZE: u32 = 16 * 1024 * 1024;
+pub(crate) const SSH_CHANNEL_WINDOW_SIZE: u32 =
+    DEFAULT_TRANSFER_PIPELINE_MEMORY_BUDGET_BYTES as u32;
 
 /// Largest SSH channel packet advertised to the server.
 ///
 /// russh treats values above 65535 as a configuration error, so 65535 is the
-/// compatibility ceiling. Compared with the 32768 default, this halves SSH
-/// packet fragmentation for DockBridge's 256 KiB SFTP chunks while remaining
+/// compatibility ceiling. Compared with the 32768 default, this reduces SSH
+/// packet fragmentation for DockBridge's default SFTP chunks while remaining
 /// within the limit enforced by russh.
 pub(crate) const SSH_CHANNEL_MAXIMUM_PACKET_SIZE: u32 = 65_535;
 
@@ -422,9 +423,15 @@ mod tests {
         assert_eq!(config.inactivity_timeout, Some(Duration::from_secs(600)));
         assert_eq!(config.keepalive_interval, Some(Duration::from_secs(30)));
         assert!(config.keepalive_max > 0);
-        assert_eq!(config.window_size, SSH_CHANNEL_WINDOW_SIZE);
-        assert_eq!(config.maximum_packet_size, SSH_CHANNEL_MAXIMUM_PACKET_SIZE);
+        assert_eq!(config.window_size, 16 * 1024 * 1024);
+        assert_eq!(config.maximum_packet_size, 65_535);
+        assert!(config.maximum_packet_size <= 65_535);
         assert!(config.nodelay);
+        assert_eq!(SSH_CHANNEL_WINDOW_SIZE as usize, 64 * 256 * 1024);
+        assert_eq!(
+            SSH_CHANNEL_WINDOW_SIZE as usize,
+            DEFAULT_TRANSFER_PIPELINE_MEMORY_BUDGET_BYTES
+        );
         assert_eq!(config.preferred.kex.as_ref(), ALLOWED_KEX);
         assert_eq!(config.preferred.cipher.as_ref(), ALLOWED_CIPHER);
         assert_eq!(config.preferred.mac.as_ref(), ALLOWED_MAC);

@@ -40,6 +40,22 @@ pub const MAX_TRANSFER_UPLOAD_PIPELINE_DEPTH: usize = 256;
 /// keeping memory bounded.
 pub const DEFAULT_TRANSFER_UPLOAD_PIPELINE_DEPTH: usize = 64;
 
+const fn max_usize(left: usize, right: usize) -> usize {
+    if left >= right {
+        left
+    } else {
+        right
+    }
+}
+
+/// Default peak SFTP pipeline memory budget represented by the default chunk
+/// size and the deeper of the download/upload pipeline defaults.
+pub(crate) const DEFAULT_TRANSFER_PIPELINE_MEMORY_BUDGET_BYTES: usize = max_usize(
+    DEFAULT_TRANSFER_DOWNLOAD_PIPELINE_DEPTH,
+    DEFAULT_TRANSFER_UPLOAD_PIPELINE_DEPTH,
+)
+    * DEFAULT_TRANSFER_CHUNK_SIZE_BYTES;
+
 /// Minimum concurrent file transfers in one batch.
 pub const MIN_TRANSFER_FILE_PARALLELISM: usize = 1;
 /// Maximum concurrent file transfers in one batch.
