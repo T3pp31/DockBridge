@@ -47,7 +47,9 @@ struct LocalPaneView: View {
                                 }
                                 if !item.isDirectory {
                                     Button(String(localized: "Quick Look")) {
-                                        quickLookURL = item.url
+                                        Task { @MainActor in
+                                            quickLookURL = item.url
+                                        }
                                     }
                                 }
                                 Button(String(localized: "Reveal in Finder")) {
