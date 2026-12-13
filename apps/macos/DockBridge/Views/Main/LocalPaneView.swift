@@ -1,9 +1,11 @@
+import QuickLook
 import SwiftUI
 
 struct LocalPaneView: View {
     @ObservedObject var viewModel: MainViewModel
     @State private var isDropTargeted = false
     @State private var dropKind: DropKind = .none
+    @State private var quickLookURL: URL?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -45,7 +47,9 @@ struct LocalPaneView: View {
                                 }
                                 if !item.isDirectory {
                                     Button(String(localized: "Quick Look")) {
-                                        viewModel.quickLookLocalFile(item)
+                                        Task { @MainActor in
+                                            quickLookURL = item.url
+                                        }
                                     }
                                 }
                                 Button(String(localized: "Reveal in Finder")) {
@@ -107,6 +111,7 @@ struct LocalPaneView: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .padding(WindowLayout.panePadding)
+        .quickLookPreview($quickLookURL)
         .simultaneousGesture(TapGesture().onEnded {
             viewModel.noteFocusedGoToPathPane(.local)
         })

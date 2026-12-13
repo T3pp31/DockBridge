@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- ローカルファイルのQuick LookをSwiftUIのプレビュー導線へ変更し、コンテキストメニューから開いた際にアプリが応答停止する問題を修正。
 - macOSテストCIで、成功したattemptの `.xcresult` を明示的なstep outputで検証ステップへ渡すよう修正 (#1554)。
 - ウォッチドック終了時のリトライを、読み取り可能な `.xcresult` が失敗0件を示す場合だけへ限定し、欠損・破損時にログ不足だけで実テスト失敗を隠さないよう修正 (#264)。
 - UniFFIエラーを接続失敗・timeout・接続断・不正なリモートパス・walk上限などの型付き variant へ分類し、Swift側のエラー文字列解析による誤分類を防止 (#283)。
