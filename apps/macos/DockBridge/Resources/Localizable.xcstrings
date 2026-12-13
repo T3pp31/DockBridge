@@ -4509,6 +4509,23 @@
         }
       }
     },
+    "Maximum concurrent file transfers in one batch (1 ... 4).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maximum concurrent file transfers in one batch (1 ... 4)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1回のバッチで同時に実行するファイル転送の最大数です（1〜4）。"
+          }
+        }
+      }
+    },
     "Maximum concurrent in-flight SFTP WRITE requests (1 ... 256).": {
       "extractionState": "manual",
       "localizations": {
@@ -5236,6 +5253,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "アップロード失敗"
+          }
+        }
+      }
+    },
+    "File parallelism: %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File parallelism: %lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイル転送の並列数: %lld"
           }
         }
       }

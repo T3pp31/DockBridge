@@ -1195,6 +1195,7 @@ fn app_config_record_with_chunk_size(
         transfer_chunk_size_bytes: chunk_size_bytes,
         transfer_download_pipeline_depth: defaults.transfer_download_pipeline_depth as u64,
         transfer_upload_pipeline_depth: defaults.transfer_upload_pipeline_depth as u64,
+        transfer_file_parallelism: defaults.transfer_file_parallelism as u64,
         ssh_inactivity_timeout_secs: defaults.ssh_inactivity_timeout_secs,
         ssh_keepalive_interval_secs: defaults.ssh_keepalive_interval_secs,
         known_hosts_path: known_hosts_path.to_string_lossy().into_owned(),

@@ -141,6 +141,19 @@ struct SettingsView: View {
 
                 Stepper(
                     String(
+                        format: String(localized: "File parallelism: %lld"),
+                        Int64(config.transferFileParallelism)
+                    ),
+                    value: Binding(
+                        get: { Int(config.transferFileParallelism) },
+                        set: { config.transferFileParallelism = UInt64($0) }
+                    ),
+                    in: 1...4
+                )
+                .help(String(localized: "Maximum concurrent file transfers in one batch (1 ... 4)."))
+
+                Stepper(
+                    String(
                         format: String(localized: "Directory walk max files: %lld"),
                         Int64(config.directoryWalkMaxFiles)
                     ),

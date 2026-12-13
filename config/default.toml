@@ -16,6 +16,10 @@ transfer_download_pipeline_depth = 64
 # Peak buffered memory is bounded by depth × negotiated WRITE payload
 # (at most roughly 256 KiB per request).
 transfer_upload_pipeline_depth = 64
+# Concurrent file transfer tasks within one batch. Range 1..=4.
+# This is independent of per-file pipeline depth; total buffered memory scales
+# with file_parallelism × pipeline_depth × per-request payload.
+transfer_file_parallelism = 2
 known_hosts_path = "~/.dockbridge/known_hosts.json"
 openssh_known_hosts_path = "~/.ssh/known_hosts"
 merge_openssh_known_hosts_on_connect = true

@@ -166,6 +166,7 @@ implementation = [
   "crates/core/src/sftp/client/upload_io.rs",
   "crates/core/src/sftp/path.rs",
   "crates/core/src/sftp/tree.rs",
+  "crates/core/src/ssh/session.rs",
   "crates/core/src/transfer/manager.rs",
   "vendor/bssh-russh-sftp/src/client/fs/file.rs",
 ]
@@ -183,6 +184,16 @@ test_ids = [
   "download_cancellable_resumes_existing_partial_to_final_file",
   "download_entry_mirrors_empty_remote_directories",
   "enqueue_download_entry_continues_after_one_file_failure",
+  "upload_batch_file_parallelism_is_configurable_and_bounded",
+  "upload_batch_duplicate_remote_destinations_stay_ordered",
+  "download_batch_duplicate_local_destinations_stay_ordered",
+  "download_entries_admits_multiple_files_before_first_completes",
+  "execute_task_batch_restores_input_order_after_out_of_order_completion",
+  "duplicate_remote_destination_detection_folds_case_and_unicode_normalization",
+  "duplicate_local_destination_detection_folds_case_and_unicode_normalization",
+  "duplicate_local_destination_detection_resolves_existing_symlinks",
+  "upload_entries_stops_new_files_after_first_failure_and_cleans_inflight_partials",
+  "download_entries_stops_new_files_after_first_failure_and_cleans_inflight_partials",
   "walk_remote_directory_deduplicates_duplicate_entries_with_single_opendir",
   "download_initial_failure_uses_deterministic_partial_and_retry_resumes",
   "download_resumes_after_matching_multiple_verification_chunks",
@@ -290,6 +301,7 @@ implementation = [
 verification = ["rust", "macos"]
 test_ids = [
   "testLoadConfigClampsUploadPipelineDepthToSupportedRange",
+  "testLoadConfigClampsFileParallelismToSupportedRange",
   "testEncodedConfigRoundTripPreservesEveryNonDefaultField",
 ]
 

@@ -1,9 +1,13 @@
 use std::collections::HashMap;
+#[cfg(test)]
+use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+#[cfg(test)]
+use std::time::Instant;
 
 use crate::sftp::path::normalize_remote_path;
 use russh::keys::{Algorithm, PrivateKey};
@@ -18,6 +22,8 @@ use russh_sftp::protocol::{
 use tokio::fs::{self, OpenOptions};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+#[cfg(test)]
+use tokio::net::TcpStream;
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::config::AppConfig;
@@ -48,6 +54,8 @@ pub struct FailureConfig {
     pub successful_write_count: AtomicU64,
     /// Total WRITE requests handled by the test server (F34).
     pub write_count: AtomicU64,
+    /// Total OPEN requests handled by the test server.
+    pub open_count: AtomicU64,
     /// Recorded `(offset, len)` of every successful WRITE request (F44).
     pub write_requests: Mutex<Vec<(u64, usize)>>,
     /// Recorded `(offset, len)` of every successful READ request (F44).
@@ -156,6 +164,85 @@ impl HostKeyPrompt for AcceptAllPrompt {
     async fn prompt_unknown_host(&self, _: &str, _: u16, _: &str) -> bool {
         true
     }
+}
+
+#[cfg(test)]
+async fn delay_copy<R, W>(mut reader: R, mut writer: W, delay: Duration)
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let mut pending: VecDeque<(Instant, Vec<u8>)> = VecDeque::new();
+    let mut buf = vec![0_u8; 64 * 1024];
+    let mut eof = false;
+    loop {
+        while let Some((when, _)) = pending.front() {
+            if Instant::now() < *when {
+                break;
+            }
+            let data = pending.pop_front().unwrap().1;
+            if writer.write_all(&data).await.is_err() {
+                return;
+            }
+        }
+        if eof && pending.is_empty() {
+            let _ = writer.shutdown().await;
+            return;
+        }
+        if eof {
+            let wait = pending
+                .front()
+                .map(|(when, _)| when.saturating_duration_since(Instant::now()))
+                .unwrap_or(Duration::ZERO);
+            tokio::time::sleep(wait).await;
+            continue;
+        }
+        if let Some((when, _)) = pending.front() {
+            let wait = when.saturating_duration_since(Instant::now());
+            tokio::select! {
+                n = reader.read(&mut buf) => {
+                    match n {
+                        Ok(0) | Err(_) => eof = true,
+                        Ok(n) => pending.push_back((Instant::now() + delay, buf[..n].to_vec())),
+                    }
+                }
+                _ = tokio::time::sleep(wait) => {}
+            }
+        } else {
+            match reader.read(&mut buf).await {
+                Ok(0) | Err(_) => eof = true,
+                Ok(n) => pending.push_back((Instant::now() + delay, buf[..n].to_vec())),
+            }
+        }
+    }
+}
+
+/// Starts a loopback TCP proxy that delays every byte stream by `one_way` in
+/// each direction, letting transfer benchmarks measure RTT-sensitive behavior.
+#[cfg(test)]
+pub(crate) async fn spawn_tcp_delay_proxy(upstream: SocketAddr, one_way: Duration) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((client, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let Ok(server) = TcpStream::connect(upstream).await else {
+                    return;
+                };
+                let _ = client.set_nodelay(true);
+                let _ = server.set_nodelay(true);
+                let (client_reader, client_writer) = client.into_split();
+                let (server_reader, server_writer) = server.into_split();
+                let to_server = tokio::spawn(delay_copy(client_reader, server_writer, one_way));
+                let to_client = tokio::spawn(delay_copy(server_reader, client_writer, one_way));
+                let _ = tokio::join!(to_server, to_client);
+            });
+        }
+    });
+    addr
 }
 
 pub struct TestSftpServer {
@@ -618,6 +705,7 @@ impl russh_sftp::server::Handler for SftpHandler {
         pflags: OpenFlags,
         attrs: FileAttributes,
     ) -> Result<Handle, Self::Error> {
+        self.failures.open_count.fetch_add(1, Ordering::SeqCst);
         let local = self.resolve(&filename);
         if !self.is_within_root(&local) {
             return Err(StatusCode::PermissionDenied);
