@@ -1021,12 +1021,6 @@ final class MainViewModel: ObservableObject {
         SystemWorkspaceService.open(item.url)
     }
 
-    /// Previews a local file with the system Quick Look panel (Issue #228).
-    func quickLookLocalFile(_ item: LocalFileItem) {
-        guard !item.isDirectory else { return }
-        QuickLookPresenter.shared.preview(url: item.url)
-    }
-
     /// Downloads a remote file into a dedicated temp directory, then watches
     /// the local copy and uploads saves back to the same connection.
     func openRemoteFile(_ item: RemoteFileRecord) async {
