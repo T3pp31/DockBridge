@@ -502,7 +502,7 @@ final class MainViewModelTestabilityTests: XCTestCase {
     private func makeTrackedRemoteEditFile(
         contents: String = "original",
         remotePath: String = "/srv/config.txt"
-    ) throws -> (session: MainViewModel.RemoteEditSession, file: URL) {
+    ) async throws -> (session: MainViewModel.RemoteEditSession, file: URL) {
         bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
         bridge.connectedProfileID = UUID()
 
@@ -518,9 +518,8 @@ final class MainViewModelTestabilityTests: XCTestCase {
         )
         let file = contentDirectory.appendingPathComponent((remotePath as NSString).lastPathComponent)
         try contents.write(to: file, atomically: true, encoding: .utf8)
-        let session = try XCTUnwrap(
-            viewModel.trackRemoteEditFile(localURL: file, remotePath: remotePath)
-        )
+        let trackedSession = await viewModel.trackRemoteEditFile(localURL: file, remotePath: remotePath)
+        let session = try XCTUnwrap(trackedSession)
         return (session, file)
     }
 
@@ -1165,7 +1164,7 @@ final class MainViewModelTestabilityTests: XCTestCase {
     }
 
     func testRemoteEditSessionStateChangeForwardsObjectWillChange() async throws {
-        _ = try makeTrackedRemoteEditFile()
+        _ = try await makeTrackedRemoteEditFile()
         var notificationCount = 0
         let subscription = viewModel.objectWillChange.sink { _ in
             notificationCount += 1
@@ -1216,7 +1215,7 @@ final class MainViewModelTestabilityTests: XCTestCase {
     }
 
     func testRemoteEditChangeUploadsWithReplaceAndReturnsToWatching() async throws {
-        let tracked = try makeTrackedRemoteEditFile()
+        let tracked = try await makeTrackedRemoteEditFile()
         try "changed".write(to: tracked.file, atomically: true, encoding: .utf8)
 
         await viewModel.checkRemoteEditSessions()
@@ -1235,8 +1234,55 @@ final class MainViewModelTestabilityTests: XCTestCase {
         )
     }
 
+    func testRemoteEditSameSizeAndModificationTimeContentChangeUploads() async throws {
+        let tracked = try await makeTrackedRemoteEditFile(contents: "aaaa")
+        let originalAttributes = try FileManager.default.attributesOfItem(atPath: tracked.file.path)
+        let originalModifiedAt = try XCTUnwrap(originalAttributes[.modificationDate] as? Date)
+        let originalIdentifier = try XCTUnwrap(
+            (originalAttributes[.systemFileNumber] as? NSNumber)?.stringValue
+        )
+        let fileHandle = try FileHandle(forWritingTo: tracked.file)
+        try fileHandle.write(contentsOf: Data("aaab".utf8))
+        try fileHandle.close()
+        try FileManager.default.setAttributes(
+            [.modificationDate: originalModifiedAt],
+            ofItemAtPath: tracked.file.path
+        )
+        let updatedAttributes = try FileManager.default.attributesOfItem(atPath: tracked.file.path)
+        let updatedModifiedAt = try XCTUnwrap(updatedAttributes[.modificationDate] as? Date)
+        XCTAssertEqual(
+            (updatedAttributes[.systemFileNumber] as? NSNumber)?.stringValue,
+            originalIdentifier
+        )
+        XCTAssertEqual((updatedAttributes[.size] as? NSNumber)?.intValue, 4)
+        XCTAssertEqual(
+            updatedModifiedAt.timeIntervalSince1970,
+            originalModifiedAt.timeIntervalSince1970,
+            accuracy: 0.000001
+        )
+
+        await viewModel.checkRemoteEditSessions()
+
+        XCTAssertEqual(bridge.uploaded.count, 1)
+        XCTAssertEqual(viewModel.remoteEditSessions.first?.state, .watching)
+    }
+
+    func testRemoteEditMetadataOnlyTouchDoesNotUploadOrRehashEveryPoll() async throws {
+        let tracked = try await makeTrackedRemoteEditFile(contents: "aaaa")
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(60)],
+            ofItemAtPath: tracked.file.path
+        )
+
+        await viewModel.checkRemoteEditSessions()
+        await viewModel.checkRemoteEditSessions()
+
+        XCTAssertTrue(bridge.uploaded.isEmpty)
+        XCTAssertEqual(viewModel.remoteEditSessions.first?.state, .watching)
+    }
+
     func testRemoteEditUploadFailureStopsAutomaticRetriesAndManualRetrySucceeds() async throws {
-        let tracked = try makeTrackedRemoteEditFile()
+        let tracked = try await makeTrackedRemoteEditFile()
         bridge.uploadFails = true
         try "changed".write(to: tracked.file, atomically: true, encoding: .utf8)
 
@@ -1273,7 +1319,7 @@ final class MainViewModelTestabilityTests: XCTestCase {
     }
 
     func testMissingRemoteEditFileKeepsSessionUntilAtomicReplacementAppears() async throws {
-        let tracked = try makeTrackedRemoteEditFile()
+        let tracked = try await makeTrackedRemoteEditFile()
         let directory = tracked.file.deletingLastPathComponent()
         try FileManager.default.removeItem(at: tracked.file)
 
@@ -1332,7 +1378,7 @@ final class MainViewModelTestabilityTests: XCTestCase {
     }
 
     func testRemoteEditSessionDoesNotTransferWhenEndpointChanges() async throws {
-        let tracked = try makeTrackedRemoteEditFile()
+        let tracked = try await makeTrackedRemoteEditFile()
         let originalEndpoint = try XCTUnwrap(
             bridge.connectionStatus.endpointLabel,
             "expected a connected endpoint from makeTrackedRemoteEditFile"
@@ -1354,10 +1400,10 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertEqual(viewModel.remoteEditSessions.first?.state, .watching)
     }
 
-    func testStoppingCleanRemoteEditDeletesOnlyItsDedicatedDirectory() throws {
+    func testStoppingCleanRemoteEditDeletesOnlyItsDedicatedDirectory() async throws {
         // Issue #839 F16: create a sibling edit directory and verify it survives.
-        let tracked = try makeTrackedRemoteEditFile(remotePath: "/srv/target.txt")
-        let sibling = try makeTrackedRemoteEditFile(remotePath: "/srv/sibling.txt")
+        let tracked = try await makeTrackedRemoteEditFile(remotePath: "/srv/target.txt")
+        let sibling = try await makeTrackedRemoteEditFile(remotePath: "/srv/sibling.txt")
         let directory = tracked.file.deletingLastPathComponent()
         let siblingDirectory = sibling.file.deletingLastPathComponent()
 
@@ -1369,8 +1415,8 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: sibling.file.path))
     }
 
-    func testStoppingDirtyRemoteEditPreservesRecoverableLocalCopy() throws {
-        let tracked = try makeTrackedRemoteEditFile()
+    func testStoppingDirtyRemoteEditPreservesRecoverableLocalCopy() async throws {
+        let tracked = try await makeTrackedRemoteEditFile()
         let sessionDirectory = tracked.file.deletingLastPathComponent()
             .deletingLastPathComponent()
         try "unsynced".write(to: tracked.file, atomically: true, encoding: .utf8)
@@ -1387,9 +1433,9 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertTrue(viewModel.errorMessage?.contains(tracked.file.path) == true)
     }
 
-    func testCleanupDeletesCleanLeftoversButPreservesUnsyncedEdits() throws {
-        let clean = try makeTrackedRemoteEditFile(remotePath: "/srv/clean.txt")
-        let dirty = try makeTrackedRemoteEditFile(remotePath: "/srv/dirty.txt")
+    func testCleanupDeletesCleanLeftoversButPreservesUnsyncedEdits() async throws {
+        let clean = try await makeTrackedRemoteEditFile(remotePath: "/srv/clean.txt")
+        let dirty = try await makeTrackedRemoteEditFile(remotePath: "/srv/dirty.txt")
         let cleanDirectory = clean.file.deletingLastPathComponent()
             .deletingLastPathComponent()
         let dirtyDirectory = dirty.file.deletingLastPathComponent()

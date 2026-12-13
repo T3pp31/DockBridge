@@ -1,5 +1,23 @@
 import Combine
+import CryptoKit
 import Foundation
+
+private enum RemoteEditFileContentHasher {
+    static func sha256Hex(at url: URL) -> String? {
+        guard let fileHandle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? fileHandle.close() }
+
+        var hasher = SHA256()
+        do {
+            while let chunk = try fileHandle.read(upToCount: 1024 * 1024), !chunk.isEmpty {
+                hasher.update(data: chunk)
+            }
+        } catch {
+            return nil
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
 
 @MainActor
 protocol RemoteEditSessionStoreDelegate: AnyObject {
@@ -17,6 +35,15 @@ final class RemoteEditSessionStore: ObservableObject {
         let modifiedAt: Date?
         let size: Int?
         let fileIdentifier: String?
+        var statusChangedAt: Date? = nil
+        var contentSHA256: String?
+
+        func metadataMatches(_ other: RemoteEditFileSnapshot) -> Bool {
+            modifiedAt == other.modifiedAt
+                && size == other.size
+                && fileIdentifier == other.fileIdentifier
+                && statusChangedAt == other.statusChangedAt
+        }
     }
 
     struct RemoteEditRecoveryMetadata: Codable {
@@ -170,7 +197,7 @@ final class RemoteEditSessionStore: ObservableObject {
             return
         }
 
-        guard trackRemoteEditFile(
+        guard await trackRemoteEditFile(
             localURL: localFile,
             remotePath: item.path,
             connectionIdentity: connectionIdentity
@@ -197,12 +224,12 @@ final class RemoteEditSessionStore: ObservableObject {
         localURL: URL,
         remotePath: String,
         connectionIdentity: String? = nil
-    ) -> RemoteEditSession? {
+    ) async -> RemoteEditSession? {
         guard let identity = connectionIdentity ?? currentRemoteEditConnectionIdentity else {
             errorMessage = String(localized: "Not connected to a remote host.")
             return nil
         }
-        guard let snapshot = remoteEditFileSnapshot(at: localURL) else {
+        guard let snapshot = await remoteEditFileSnapshotIncludingContentHash(at: localURL) else {
             errorMessage = String(
                 format: String(localized: "Could not inspect the downloaded file at %@."),
                 localURL.path
@@ -264,7 +291,8 @@ final class RemoteEditSessionStore: ObservableObject {
 
     func stopRemoteEditSession(_ session: RemoteEditSession) {
         let directory = sessionDirectoryURL(for: session)
-        let isDirty = remoteEditFileSnapshot(at: session.localURL) != session.lastUploadedSnapshot
+        let currentSnapshot = remoteEditFileSnapshot(at: session.localURL)
+        let isDirty = currentSnapshot?.metadataMatches(session.lastUploadedSnapshot) != true
             || FileManager.default.fileExists(atPath: pendingMarkerURL(for: session).path)
 
         if isDirty {
@@ -294,7 +322,7 @@ final class RemoteEditSessionStore: ObservableObject {
     func retryRemoteEditSession(id: UUID) async {
         guard let session = remoteEditSessions.first(where: { $0.id == id }),
               session.state.canRetry else { return }
-        guard let snapshot = remoteEditFileSnapshot(at: session.localURL) else {
+        guard let snapshot = await remoteEditFileSnapshotIncludingContentHash(at: session.localURL) else {
             updateRemoteEditSession(id: id) { $0.state = .fileMissing }
             errorMessage = String(
                 format: String(localized: "The edited local file is temporarily unavailable at %@."),
@@ -317,22 +345,36 @@ final class RemoteEditSessionStore: ObservableObject {
                 continue
             }
 
-            guard let snapshot = remoteEditFileSnapshot(at: session.localURL) else {
-                // Atomic-save editors may briefly remove or rename the file.
-                // Keep both the session and its directory so the next poll can
-                // observe the replacement instead of deleting user data.
-                updateRemoteEditSession(id: id) { $0.state = .fileMissing }
-                continue
-            }
-
+            // Atomic-save editors may briefly remove or rename the file.
+            // Keep both the session and its directory so the next poll can
+            // observe the replacement instead of deleting user data.
             if session.state.canRetry {
                 // A failed upload requires an explicit user retry. This avoids
                 // an unbounded request loop while keeping the edited file.
                 continue
             }
 
-            guard snapshot != session.lastUploadedSnapshot else {
-                updateRemoteEditSession(id: id) { $0.state = .watching }
+            let comparison = await compareRemoteEditSnapshot(
+                at: session.localURL,
+                with: session.lastUploadedSnapshot
+            )
+            guard let snapshot = comparison.snapshot else {
+                updateRemoteEditSession(id: id) { $0.state = .fileMissing }
+                continue
+            }
+            guard let currentSession = remoteEditSessions.first(where: { $0.id == id }) else { continue }
+            guard !comparison.matches else {
+                let metadataOnlyChange = !snapshot.metadataMatches(currentSession.lastUploadedSnapshot)
+                updateRemoteEditSession(id: id) { current in
+                    if metadataOnlyChange {
+                        current.lastUploadedSnapshot = snapshot
+                    }
+                    current.state = .watching
+                }
+                if metadataOnlyChange,
+                   let updatedSession = remoteEditSessions.first(where: { $0.id == id }) {
+                    try? writeRecoveryMetadata(for: updatedSession)
+                }
                 continue
             }
 
@@ -395,8 +437,8 @@ final class RemoteEditSessionStore: ObservableObject {
                 preserved.append(dir)
                 continue
             }
-            guard let currentSnapshot = remoteEditFileSnapshot(at: localFile),
-                  currentSnapshot == metadata.lastUploadedSnapshot else {
+            guard remoteEditFileSnapshot(at: localFile)?
+                .metadataMatches(metadata.lastUploadedSnapshot) == true else {
                 preserved.append(dir)
                 continue
             }
@@ -458,6 +500,25 @@ final class RemoteEditSessionStore: ObservableObject {
         return String(cString: buffer)
     }
 
+    private func compareRemoteEditSnapshot(
+        at url: URL,
+        with reference: RemoteEditFileSnapshot
+    ) async -> (matches: Bool, snapshot: RemoteEditFileSnapshot?) {
+        guard var snapshot = remoteEditFileSnapshot(at: url) else { return (false, nil) }
+        guard !snapshot.metadataMatches(reference) else { return (true, snapshot) }
+
+        snapshot.contentSHA256 = await remoteEditFileSHA256(at: url)
+        let matches = snapshot.contentSHA256 != nil
+            && snapshot.contentSHA256 == reference.contentSHA256
+        return (matches, snapshot)
+    }
+
+    private func remoteEditFileSnapshotIncludingContentHash(at url: URL) async -> RemoteEditFileSnapshot? {
+        guard var snapshot = remoteEditFileSnapshot(at: url) else { return nil }
+        snapshot.contentSHA256 = await remoteEditFileSHA256(at: url)
+        return snapshot
+    }
+
     private func remoteEditFileSnapshot(at url: URL) -> RemoteEditFileSnapshot? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         // URL resource values may be cached on a reused URL. FileManager
@@ -465,11 +526,33 @@ final class RemoteEditSessionStore: ObservableObject {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else {
             return nil
         }
-        return RemoteEditFileSnapshot(
+        let snapshot = RemoteEditFileSnapshot(
             modifiedAt: attributes[.modificationDate] as? Date,
             size: (attributes[.size] as? NSNumber)?.intValue,
-            fileIdentifier: (attributes[.systemFileNumber] as? NSNumber)?.stringValue
+            fileIdentifier: (attributes[.systemFileNumber] as? NSNumber)?.stringValue,
+            statusChangedAt: remoteEditStatusChangeDate(at: url),
+            contentSHA256: nil
         )
+        return snapshot
+    }
+
+    private func remoteEditStatusChangeDate(at url: URL) -> Date? {
+        var information = stat()
+        let loaded = url.withUnsafeFileSystemRepresentation { path in
+            guard let path else { return false }
+            return stat(path, &information) == 0
+        }
+        guard loaded else { return nil }
+        return Date(
+            timeIntervalSince1970: TimeInterval(information.st_ctimespec.tv_sec)
+                + TimeInterval(information.st_ctimespec.tv_nsec) / 1_000_000_000
+        )
+    }
+
+    private func remoteEditFileSHA256(at url: URL) async -> String? {
+        await BlockingWork.run(priority: .utility) {
+            RemoteEditFileContentHasher.sha256Hex(at: url)
+        }
     }
 
     /// Returns the session directory containing the file (two levels up for
@@ -554,7 +637,10 @@ final class RemoteEditSessionStore: ObservableObject {
             )
             await delegate?.remoteEditDidUpload(in: session.remoteDirectory)
 
-            let currentSnapshot = remoteEditFileSnapshot(at: session.localURL)
+            let currentComparison = await compareRemoteEditSnapshot(
+                at: session.localURL,
+                with: snapshot
+            )
             var uploadedSession = session
             uploadedSession.lastUploadedSnapshot = snapshot
             do {
@@ -572,9 +658,9 @@ final class RemoteEditSessionStore: ObservableObject {
 
             updateRemoteEditSession(id: id) { current in
                 current.lastUploadedSnapshot = snapshot
-                current.state = currentSnapshot == nil ? .fileMissing : .watching
+                current.state = currentComparison.snapshot == nil ? .fileMissing : .watching
             }
-            if currentSnapshot == snapshot {
+            if currentComparison.matches {
                 try? FileManager.default.removeItem(at: pendingMarkerURL(for: session))
             }
         } catch {
