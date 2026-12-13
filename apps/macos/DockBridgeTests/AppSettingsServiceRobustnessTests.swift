@@ -114,15 +114,23 @@ final class AppSettingsServiceRobustnessTests: XCTestCase {
         UserDefaults(suiteName: suiteName)!
     }
 
-    func testLoadConfigClampsNegativeTimeout() {
-        // Given: a broken plist with a negative connection timeout
-        defaults().set(-5, forKey: AppSettingsKeys.connectionTimeoutSecs)
-
-        // When: loadConfig is called
-        let config = service.loadConfig()
-
-        // Then: it does not crash and clamps to the positive lower bound
-        XCTAssertEqual(config.connectionTimeoutSecs, 1)
+    func testLoadConfigClampsTimeoutAtLowerNormalBoundaries() {
+        let cases: [(stored: Int, expected: UInt64)] = [
+            (Int.min, 1),
+            (-5, 1),
+            (0, 1),
+            (1, 1),
+            (2, 2),
+        ]
+        for entry in cases {
+            defaults().set(entry.stored, forKey: AppSettingsKeys.connectionTimeoutSecs)
+            let config = service.loadConfig()
+            XCTAssertEqual(
+                config.connectionTimeoutSecs,
+                entry.expected,
+                "stored=\(entry.stored)"
+            )
+        }
     }
 
     func testLoadConfigClampsRetryCountAtLowerNormalAndUpperBoundaries() {
