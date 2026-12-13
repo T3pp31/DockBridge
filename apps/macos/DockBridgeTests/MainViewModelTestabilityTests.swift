@@ -118,6 +118,39 @@ final class MainViewModelTestabilityTests: XCTestCase {
         )
     }
 
+    private final class LocalListingProbe: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries = 0
+        private let firstEntryRelease = DispatchSemaphore(value: 0)
+
+        var entryCount: Int {
+            lock.withLock { entries }
+        }
+
+        func enter() -> Int {
+            lock.withLock {
+                entries += 1
+                return entries
+            }
+        }
+
+        func blockFirstEntry() {
+            _ = firstEntryRelease.wait(timeout: .now() + 2)
+        }
+
+        func releaseFirstEntry() {
+            firstEntryRelease.signal()
+        }
+
+        func waitForFirstEntry() async -> Bool {
+            for _ in 0..<100 {
+                if entryCount > 0 { return true }
+                await Task.yield()
+            }
+            return false
+        }
+    }
+
     // MARK: - Remote delete confirmation
 
     func testRemoteDeleteWaitsForConfirmationAndDeletesOnlyOnce() async {
@@ -762,6 +795,54 @@ final class MainViewModelTestabilityTests: XCTestCase {
     }
 
     // MARK: - Local pane operations
+
+    func testJumpToLocalBookmarkSchedulesSingleLocalReload() async throws {
+        let targetDirectory = baseDirectory.appendingPathComponent("target", isDirectory: true)
+        try FileManager.default.createDirectory(at: targetDirectory, withIntermediateDirectories: true)
+        try "contents".write(
+            to: targetDirectory.appendingPathComponent("file.txt"),
+            atomically: true,
+            encoding: .utf8
+        )
+        let probe = LocalListingProbe()
+        let localViewModel = MainViewModel(
+            settings: settings,
+            bookmarkService: bookmarkService,
+            pathBookmarkStore: pathBookmarkStore,
+            bridge: bridge,
+            connectionList: connectionList,
+            transferQueue: transferQueue,
+            localItemsLoader: { directory, includesHiddenFiles in
+                if probe.enter() == 1 {
+                    probe.blockFirstEntry()
+                }
+                return try LocalFileItem.list(
+                    directory: directory,
+                    showHiddenFiles: includesHiddenFiles
+                )
+            }
+        )
+        let bookmark = PathBookmark(
+            name: "Target",
+            path: targetDirectory.path,
+            pane: .local,
+            securityScopedBookmark: nil
+        )
+
+        localViewModel.jumpToBookmark(bookmark)
+
+        let firstEntryStarted = await probe.waitForFirstEntry()
+        XCTAssertTrue(firstEntryStarted)
+        for _ in 0..<20 where probe.entryCount < 2 {
+            await Task.yield()
+        }
+        XCTAssertEqual(probe.entryCount, 1)
+        probe.releaseFirstEntry()
+        for _ in 0..<20 where localViewModel.localItems.isEmpty {
+            await Task.yield()
+        }
+        XCTAssertEqual(localViewModel.localItems.map(\.name), ["file.txt"])
+    }
 
     func testCommitLocalRenameRenamesItemAndUpdatesSelection() async throws {
         let sourceURL = baseDirectory.appendingPathComponent("before.txt")
@@ -1515,6 +1596,43 @@ final class MainViewModelTestabilityTests: XCTestCase {
             FileManager.default.fileExists(atPath: legacyDirectory.path),
             "legacy session with a missing local file must be preserved"
         )
+    }
+
+    // MARK: - Path restoration
+
+    func testConnectionRestoreReusesSavedRemoteListing() async throws {
+        var profile = makeProfile(name: "Connected")
+        profile.initialRemotePath = "/srv/saved"
+        try store.saveProfiles([profile])
+        connectionList.load()
+        let savedItem = makeRemoteItem(name: "saved.txt", path: "/srv/saved/saved.txt")
+        bridge.connectionStatus = .connected(endpoint: profile.endpointLabel)
+        bridge.connectedProfileID = profile.id
+        bridge.initialRemoteDirectory = "/"
+        bridge.directoryListings["/"] = []
+        bridge.directoryListings["/srv/saved"] = [savedItem]
+
+        await viewModel.onConnectionChanged(isConnected: true)
+
+        XCTAssertEqual(viewModel.remotePath, "/srv/saved")
+        XCTAssertEqual(bridge.listedDirectories, ["/srv/saved"])
+        XCTAssertEqual(viewModel.remoteItems.map(\.path), [savedItem.path])
+    }
+
+    func testConnectionRestoreFallsBackWhenSavedRemotePathIsMissing() async throws {
+        var profile = makeProfile(name: "Connected")
+        profile.initialRemotePath = "/srv/missing"
+        try store.saveProfiles([profile])
+        connectionList.load()
+        bridge.connectionStatus = .connected(endpoint: profile.endpointLabel)
+        bridge.connectedProfileID = profile.id
+        bridge.initialRemoteDirectory = "/"
+        bridge.directoryListings["/"] = []
+
+        await viewModel.onConnectionChanged(isConnected: true)
+
+        XCTAssertEqual(viewModel.remotePath, "/")
+        XCTAssertEqual(bridge.listedDirectories, ["/srv/missing", "/"])
     }
 
     // MARK: - Path saving on disconnect

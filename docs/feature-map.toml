@@ -130,6 +130,8 @@ test_ids = [
   "testDeleteRemoteUsesNonRecursiveEntryDelete",
   "testDeleteRemotePropagatesEntryDeleteError",
   "testRemoteFileTableRowsRespectFilter",
+  "testConnectionRestoreReusesSavedRemoteListing",
+  "testConnectionRestoreFallsBackWhenSavedRemotePathIsMissing",
 ]
 
 [[feature]]
@@ -148,6 +150,7 @@ test_ids = [
   "testCommitLocalMkdirCreatesDirectoryInCurrentLocalPath",
   "testCommitLocalRenameRenamesItemAndUpdatesSelection",
   "testLocalFileTableRowsRespectFilter",
+  "testJumpToLocalBookmarkSchedulesSingleLocalReload",
 ]
 
 [[feature]]

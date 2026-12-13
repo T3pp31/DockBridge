@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - ディレクトリ転送時のツリー走査を1回に統合し、空ディレクトリ再現用の一覧取得とファイル一覧取得の重複を削減 (#1582)。
+- 接続時のリモートパス復元で確認済みの一覧を再利用し、ローカルブックマーク移動時の重複した再読み込みを削減 (#1590)。
 
 ### Fixed
 
