@@ -110,6 +110,9 @@ final class RemoteEditSessionStore: ObservableObject {
     private let openFileOperation: (URL) -> Bool
     private let bridge: any RemoteBridging
     private let clock: any AppClock
+    /// Resolves the current writable temp root. `interactive` controls whether
+    /// user-mediated access may be requested; cleanup must never request it.
+    var remoteEditTempRootResolver: ((Bool) -> URL?)?
     weak var delegate: (any RemoteEditSessionStoreDelegate)?
 
     init(
@@ -156,7 +159,14 @@ final class RemoteEditSessionStore: ObservableObject {
 
         guard let delegate else { return }
 
-        let sessionDirectory = remoteEditTempRoot
+        let tempRoot: URL
+        if let remoteEditTempRootResolver {
+            guard let resolvedRoot = remoteEditTempRootResolver(true) else { return }
+            tempRoot = resolvedRoot
+        } else {
+            tempRoot = remoteEditTempRoot
+        }
+        let sessionDirectory = tempRoot
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
 
         do {
@@ -388,6 +398,7 @@ final class RemoteEditSessionStore: ObservableObject {
     /// Removes clean leftovers from previous runs. Any directory carrying an
     /// unsynced marker is deliberately retained for manual recovery.
     func cleanupRemoteOpenTemp() {
+        let tempRoot = remoteEditTempRootResolver?(false) ?? remoteEditTempRoot
         // A session file lives in `<session>/content/<file>`; the session
         // directory is two levels up. Legacy sessions (pre-content) placed
         // the file directly in `<session>/<file>`, so derive both candidates
@@ -397,7 +408,7 @@ final class RemoteEditSessionStore: ObservableObject {
             return [directory.deletingLastPathComponent(), directory]
         })
         guard let directories = try? FileManager.default.contentsOfDirectory(
-            at: remoteEditTempRoot,
+            at: tempRoot,
             includingPropertiesForKeys: [.isDirectoryKey],
             options: [.skipsSubdirectoryDescendants]
         ) else { return }
@@ -476,7 +487,7 @@ final class RemoteEditSessionStore: ObservableObject {
             errorMessage = String(
                 format: String(localized: "Preserved %lld unsynced external edit(s) in %@."),
                 Int64(preserved.count),
-                remoteEditTempRoot.path
+                tempRoot.path
             )
         }
     }

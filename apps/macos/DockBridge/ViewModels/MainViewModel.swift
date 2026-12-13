@@ -78,6 +78,7 @@ private struct FolderFirstSortedItemsCache<Item> {
 @MainActor
 final class MainViewModel: ObservableObject {
     private static let remoteOpenTempFolderName = "DockBridge-open"
+    private static let remoteOpenScopedTempFolderName = ".DockBridge-open"
 
     typealias RemoteEditFileSnapshot = RemoteEditSessionStore.RemoteEditFileSnapshot
     typealias RemoteEditRecoveryMetadata = RemoteEditSessionStore.RemoteEditRecoveryMetadata
@@ -356,6 +357,7 @@ final class MainViewModel: ObservableObject {
     private let localItemsLoader: LocalItemsLoader
     private let downloadDirectoryChooser: () -> URL?
     private let isSandboxed: Bool
+    private let containerHomeURL: URL
     private var localInfoLoadGeneration = 0
     private var defaultLocalAccessURL: URL?
     private var lastAppliedDefaultLocalPath: String
@@ -395,7 +397,8 @@ final class MainViewModel: ObservableObject {
             try LocalFileItem.list(directory: directory, showHiddenFiles: includesHiddenFiles)
         },
         downloadDirectoryChooser: (() -> URL?)? = nil,
-        isSandboxed: Bool? = nil
+        isSandboxed: Bool? = nil,
+        containerHomeURL: URL? = nil
     ) {
         self.settings = settings
         self.bookmarkService = bookmarkService
@@ -422,6 +425,7 @@ final class MainViewModel: ObservableObject {
             return panel.url
         }
         self.isSandboxed = isSandboxed ?? Self.isRunningInSandbox()
+        self.containerHomeURL = containerHomeURL ?? DefaultLocalPathResolver.containerHomeURL()
         let editTempRoot = remoteEditTempRoot
             ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
                 .appendingPathComponent(Self.remoteOpenTempFolderName, isDirectory: true)
@@ -442,6 +446,11 @@ final class MainViewModel: ObservableObject {
         isApplyingNavigationHistory = false
         if case .bookmarkFailed(_, let error) = resolution {
             self.errorMessage = DefaultLocalPathResolver.userMessage(for: error)
+        }
+        if remoteEditTempRoot == nil {
+            remoteEditStore.remoteEditTempRootResolver = { [weak self] interactive in
+                self?.resolvedRemoteEditTempRoot(interactive: interactive, fallbackRoot: editTempRoot)
+            }
         }
         remoteEditStore.delegate = self
         remoteEditStore.objectWillChange
@@ -1137,10 +1146,18 @@ final class MainViewModel: ObservableObject {
     }
 
     private func chooseUserAccessibleDownloadDestination(proposedDestination: URL) -> URL? {
+        guard let selectedRoot = chooseUserAccessibleDownloadRoot() else { return nil }
+        return Self.resolvedUserAccessibleDownloadDestination(
+            proposedDestination: proposedDestination,
+            selectedRoot: selectedRoot,
+            containerHome: containerHomeURL
+        )
+    }
+
+    private func chooseUserAccessibleDownloadRoot() -> URL? {
         guard let url = downloadDirectoryChooser() else { return nil }
 
-        let containerHome = DefaultLocalPathResolver.containerHomeURL()
-        guard !Self.isURL(url, sameOrInside: containerHome) else {
+        guard !Self.isURL(url, sameOrInside: containerHomeURL) else {
             errorMessage = String(
                 localized: "The selected folder is inside the app container. Choose a folder such as Downloads or Documents."
             )
@@ -1158,11 +1175,19 @@ final class MainViewModel: ObservableObject {
             return nil
         }
 
-        return Self.resolvedUserAccessibleDownloadDestination(
-            proposedDestination: proposedDestination,
-            selectedRoot: url,
-            containerHome: containerHome
-        )
+        return url
+    }
+
+    private func resolvedRemoteEditTempRoot(interactive: Bool, fallbackRoot: URL) -> URL? {
+        guard isSandboxed else { return fallbackRoot }
+        let accessRoot: URL
+        if let existingRoot = defaultLocalAccessURL {
+            accessRoot = existingRoot
+        } else {
+            guard interactive, let selectedRoot = chooseUserAccessibleDownloadRoot() else { return nil }
+            accessRoot = selectedRoot
+        }
+        return accessRoot.appendingPathComponent(Self.remoteOpenScopedTempFolderName, isDirectory: true)
     }
 
     static func resolvedUserAccessibleDownloadDestination(

@@ -94,6 +94,32 @@ final class MainViewModelTestabilityTests: XCTestCase {
         return defaults
     }
 
+    private func makeInMemoryBookmarkService() -> SecurityScopedBookmarkService {
+        SecurityScopedBookmarkService(
+            startAccess: { _ in true },
+            stopAccess: { _ in () },
+            createBookmarkData: { url, _ in try JSONEncoder().encode(url) },
+            resolveBookmarkData: { data in (try JSONDecoder().decode(URL.self, from: data), false) }
+        )
+    }
+
+    private func makeScopedRemoteEditViewModel(
+        downloadDirectoryChooser: @escaping () -> URL?
+    ) -> MainViewModel {
+        MainViewModel(
+            settings: settings,
+            bookmarkService: makeInMemoryBookmarkService(),
+            pathBookmarkStore: pathBookmarkStore,
+            bridge: bridge,
+            connectionList: connectionList,
+            transferQueue: transferQueue,
+            openFileOperation: { _ in true },
+            downloadDirectoryChooser: downloadDirectoryChooser,
+            isSandboxed: true,
+            containerHomeURL: baseDirectory.appendingPathComponent("app-container", isDirectory: true)
+        )
+    }
+
     private func makeProfile(id: UUID = UUID(), name: String = "Test") -> ConnectionProfile {
         ConnectionProfile(id: id, name: name, host: "example.com", username: "user")
     }
@@ -1431,6 +1457,52 @@ final class MainViewModelTestabilityTests: XCTestCase {
     }
 
     // MARK: - External edit monitoring
+
+    func testRemoteEditSandboxUsesHiddenUserSelectedTempRoot() async throws {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
+        bridge.downloadFileContents = "downloaded"
+        let selectedRoot = baseDirectory.appendingPathComponent("user-selected", isDirectory: true)
+        try FileManager.default.createDirectory(at: selectedRoot, withIntermediateDirectories: true)
+        var chooserCalls = 0
+        let scopedViewModel = makeScopedRemoteEditViewModel(downloadDirectoryChooser: {
+            chooserCalls += 1
+            return selectedRoot
+        })
+
+        await scopedViewModel.openRemoteFile(makeRemoteItem(name: "file.txt", path: "/srv/file.txt"))
+
+        let session = try XCTUnwrap(scopedViewModel.remoteEditSessions.first)
+        let expectedRoot = selectedRoot.appendingPathComponent(".DockBridge-open", isDirectory: true)
+        XCTAssertTrue(MainViewModel.isURL(session.localURL, sameOrInside: expectedRoot))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: session.localURL.path))
+        XCTAssertEqual(chooserCalls, 1)
+        let download = try XCTUnwrap(bridge.downloaded.first)
+        XCTAssertTrue(MainViewModel.isURL(
+            URL(fileURLWithPath: download.localDirectory, isDirectory: true),
+            sameOrInside: expectedRoot
+        ))
+
+        await scopedViewModel.openRemoteFile(makeRemoteItem(name: "second.txt", path: "/srv/second.txt"))
+
+        XCTAssertEqual(chooserCalls, 1)
+        XCTAssertEqual(bridge.downloaded.count, 2)
+    }
+
+    func testRemoteEditSandboxSelectionCancellationDoesNotDownload() async {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
+        bridge.downloadFileContents = "downloaded"
+        var chooserCalls = 0
+        let scopedViewModel = makeScopedRemoteEditViewModel(downloadDirectoryChooser: {
+            chooserCalls += 1
+            return nil
+        })
+
+        await scopedViewModel.openRemoteFile(makeRemoteItem(name: "file.txt", path: "/srv/file.txt"))
+
+        XCTAssertEqual(chooserCalls, 1)
+        XCTAssertTrue(bridge.downloaded.isEmpty)
+        XCTAssertTrue(scopedViewModel.remoteEditSessions.isEmpty)
+    }
 
     func testRemoteEditErrorPropagatesFromStoreToViewModel() async {
         let item = makeRemoteItem(name: "file.txt", path: "/srv/file.txt")

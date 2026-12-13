@@ -346,6 +346,8 @@ implementation = [
 ]
 verification = ["macos"]
 test_ids = [
+  "testRemoteEditSandboxUsesHiddenUserSelectedTempRoot",
+  "testRemoteEditSandboxSelectionCancellationDoesNotDownload",
   "testRemoteEditChangeUploadsWithReplaceAndReturnsToWatching",
   "testRemoteEditSameSizeAndModificationTimeContentChangeUploads",
   "testRemoteEditMetadataOnlyTouchDoesNotUpload",
