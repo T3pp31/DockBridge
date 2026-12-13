@@ -40,7 +40,7 @@ pub(crate) use conversions::{
     to_transfer_endpoint_record, to_transfer_task_record,
 };
 pub use errors::DockBridgeError;
-pub(crate) use errors::{map_app_error, map_error, map_error_string};
+pub(crate) use errors::{map_app_error, map_core_error, map_error_string};
 pub use records::*;
 use runtime::runtime;
 pub use secret::SecretCredential;
@@ -74,7 +74,7 @@ fn background_transfer_result(
 ) -> Result<(), DockBridgeError> {
     let (tasks, _) = match result {
         Ok(execution) => execution,
-        Err(error) => return Err(map_error(error)),
+        Err(error) => return Err(map_core_error(error)),
     };
     // INVARIANT: BatchResult contains only counts, so per-task statuses are the sole source of failure detail.
     let mut first_failure = None;
@@ -103,7 +103,7 @@ async fn run_known_hosts_io<T, E>(
 ) -> Result<T, DockBridgeError>
 where
     T: Send + 'static,
-    E: std::fmt::Display + Send + 'static,
+    E: Into<dockbridge_core::AppError> + Send + 'static,
 {
     tokio::task::spawn_blocking(move || {
         // INVARIANT: `spawn_blocking` runs outside async worker threads, so this blocking lock cannot panic while file I/O is in progress (issue #1600).
@@ -114,7 +114,7 @@ where
     .map_err(|error| DockBridgeError::Other {
         message: format!("known_hosts operation could not complete: {error}"),
     })?
-    .map_err(map_error)
+    .map_err(map_core_error)
 }
 
 #[uniffi::export]
@@ -127,11 +127,11 @@ impl DockBridgeClient {
         connection_event_handler: Box<dyn ConnectionEventHandler>,
     ) -> Result<Arc<Self>, DockBridgeError> {
         let known_hosts_path = expand_tilde(PathBuf::from(app_config.known_hosts_path).as_path())
-            .map_err(map_error)?;
-        ensure_known_hosts_parent(&known_hosts_path).map_err(map_error)?;
+            .map_err(map_core_error)?;
+        ensure_known_hosts_parent(&known_hosts_path).map_err(map_core_error)?;
         let openssh_known_hosts_path =
             expand_tilde(PathBuf::from(app_config.openssh_known_hosts_path).as_path())
-                .map_err(map_error)?;
+                .map_err(map_core_error)?;
         let config = AppConfig {
             connection_timeout_secs: app_config.connection_timeout_secs,
             session_health_check_interval_secs: app_config.session_health_check_interval_secs,
@@ -140,7 +140,7 @@ impl DockBridgeClient {
                 "transfer_chunk_size_bytes",
                 app_config.transfer_chunk_size_bytes,
             )
-            .map_err(map_error)?,
+            .map_err(map_core_error)?,
             known_hosts_path,
             openssh_known_hosts_path,
             merge_openssh_known_hosts_on_connect: app_config.merge_openssh_known_hosts_on_connect,
@@ -153,22 +153,22 @@ impl DockBridgeClient {
                 "transfer_download_pipeline_depth",
                 app_config.transfer_download_pipeline_depth,
             )
-            .map_err(map_error)?,
+            .map_err(map_core_error)?,
             transfer_upload_pipeline_depth: u64_to_usize_or_invalid(
                 "transfer_upload_pipeline_depth",
                 app_config.transfer_upload_pipeline_depth,
             )
-            .map_err(map_error)?,
+            .map_err(map_core_error)?,
             transfer_file_parallelism: u64_to_usize_or_invalid(
                 "transfer_file_parallelism",
                 app_config.transfer_file_parallelism,
             )
-            .map_err(map_error)?,
+            .map_err(map_core_error)?,
             ssh_inactivity_timeout_secs: app_config.ssh_inactivity_timeout_secs,
             ssh_keepalive_interval_secs: app_config.ssh_keepalive_interval_secs,
         }
         .validate()
-        .map_err(map_error)?;
+        .map_err(map_core_error)?;
         // Keep the app operable when the trust store is corrupt or its
         // permissions drift. The failure reason remains available through
         // `known_hosts_status` until repair or reset succeeds.
@@ -293,7 +293,7 @@ impl DockBridgeClient {
             SftpClient::new(session.as_ref())
                 .initial_directory()
                 .await
-                .map_err(map_error)
+                .map_err(map_core_error)
         })
         .await
     }
@@ -309,7 +309,7 @@ impl DockBridgeClient {
                 SftpClient::new(session.as_ref())
                     .list_directory(&path)
                     .await
-                    .map_err(map_error)
+                    .map_err(map_core_error)
             })
             .await?;
         Ok(files.into_iter().map(to_remote_file_record).collect())
@@ -332,7 +332,7 @@ impl DockBridgeClient {
                 SftpClient::new(session.as_ref())
                     .stat(&path, follow_symlinks)
                     .await
-                    .map_err(map_error)
+                    .map_err(map_core_error)
             })
             .await?;
         Ok(to_remote_file_record(file))
@@ -352,7 +352,7 @@ impl DockBridgeClient {
             SftpClient::new(session.as_ref())
                 .remote_path_exists(&path)
                 .await
-                .map_err(map_error)
+                .map_err(map_core_error)
         })
         .await
     }
@@ -364,7 +364,7 @@ impl DockBridgeClient {
             SftpClient::new(session.as_ref())
                 .read_link(&path)
                 .await
-                .map_err(map_error)
+                .map_err(map_core_error)
         })
         .await
     }
@@ -381,7 +381,7 @@ impl DockBridgeClient {
             SftpClient::new(session.as_ref())
                 .set_permissions(&path, mode)
                 .await
-                .map_err(map_error)
+                .map_err(map_core_error)
         })
         .await
     }
@@ -435,7 +435,7 @@ impl DockBridgeClient {
                             overwrite_policy,
                         )
                         .await
-                        .map_err(map_error)?;
+                        .map_err(map_core_error)?;
                     Ok((session, prepared))
                 }
             })
@@ -477,7 +477,7 @@ impl DockBridgeClient {
                             overwrite_policy,
                         )
                         .await
-                        .map_err(map_error)?;
+                        .map_err(map_core_error)?;
                     Ok((session, prepared))
                 }
             })
@@ -500,7 +500,7 @@ impl DockBridgeClient {
             SftpClient::new(session.as_ref())
                 .delete(&remote_path)
                 .await
-                .map_err(map_error)
+                .map_err(map_core_error)
         })
         .await
     }
@@ -522,7 +522,7 @@ impl DockBridgeClient {
                 SftpClient::new(session.as_ref())
                     .delete_entry(&remote_path, recursive)
                     .await
-                    .map_err(map_error)
+                    .map_err(map_core_error)
             })
             .await?;
         Ok(count as u64)
@@ -539,7 +539,7 @@ impl DockBridgeClient {
             SftpClient::new(session.as_ref())
                 .rename(&from, &to)
                 .await
-                .map_err(map_error)
+                .map_err(map_core_error)
         })
         .await
     }
@@ -558,7 +558,7 @@ impl DockBridgeClient {
             SftpClient::new(session.as_ref())
                 .rename_no_overwrite(&from, &to)
                 .await
-                .map_err(map_error)
+                .map_err(map_core_error)
         })
         .await
     }
@@ -573,7 +573,7 @@ impl DockBridgeClient {
             SftpClient::new(session.as_ref())
                 .create_directory(&remote_path)
                 .await
-                .map_err(map_error)
+                .map_err(map_core_error)
         })
         .await
     }
@@ -589,7 +589,7 @@ impl DockBridgeClient {
     fn cancel_transfer(&self, task_id: u64) -> Result<(), DockBridgeError> {
         self.transfer_manager
             .cancel_transfer(task_id)
-            .map_err(map_error)
+            .map_err(map_core_error)
     }
 
     fn clear_completed_transfers(&self) {
@@ -599,7 +599,7 @@ impl DockBridgeClient {
     fn clear_all_transfers(&self) -> Result<(), DockBridgeError> {
         self.transfer_manager
             .clear_all_transfers()
-            .map_err(map_error)
+            .map_err(map_core_error)
     }
 
     #[uniffi::method(async_runtime = "tokio")]
@@ -612,7 +612,7 @@ impl DockBridgeClient {
             async move {
                 retry_manager
                     .validate_retry_endpoint(session.as_ref(), task_id)
-                    .map_err(map_error)?;
+                    .map_err(map_core_error)?;
 
                 runtime()?.spawn(async move {
                     let result = retry_manager
@@ -626,7 +626,7 @@ impl DockBridgeClient {
                     let _ = cleanup
                         .handle_session_result_async(
                             session_id,
-                            result.map(|_| ()).map_err(map_error),
+                            result.map(|_| ()).map_err(map_core_error),
                         )
                         .await;
                 });

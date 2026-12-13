@@ -2166,13 +2166,17 @@ public func FfiConverterTypeAuthTypeRecord_lift(_ buf: RustBuffer) throws -> Aut
 
 
 /**
- * Flat error type exposed to Swift.
+ * Structured error type exposed to Swift.
  */
 public 
 enum DockBridgeError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
     
     
+    case Timeout(message: String
+    )
+    case ConnectFailed(host: String, port: UInt16, message: String
+    )
     case ConnectionLost(message: String
     )
     case HostKeyMismatch(host: String, port: UInt16
@@ -2182,6 +2186,10 @@ enum DockBridgeError: Swift.Error, Equatable, Hashable, Foundation.LocalizedErro
     case AuthFailed(username: String
     )
     case PrivateKeyLoadFailed(path: String, message: String
+    )
+    case InvalidRemotePath(path: String
+    )
+    case WalkLimitExceeded(limit: String, value: UInt64, path: String
     )
     case Cancelled
     case Config(message: String
@@ -2217,29 +2225,45 @@ public struct FfiConverterTypeDockBridgeError: FfiConverterRustBuffer {
         
 
         
-        case 1: return .ConnectionLost(
+        case 1: return .Timeout(
             message: try FfiConverterString.read(from: &buf)
             )
-        case 2: return .HostKeyMismatch(
+        case 2: return .ConnectFailed(
+            host: try FfiConverterString.read(from: &buf), 
+            port: try FfiConverterUInt16.read(from: &buf), 
+            message: try FfiConverterString.read(from: &buf)
+            )
+        case 3: return .ConnectionLost(
+            message: try FfiConverterString.read(from: &buf)
+            )
+        case 4: return .HostKeyMismatch(
             host: try FfiConverterString.read(from: &buf), 
             port: try FfiConverterUInt16.read(from: &buf)
             )
-        case 3: return .HostKeyRejected(
+        case 5: return .HostKeyRejected(
             host: try FfiConverterString.read(from: &buf), 
             port: try FfiConverterUInt16.read(from: &buf)
             )
-        case 4: return .AuthFailed(
+        case 6: return .AuthFailed(
             username: try FfiConverterString.read(from: &buf)
             )
-        case 5: return .PrivateKeyLoadFailed(
+        case 7: return .PrivateKeyLoadFailed(
             path: try FfiConverterString.read(from: &buf), 
             message: try FfiConverterString.read(from: &buf)
             )
-        case 6: return .Cancelled
-        case 7: return .Config(
+        case 8: return .InvalidRemotePath(
+            path: try FfiConverterString.read(from: &buf)
+            )
+        case 9: return .WalkLimitExceeded(
+            limit: try FfiConverterString.read(from: &buf), 
+            value: try FfiConverterUInt64.read(from: &buf), 
+            path: try FfiConverterString.read(from: &buf)
+            )
+        case 10: return .Cancelled
+        case 11: return .Config(
             message: try FfiConverterString.read(from: &buf)
             )
-        case 8: return .Other(
+        case 12: return .Other(
             message: try FfiConverterString.read(from: &buf)
             )
 
@@ -2254,45 +2278,69 @@ public struct FfiConverterTypeDockBridgeError: FfiConverterRustBuffer {
 
         
         
-        case let .ConnectionLost(message):
+        case let .Timeout(message):
             writeInt(&buf, Int32(1))
             FfiConverterString.write(message, into: &buf)
             
         
-        case let .HostKeyMismatch(host,port):
+        case let .ConnectFailed(host,port,message):
             writeInt(&buf, Int32(2))
+            FfiConverterString.write(host, into: &buf)
+            FfiConverterUInt16.write(port, into: &buf)
+            FfiConverterString.write(message, into: &buf)
+            
+        
+        case let .ConnectionLost(message):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(message, into: &buf)
+            
+        
+        case let .HostKeyMismatch(host,port):
+            writeInt(&buf, Int32(4))
             FfiConverterString.write(host, into: &buf)
             FfiConverterUInt16.write(port, into: &buf)
             
         
         case let .HostKeyRejected(host,port):
-            writeInt(&buf, Int32(3))
+            writeInt(&buf, Int32(5))
             FfiConverterString.write(host, into: &buf)
             FfiConverterUInt16.write(port, into: &buf)
             
         
         case let .AuthFailed(username):
-            writeInt(&buf, Int32(4))
+            writeInt(&buf, Int32(6))
             FfiConverterString.write(username, into: &buf)
             
         
         case let .PrivateKeyLoadFailed(path,message):
-            writeInt(&buf, Int32(5))
+            writeInt(&buf, Int32(7))
             FfiConverterString.write(path, into: &buf)
             FfiConverterString.write(message, into: &buf)
             
         
+        case let .InvalidRemotePath(path):
+            writeInt(&buf, Int32(8))
+            FfiConverterString.write(path, into: &buf)
+            
+        
+        case let .WalkLimitExceeded(limit,value,path):
+            writeInt(&buf, Int32(9))
+            FfiConverterString.write(limit, into: &buf)
+            FfiConverterUInt64.write(value, into: &buf)
+            FfiConverterString.write(path, into: &buf)
+            
+        
         case .Cancelled:
-            writeInt(&buf, Int32(6))
+            writeInt(&buf, Int32(10))
         
         
         case let .Config(message):
-            writeInt(&buf, Int32(7))
+            writeInt(&buf, Int32(11))
             FfiConverterString.write(message, into: &buf)
             
         
         case let .Other(message):
-            writeInt(&buf, Int32(8))
+            writeInt(&buf, Int32(12))
             FfiConverterString.write(message, into: &buf)
             
         }

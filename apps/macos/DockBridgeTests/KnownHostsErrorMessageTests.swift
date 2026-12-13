@@ -10,40 +10,6 @@ final class KnownHostsErrorMessageTests: XCTestCase {
         )
     }
 
-    func testConnectionLostMessageDetection() {
-        XCTAssertTrue(DockBridgeError.isConnectionLostMessage("session closed"))
-        XCTAssertTrue(DockBridgeError.isConnectionLostMessage("Connection reset by peer"))
-        XCTAssertFalse(DockBridgeError.isConnectionLostMessage("permission denied"))
-        XCTAssertFalse(DockBridgeError.isConnectionLostMessage("no such file"))
-        XCTAssertTrue(DockBridgeError.isConnectionLostMessage("sender dropped"))
-        XCTAssertTrue(DockBridgeError.isConnectionLostMessage("write channel closed"))
-        XCTAssertTrue(DockBridgeError.isConnectionLostMessage("RecvError: channel closed"))
-        XCTAssertTrue(DockBridgeError.isConnectionLostMessage("unexpected eof"))
-        XCTAssertTrue(DockBridgeError.isConnectionLostMessage("connection closed: eof"))
-    }
-
-    func testConnectionLostIgnoresEofSubstringInsidePath() {
-        // Given: an error embedding a user-controlled path containing "eof"
-        // When: checked for connection loss
-        // Then: it is NOT treated as disconnected
-        XCTAssertFalse(
-            DockBridgeError.isConnectionLostMessage(
-                "failed to delete '/home/geoffrey/thereof.txt': Permission denied"
-            )
-        )
-        XCTAssertFalse(
-            DockBridgeError.isConnectionLostMessage(
-                "failed to upload 'geoff.txt': no such file"
-            )
-        )
-        // A standalone path segment must also not count (issue #689).
-        XCTAssertFalse(
-            DockBridgeError.isConnectionLostMessage(
-                "failed to upload '/srv/eof.txt': no such file"
-            )
-        )
-    }
-
     func testConnectionStatusTitles() {
         // Assert exact localized titles and endpoint labels across all states
         // regardless of host locale (issue #839 F16).
@@ -94,20 +60,15 @@ final class KnownHostsErrorMessageTests: XCTestCase {
         }
     }
 
-    func testPermissionDeniedIsOperationNeutralThroughMessageBasedErrorCases() {
+    func testUntypedErrorMessagesKeepDisplayOnlyFriendlyMapping() {
         let raw = "failed to list directory '/root': Permission denied"
-        let errors: [DockBridgeError] = [
-            .Other(message: raw),
-            .ConnectionLost(message: raw),
-            .Config(message: raw),
-        ]
-
-        for error in errors {
-            XCTAssertEqual(
-                error.dockBridgeUserMessage,
-                String(localized: "You do not have permission to access this path on the remote side.")
-            )
-        }
+        let expected = String(localized: "You do not have permission to access this path on the remote side.")
+        XCTAssertEqual(DockBridgeError.Other(message: raw).dockBridgeUserMessage, expected)
+        XCTAssertEqual(DockBridgeError.Config(message: raw).dockBridgeUserMessage, expected)
+        XCTAssertEqual(
+            DockBridgeError.ConnectionLost(message: raw).dockBridgeUserMessage,
+            String(localized: "The connection was closed. Reconnect and try again.")
+        )
     }
 
     func testPermissionDeniedPreservesMoreSpecificErrorMessages() {
@@ -183,14 +144,13 @@ final class KnownHostsErrorMessageTests: XCTestCase {
 
         for raw in messages {
             XCTAssertEqual(DockBridgeError.friendlyMessage(for: raw), raw, raw)
-            let errors: [DockBridgeError] = [
-                .Other(message: raw),
-                .Config(message: raw),
-                .ConnectionLost(message: raw)
-            ]
-            for error in errors {
-                XCTAssertEqual(error.userFriendlyMessage, raw, raw)
-            }
+            XCTAssertEqual(DockBridgeError.Other(message: raw).userFriendlyMessage, raw, raw)
+            XCTAssertEqual(DockBridgeError.Config(message: raw).userFriendlyMessage, raw, raw)
+            XCTAssertEqual(
+                DockBridgeError.ConnectionLost(message: raw).userFriendlyMessage,
+                String(localized: "The connection was closed. Reconnect and try again."),
+                raw
+            )
         }
     }
 
@@ -277,34 +237,6 @@ final class KnownHostsErrorMessageTests: XCTestCase {
                 localized: "This server does not accept password authentication. Use public key authentication or another supported method."
             )
         )
-        XCTAssertFalse(DockBridgeError.isAuthenticationMessage(message))
-    }
-
-    func testAuthenticationMessageDetectionUsesRawBridgeTokens() {
-        XCTAssertTrue(
-            DockBridgeError.isAuthenticationMessage(
-                "authentication failed for user 'demo'"
-            )
-        )
-        XCTAssertTrue(
-            DockBridgeError.isAuthenticationMessage(
-                "failed to load private key from /tmp/id_ed25519: incorrect passphrase"
-            )
-        )
-        XCTAssertTrue(
-            DockBridgeError.isAuthenticationMessage("Check the username and password.")
-        )
-        XCTAssertFalse(
-            DockBridgeError.isAuthenticationMessage(
-                "password authentication is not supported by the server"
-            )
-        )
-        XCTAssertFalse(
-            DockBridgeError.isAuthenticationMessage("failed to upload: permission denied")
-        )
-        XCTAssertFalse(
-            DockBridgeError.isAuthenticationMessage("host key rejected by user for example.com:22")
-        )
     }
 
     func testPrivateKeyLoadFailedMessageMentionsKeyPathAndPassphrase() {
@@ -334,20 +266,43 @@ final class KnownHostsErrorMessageTests: XCTestCase {
         )
     }
 
-    func testAuthenticationFailureInspectsGenericMessageBeforeFriendlyMapping() {
-        let error = DockBridgeError.Other(
-            message: "authentication failed for user 'demo'"
+    func testStructuredTransportErrorVariantsUseTypeBasedHandling() {
+        XCTAssertEqual(
+            DockBridgeError.Timeout(message: "timed out").dockBridgeUserMessage,
+            String(localized: "Check the host, port, and network connection.")
         )
+        XCTAssertEqual(
+            DockBridgeError.ConnectFailed(host: "example.com", port: 22, message: "refused").dockBridgeUserMessage,
+            String(localized: "Check the host, port, and network connection.")
+        )
+        XCTAssertEqual(
+            DockBridgeError.InvalidRemotePath(path: "../bad").dockBridgeUserMessage,
+            String(localized: "The remote path is invalid.")
+        )
+        XCTAssertEqual(
+            DockBridgeError.WalkLimitExceeded(limit: "max_files", value: 100, path: "/tree").dockBridgeUserMessage,
+            String(localized: "The folder is too large to browse or transfer within the configured limits.")
+        )
+
+        XCTAssertTrue(DockBridgeError.ConnectionLost(message: "broken pipe").isConnectionLost)
+        XCTAssertFalse(DockBridgeError.ConnectFailed(host: "example.com", port: 22, message: "connection refused").isConnectionLost)
+        XCTAssertFalse(DockBridgeError.Other(message: "session closed").isConnectionLost)
+    }
+
+    func testAuthenticationFailureUsesTypedVariants() {
+        let error = DockBridgeError.AuthFailed(username: "demo")
         XCTAssertTrue(error.isAuthenticationFailure)
         XCTAssertEqual(
             error.dockBridgeUserMessage,
             String(localized: "Check the username and password.")
         )
 
-        let keyError = DockBridgeError.Other(
-            message: "failed to load private key from /tmp/key: decrypt failed"
+        let keyError = DockBridgeError.PrivateKeyLoadFailed(
+            path: "/tmp/key",
+            message: "decrypt failed"
         )
         XCTAssertTrue(keyError.isAuthenticationFailure)
+        XCTAssertFalse(DockBridgeError.Other(message: "authentication failed").isAuthenticationFailure)
     }
 }
 

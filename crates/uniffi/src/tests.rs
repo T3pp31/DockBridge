@@ -163,6 +163,27 @@ async fn list_directory_async_returns_remote_files() {
 }
 
 #[tokio::test]
+async fn list_directory_invalid_path_preserves_structured_error() {
+    let server = TestSftpServer::start().await;
+    let client = client_with_session(
+        server.connect_session().await,
+        Arc::new(RecordingDisconnectHandler::default()),
+    );
+
+    let error = match client.list_directory(1, "../bad".to_string()).await {
+        Err(error) => error,
+        Ok(_) => panic!("parent traversal must be rejected"),
+    };
+
+    assert_eq!(
+        error,
+        DockBridgeError::InvalidRemotePath {
+            path: "../bad".to_string(),
+        }
+    );
+}
+
+#[tokio::test]
 async fn async_connect_path_methods_round_trip() {
     let server = TestSftpServer::start().await;
     server
@@ -1132,10 +1153,10 @@ fn background_transfer_result_preserves_outer_transfer_error() {
     .expect_err("the outer transfer error must be preserved");
 
     match error {
-        DockBridgeError::Other { message } => {
+        DockBridgeError::ConnectionLost { message } => {
             assert!(message.contains("connection lost"), "{message}")
         }
-        other => panic!("expected Other error, got {other:?}"),
+        other => panic!("expected ConnectionLost error, got {other:?}"),
     }
 }
 
@@ -1305,7 +1326,7 @@ fn dockbridge_client_new_rejects_chunk_size_above_maximum() {
     assert!(
         matches!(
             err,
-            DockBridgeError::Other { ref message }
+            DockBridgeError::Config { ref message }
                 if message.contains("transfer_chunk_size_bytes")
                     && message.contains(&(MAX_TRANSFER_CHUNK_SIZE_BYTES + 1).to_string())
         ),
@@ -1314,108 +1335,462 @@ fn dockbridge_client_new_rejects_chunk_size_above_maximum() {
 }
 
 #[test]
-fn map_error_wraps_display_message() {
-    // Given: a displayable error
-    // When: mapped via map_error
-    // Then: a Generic DockBridgeError is produced with its message
-    struct TestError;
-    impl std::fmt::Display for TestError {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(f, "test display error")
-        }
-    }
+fn map_app_error_classifies_connection_variants() {
+    use dockbridge_core::{AppError, ConnectionError};
 
-    let err = map_error(TestError);
-    match err {
-        DockBridgeError::Other { message } => assert_eq!(message, "test display error"),
-        _ => panic!("unexpected dockbridge error variant"),
+    let cases = [
+        (
+            AppError::Connection(ConnectionError::ConnectFailed {
+                host: "example.com".to_string(),
+                port: 2222,
+                message: "no route".to_string(),
+            }),
+            DockBridgeError::ConnectFailed {
+                host: "example.com".to_string(),
+                port: 2222,
+                message: "no route".to_string(),
+            },
+        ),
+        (
+            AppError::Connection(ConnectionError::Timeout { timeout_secs: 30 }),
+            DockBridgeError::Timeout {
+                message: "connection timed out after 30 seconds".to_string(),
+            },
+        ),
+        (
+            AppError::Connection(ConnectionError::HostKeyRejected {
+                host: "example.com".to_string(),
+                port: 22,
+            }),
+            DockBridgeError::HostKeyRejected {
+                host: "example.com".to_string(),
+                port: 22,
+            },
+        ),
+        (
+            AppError::Connection(ConnectionError::Other(
+                std::io::Error::other("plain connect failure").into(),
+            )),
+            DockBridgeError::Other {
+                message: "plain connect failure".to_string(),
+            },
+        ),
+        (
+            AppError::Connection(ConnectionError::Other(
+                std::io::Error::other("session closed").into(),
+            )),
+            DockBridgeError::ConnectionLost {
+                message: "session closed".to_string(),
+            },
+        ),
+    ];
+
+    for (input, expected) in cases {
+        assert_eq!(map_app_error(input), expected);
     }
 }
 
 #[test]
-fn map_app_error_classifies_known_categories() {
-    let auth = map_app_error(dockbridge_core::AppError::Auth(
-        dockbridge_core::AuthError::Failed {
-            username: "alice".to_string(),
-        },
-    ));
-    match auth {
-        DockBridgeError::AuthFailed { username } => assert_eq!(username, "alice"),
-        other => panic!("expected AuthFailed, got {other:?}"),
+fn map_app_error_classifies_auth_variants() {
+    use dockbridge_core::{AppError, AuthError};
+
+    let cases = [
+        (
+            AppError::Auth(AuthError::Failed {
+                username: "alice".to_string(),
+            }),
+            DockBridgeError::AuthFailed {
+                username: "alice".to_string(),
+            },
+        ),
+        (
+            AppError::Auth(AuthError::MethodUnavailable),
+            DockBridgeError::Other {
+                message: "authentication is not supported by the server".to_string(),
+            },
+        ),
+        (
+            AppError::Auth(AuthError::PrivateKeyLoadFailed {
+                path: "/key".to_string(),
+                message: "bad key".to_string(),
+            }),
+            DockBridgeError::PrivateKeyLoadFailed {
+                path: "/key".to_string(),
+                message: "bad key".to_string(),
+            },
+        ),
+    ];
+
+    for (input, expected) in cases {
+        assert_eq!(map_app_error(input), expected);
+    }
+}
+
+#[test]
+fn map_app_error_classifies_sftp_variants() {
+    use dockbridge_core::error::RemoteStatusCode;
+    use dockbridge_core::{AppError, SftpError};
+
+    let other_cases = [
+        (
+            AppError::Sftp(SftpError::SubsystemFailed {
+                message: "x".to_string(),
+            }),
+            "failed to open SFTP subsystem: x",
+        ),
+        (
+            AppError::Sftp(SftpError::ListFailed {
+                path: "/p".to_string(),
+                message: "x".to_string(),
+            }),
+            "failed to list directory '/p': x",
+        ),
+        (
+            AppError::Sftp(SftpError::DirectoryListingLimitExceeded {
+                path: "/p".to_string(),
+                message: "x".to_string(),
+            }),
+            "directory listing limit exceeded for '/p': x",
+        ),
+        (
+            AppError::Sftp(SftpError::UploadFailed {
+                local: "l".to_string(),
+                remote: "r".to_string(),
+                message: "x".to_string(),
+            }),
+            "failed to upload 'l' to 'r': x",
+        ),
+        (
+            AppError::Sftp(SftpError::DownloadFailed {
+                remote: "r".to_string(),
+                local: "l".to_string(),
+                message: "x".to_string(),
+            }),
+            "failed to download 'r' to 'l': x",
+        ),
+        (
+            AppError::Sftp(SftpError::DeleteFailed {
+                path: "/p".to_string(),
+                message: "x".to_string(),
+            }),
+            "failed to delete '/p': x",
+        ),
+        (
+            AppError::Sftp(SftpError::RenameFailed {
+                from: "a".to_string(),
+                to: "b".to_string(),
+                message: "x".to_string(),
+            }),
+            "failed to rename 'a' to 'b': x",
+        ),
+        (
+            AppError::Sftp(SftpError::MkdirFailed {
+                path: "/p".to_string(),
+                message: "x".to_string(),
+            }),
+            "failed to create directory '/p': x",
+        ),
+        (
+            AppError::Sftp(SftpError::CanonicalizeFailed {
+                path: "/p".to_string(),
+                message: "x".to_string(),
+            }),
+            "failed to canonicalize remote path '/p': x",
+        ),
+        (
+            AppError::Sftp(SftpError::StatFailed {
+                path: "/p".to_string(),
+                message: "x".to_string(),
+            }),
+            "failed to stat '/p': x",
+        ),
+        (
+            AppError::Sftp(SftpError::WalkFailed {
+                path: "/p".to_string(),
+                message: "x".to_string(),
+            }),
+            "failed to walk directory '/p': x",
+        ),
+        (
+            AppError::Sftp(SftpError::CleanupFailed {
+                path: "/p".to_string(),
+                message: "x".to_string(),
+            }),
+            "failed to clean up partial file at '/p': x",
+        ),
+        (
+            AppError::Sftp(SftpError::DirectoryNotEmpty {
+                path: "/p".to_string(),
+            }),
+            "directory is not empty: '/p' (use recursive delete to remove its contents)",
+        ),
+        (
+            AppError::Sftp(SftpError::Other(
+                std::io::Error::other("plain sftp failure").into(),
+            )),
+            "plain sftp failure",
+        ),
+    ];
+    for (input, message) in other_cases {
+        assert_eq!(
+            map_app_error(input),
+            DockBridgeError::Other {
+                message: message.to_string(),
+            }
+        );
     }
 
-    let cancelled = map_app_error(dockbridge_core::AppError::Sftp(
-        dockbridge_core::SftpError::Cancelled,
-    ));
-    assert!(matches!(cancelled, DockBridgeError::Cancelled));
+    assert_eq!(
+        map_app_error(AppError::Sftp(SftpError::InvalidRemotePath {
+            path: "../bad".to_string(),
+        })),
+        DockBridgeError::InvalidRemotePath {
+            path: "../bad".to_string(),
+        }
+    );
+    assert_eq!(
+        map_app_error(AppError::Sftp(SftpError::DirectoryWalkLimitExceeded {
+            limit: "max_files".to_string(),
+            value: 100,
+            path: "/tree".to_string(),
+        })),
+        DockBridgeError::WalkLimitExceeded {
+            limit: "max_files".to_string(),
+            value: 100,
+            path: "/tree".to_string(),
+        }
+    );
+    assert_eq!(
+        map_app_error(AppError::Sftp(SftpError::Timeout {
+            path: "/p".to_string(),
+        })),
+        DockBridgeError::Timeout {
+            message: "timed out waiting for the SFTP server to respond for '/p'".to_string(),
+        }
+    );
+    assert_eq!(
+        map_app_error(AppError::Sftp(SftpError::Cancelled)),
+        DockBridgeError::Cancelled
+    );
 
-    let mismatch = map_app_error(dockbridge_core::AppError::Security(
-        dockbridge_core::SecurityError::HostKeyMismatch {
+    for code in [
+        RemoteStatusCode::NoConnection,
+        RemoteStatusCode::ConnectionLost,
+    ] {
+        let input = AppError::Sftp(SftpError::RemoteStatus {
+            code,
+            path: "/p".to_string(),
+        });
+        let expected = input.to_string();
+        assert!(matches!(
+            map_app_error(input),
+            DockBridgeError::ConnectionLost { message } if message == expected
+        ));
+    }
+    assert_eq!(
+        map_app_error(AppError::Sftp(SftpError::RemoteStatus {
+            code: RemoteStatusCode::PermissionDenied,
+            path: "/p".to_string(),
+        })),
+        DockBridgeError::Other {
+            message: "SFTP server reported SSH_FX_PERMISSION_DENIED for '/p'".to_string(),
+        }
+    );
+}
+
+#[test]
+fn map_app_error_classifies_transfer_variants() {
+    use dockbridge_core::{AppError, TransferError};
+
+    let cases = [
+        (
+            AppError::Transfer(TransferError::TaskNotFound { task_id: 7 }),
+            "transfer task 7 not found",
+        ),
+        (
+            AppError::Transfer(TransferError::RetriesExhausted {
+                attempts: 3,
+                message: "x".to_string(),
+            }),
+            "transfer failed after 3 attempts: x",
+        ),
+        (
+            AppError::Transfer(TransferError::TaskStillRunning { task_id: 7 }),
+            "transfer task 7 is still running and cannot be retried yet",
+        ),
+        (
+            AppError::Transfer(TransferError::EndpointMismatch {
+                task_id: 7,
+                task_endpoint: "a".to_string(),
+                session_endpoint: "b".to_string(),
+            }),
+            "transfer task 7 belongs to a, not b",
+        ),
+        (
+            AppError::Transfer(TransferError::CleanupFailed {
+                message: "x".to_string(),
+            }),
+            "failed to clean up the partial file after a transfer error: x",
+        ),
+    ];
+    for (input, message) in cases {
+        assert_eq!(
+            map_app_error(input),
+            DockBridgeError::Other {
+                message: message.to_string(),
+            }
+        );
+    }
+    assert_eq!(
+        map_app_error(AppError::Transfer(TransferError::Cancelled)),
+        DockBridgeError::Cancelled
+    );
+    assert_eq!(
+        map_app_error(AppError::Transfer(TransferError::Sftp(
+            dockbridge_core::SftpError::InvalidRemotePath {
+                path: "../bad".to_string(),
+            }
+        ))),
+        DockBridgeError::InvalidRemotePath {
+            path: "../bad".to_string(),
+        }
+    );
+}
+
+#[test]
+fn map_app_error_classifies_security_variants() {
+    use dockbridge_core::{AppError, SecurityError};
+
+    assert_eq!(
+        map_app_error(AppError::Security(SecurityError::HostKeyMismatch {
             host: "h".to_string(),
             port: 22,
             expected: "a".to_string(),
             actual: "b".to_string(),
-        },
-    ));
-    match mismatch {
-        DockBridgeError::HostKeyMismatch { host, port } => {
-            assert_eq!(host, "h");
-            assert_eq!(port, 22);
+        })),
+        DockBridgeError::HostKeyMismatch {
+            host: "h".to_string(),
+            port: 22,
         }
-        other => panic!("expected HostKeyMismatch, got {other:?}"),
+    );
+    assert_eq!(
+        map_app_error(AppError::Security(SecurityError::HostKeyRejected {
+            host: "h".to_string(),
+            port: 22,
+        })),
+        DockBridgeError::HostKeyRejected {
+            host: "h".to_string(),
+            port: 22,
+        }
+    );
+    let cases = [
+        (
+            AppError::Security(SecurityError::KnownHostsReadFailed {
+                path: "/k".to_string(),
+                message: "x".to_string(),
+            }),
+            "failed to read known hosts store at /k: x",
+        ),
+        (
+            AppError::Security(SecurityError::KnownHostsWriteFailed {
+                path: "/k".to_string(),
+                message: "x".to_string(),
+            }),
+            "failed to write known hosts store at /k: x",
+        ),
+    ];
+    for (input, message) in cases {
+        assert_eq!(
+            map_app_error(input),
+            DockBridgeError::Other {
+                message: message.to_string(),
+            }
+        );
     }
+}
 
-    let rejected = map_app_error(dockbridge_core::AppError::Connection(
-        dockbridge_core::ConnectionError::HostKeyRejected {
-            host: "example.com".to_string(),
-            port: 2222,
-        },
-    ));
-    match rejected {
-        DockBridgeError::HostKeyRejected { host, port } => {
-            assert_eq!(host, "example.com");
-            assert_eq!(port, 2222);
-        }
-        other => panic!("expected HostKeyRejected, got {other:?}"),
-    }
+#[test]
+fn map_app_error_classifies_config_variants() {
+    use dockbridge_core::{AppError, ConfigError};
 
-    let connect_lost = map_app_error(dockbridge_core::AppError::Connection(
-        dockbridge_core::ConnectionError::ConnectFailed {
-            host: "example.com".to_string(),
-            port: 2222,
-            message: "connection refused by peer".to_string(),
-        },
-    ));
-    match connect_lost {
-        DockBridgeError::ConnectionLost { message } => {
-            assert_eq!(message, "connection refused by peer");
-        }
-        other => panic!("expected ConnectionLost, got {other:?}"),
+    let cases = [
+        (
+            AppError::Config(ConfigError::ParseFailed {
+                path: "/c".to_string(),
+                message: "x".to_string(),
+            }),
+            "failed to parse config at /c: x",
+        ),
+        (
+            AppError::Config(ConfigError::NotFound {
+                path: "/c".to_string(),
+            }),
+            "config file not found at /c",
+        ),
+        (
+            AppError::Config(ConfigError::InvalidTransferChunkSize {
+                value: 1,
+                min: 2,
+                max: 3,
+            }),
+            "invalid transfer_chunk_size_bytes 1: must be between 2 and 3 bytes inclusive",
+        ),
+        (
+            AppError::Config(ConfigError::InvalidValue {
+                field: "field",
+                value: 9,
+                reason: "bad",
+            }),
+            "invalid value for field (9): bad",
+        ),
+        (
+            AppError::Config(ConfigError::InvalidPath {
+                path: "/p".to_string(),
+                reason: "bad".to_string(),
+            }),
+            "invalid path /p: bad",
+        ),
+    ];
+    for (input, message) in cases {
+        assert_eq!(
+            map_app_error(input),
+            DockBridgeError::Config {
+                message: message.to_string(),
+            }
+        );
     }
+}
 
-    let connect_other = map_app_error(dockbridge_core::AppError::Connection(
-        dockbridge_core::ConnectionError::ConnectFailed {
-            host: "example.com".to_string(),
-            port: 2222,
-            message: "authentication method mismatch".to_string(),
-        },
-    ));
-    match connect_other {
-        DockBridgeError::Other { message } => {
-            assert_eq!(message, "authentication method mismatch");
-        }
-        other => panic!("expected Other, got {other:?}"),
-    }
+#[test]
+fn map_app_error_classifies_io_error_kinds() {
+    use std::io::ErrorKind;
 
-    let timeout = map_app_error(dockbridge_core::AppError::Connection(
-        dockbridge_core::ConnectionError::Timeout { timeout_secs: 30 },
-    ));
-    match timeout {
-        DockBridgeError::ConnectionLost { message } => {
-            assert!(message.contains("timed out"));
+    let timeout = std::io::Error::new(ErrorKind::TimedOut, "io timeout");
+    let timeout_message = timeout.to_string();
+    assert_eq!(
+        map_app_error(timeout.into()),
+        DockBridgeError::Timeout {
+            message: timeout_message,
         }
-        other => panic!("expected ConnectionLost, got {other:?}"),
-    }
+    );
+
+    let broken_pipe = std::io::Error::new(ErrorKind::BrokenPipe, "pipe closed");
+    let broken_pipe_message = broken_pipe.to_string();
+    assert_eq!(
+        map_app_error(broken_pipe.into()),
+        DockBridgeError::ConnectionLost {
+            message: broken_pipe_message,
+        }
+    );
+
+    let not_found = std::io::Error::new(ErrorKind::NotFound, "missing");
+    let not_found_message = not_found.to_string();
+    assert_eq!(
+        map_app_error(not_found.into()),
+        DockBridgeError::Other {
+            message: not_found_message,
+        }
+    );
 }
 
 type RecordedHostKeyChallenge = (String, u16, String, Option<String>);
