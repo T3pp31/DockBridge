@@ -6025,6 +6025,38 @@
           }
         }
       }
+    },
+    "The remote path is invalid.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The remote path is invalid."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リモートパスが無効です。"
+          }
+        }
+      }
+    },
+    "The folder is too large to browse within the configured limits.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The folder is too large to browse within the configured limits."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フォルダが大きすぎるため、設定された上限内では表示できません。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

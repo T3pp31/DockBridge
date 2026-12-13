@@ -49,11 +49,7 @@ impl SessionCleanup {
 
     fn connection_lost_message(result: &DockBridgeError) -> Option<&str> {
         match result {
-            DockBridgeError::Other { message } | DockBridgeError::ConnectionLost { message }
-                if is_connection_lost_message(message) =>
-            {
-                Some(message)
-            }
+            DockBridgeError::ConnectionLost { message } => Some(message),
             _ => None,
         }
     }

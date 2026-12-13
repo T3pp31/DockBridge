@@ -1339,10 +1339,7 @@ impl TransferManager {
 fn transfer_error_from_sftp(error: SftpError) -> TransferError {
     match error {
         SftpError::Cancelled => TransferError::Cancelled,
-        other => TransferError::RetriesExhausted {
-            attempts: 1,
-            message: other.to_string(),
-        },
+        other => TransferError::Sftp(other),
     }
 }
 
@@ -1564,6 +1561,17 @@ mod tests {
     fn sftp_cancelled_maps_to_transfer_cancelled() {
         let err = transfer_error_from_sftp(SftpError::Cancelled);
         assert!(matches!(err, TransferError::Cancelled));
+    }
+
+    #[test]
+    fn sftp_validation_errors_keep_their_variant() {
+        let err = transfer_error_from_sftp(SftpError::InvalidRemotePath {
+            path: "../bad".to_string(),
+        });
+        assert!(matches!(
+            err,
+            TransferError::Sftp(SftpError::InvalidRemotePath { ref path }) if path == "../bad"
+        ));
     }
 
     #[test]
