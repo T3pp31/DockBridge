@@ -9,18 +9,14 @@ import pathlib
 import re
 import unittest
 
+from workflow_steps import jobs, step
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 MACOS_TEST_ACTION = ROOT / ".github" / "actions" / "run-macos-tests" / "action.yml"
 MACOS_TEST_ACTION_REF = "./.github/actions/run-macos-tests"
 MACOS_DIAG_ACTION = ROOT / ".github" / "actions" / "upload-macos-test-diagnostics" / "action.yml"
 MACOS_DIAG_ACTION_REF = "./.github/actions/upload-macos-test-diagnostics"
-
-
-def jobs(text):
-    body = text[text.index("\njobs:\n") + len("\njobs:\n"):]
-    parts = re.split(r"(?m)^  ([A-Za-z0-9_-]+):\n", body)
-    return {parts[i]: parts[i + 1] for i in range(1, len(parts), 2)}
 
 
 def permissions(job_text):
@@ -45,15 +41,6 @@ def needs_line(job_text):
     if match is None:
         raise AssertionError("needs not found")
     return match.group(1)
-
-
-def step(job_text, name, indent="      "):
-    match = re.search(
-        rf"(?ms)^{indent}- name: {re.escape(name)}\n.*?(?=^{indent}- name: |\Z)", job_text
-    )
-    if match is None:
-        raise AssertionError(f"step {name!r} not found")
-    return match.group(0).rstrip()
 
 
 class ReleaseGatingTests(unittest.TestCase):
@@ -167,6 +154,7 @@ class ReleaseGatingTests(unittest.TestCase):
     def test_rust_validation_steps_match_ci(self):
         # Issue #1465: release.yml must not partially copy the Rust validation
         # suite. Compare the exact step definitions so drift fails offline CI.
+        self.assertNotIn("Test vendored SFTP crate and hardened CLI feature", self.release["test"])
         for step_name in (
             "Install Rust toolchain",
             "Verify quick Rust checks",

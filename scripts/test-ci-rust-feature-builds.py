@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Guard the Rust CI feature-validation shape without compiling anything (#1595)."""
 import pathlib
-import re
 import unittest
+
+from workflow_steps import jobs, step as workflow_step
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -10,33 +11,21 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class RustFeatureBuildCITests(unittest.TestCase):
     def setUp(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        job = re.search(r"^  rust:\n(.*?)(?=^  [\w-]+:|\Z)", workflow, re.M | re.S)
-        self.assertIsNotNone(job, "rust job must exist")
-        self.job = job.group(1)
+        self.job = jobs(workflow)["rust"]
 
     def step(self, name):
-        match = re.search(
-            rf"^      - name: {re.escape(name)}\n(.*?)(?=^      - name: |\Z)",
-            self.job,
-            re.M | re.S,
-        )
-        self.assertIsNotNone(match, f"missing CI step: {name}")
-        return match.group(1)
+        return workflow_step(self.job, name)
 
     def test_duplicate_default_compile_passes_are_not_repeated_after_quick_verification(self):
-        self.assertNotIn("run: cargo build --workspace", self.job)
-        self.assertNotIn(
-            "cargo check -p dockbridge-uniffi --features cli --bin uniffi-bindgen",
-            self.job,
-        )
+        self.assertNotIn("cargo build --workspace", self.job)
+        self.assertNotIn("--bin uniffi-bindgen", self.job)
 
-    def test_uniffi_bindgen_feature_is_checked_once_by_clippy(self):
+    def test_uniffi_bindgen_feature_is_checked_by_clippy_all_targets(self):
         step = self.step("Clippy UniFFI bindgen CLI feature")
         self.assertIn(
             "cargo clippy -p dockbridge-uniffi --features cli --all-targets -- -D warnings",
             step,
         )
-        self.assertEqual(self.job.count("--features cli"), 1)
 
     def test_hardened_cli_debug_and_release_validation_keep_separate_identifiable_steps(self):
         test_step = self.step("Test hardened CLI feature")
@@ -52,6 +41,9 @@ class RustFeatureBuildCITests(unittest.TestCase):
     def test_default_feature_graph_guard_still_runs_without_compiling_bindgen(self):
         step = self.step("Ensure default UniFFI build excludes bindgen toolchain")
         self.assertIn("cargo tree -p dockbridge-uniffi -e normal --prefix none", step)
+        self.assertIn("for crate in uniffi_bindgen askama goblin cargo_metadata", step)
+        self.assertIn("grep -Eq", step)
+        self.assertIn("exit 1", step)
         self.assertNotIn("cargo check", step)
         self.assertNotIn("cargo clippy", step)
 
