@@ -1715,6 +1715,80 @@ func testSaveKeepsExistingPasswordWhenPasswordNil() throws {
         XCTAssertFalse(viewModel.showNewProfileTrustConfirmation)
     }
 
+    func testAcceptingEndpointChangeKeepsPendingConnectBehindOtherWarningsAndResumes() async throws {
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(401),
+            initialDirectoryResult: .success("/home/user")
+        )
+        let localViewModel = try makeViewModelWithMockClient(mockClient)
+        let first = ConnectionProfile(name: "First", host: "first.example.com", username: "user")
+        let second = ConnectionProfile(name: "Second", host: "second.example.com", username: "user")
+        try store.saveProfiles([first, second])
+        try store.seedInitialTrust(for: [first, second])
+        let secondAccount = keychain.keychainAccount(for: second.id, kind: "profile")
+        try keychain.savePassword("second-password", account: secondAccount)
+
+        var tamperedFirst = first
+        tamperedFirst.host = "evil-first.example.com"
+        var tamperedSecond = second
+        tamperedSecond.host = "evil-second.example.com"
+        try store.saveProfiles([tamperedFirst, tamperedSecond], updateTrust: false)
+        localViewModel.load()
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+
+        localViewModel.requestConnect(profile: tamperedSecond)
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, second.id)
+        localViewModel.acceptEndpointChange()
+
+        XCTAssertEqual(localViewModel.pendingConnectProfile?.id, second.id)
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+        XCTAssertTrue(localViewModel.showEndpointChangeWarning)
+        XCTAssertEqual(mockClient.connectCallCount, 0)
+
+        localViewModel.acceptEndpointChange()
+        for _ in 0..<100 where mockClient.connectCallCount == 0 {
+            await Task.yield()
+        }
+
+        XCTAssertEqual(mockClient.connectCallCount, 1)
+        XCTAssertEqual(mockClient.connectProfiles.first?.host, tamperedSecond.host)
+        await localViewModel.disconnect()
+    }
+
+    func testRestoringUnrelatedEndpointKeepsPendingConnectAndResumesAfterQueue() async throws {
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(402),
+            initialDirectoryResult: .success("/home/user")
+        )
+        let localViewModel = try makeViewModelWithMockClient(mockClient)
+        let first = ConnectionProfile(name: "First", host: "first.example.com", username: "user")
+        let second = ConnectionProfile(name: "Second", host: "second.example.com", username: "user")
+        try store.saveProfiles([first, second])
+        try store.seedInitialTrust(for: [first, second])
+        let secondAccount = keychain.keychainAccount(for: second.id, kind: "profile")
+        try keychain.savePassword("second-password", account: secondAccount)
+
+        var tamperedFirst = first
+        tamperedFirst.host = "evil-first.example.com"
+        var tamperedSecond = second
+        tamperedSecond.host = "evil-second.example.com"
+        try store.saveProfiles([tamperedFirst, tamperedSecond], updateTrust: false)
+        localViewModel.load()
+        localViewModel.requestConnect(profile: tamperedSecond)
+        localViewModel.acceptEndpointChange()
+        XCTAssertEqual(localViewModel.pendingConnectProfile?.id, second.id)
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+
+        localViewModel.restoreTrustedEndpoint()
+        for _ in 0..<100 where mockClient.connectCallCount == 0 {
+            await Task.yield()
+        }
+
+        XCTAssertEqual(mockClient.connectCallCount, 1)
+        XCTAssertEqual(mockClient.connectProfiles.first?.host, tamperedSecond.host)
+        await localViewModel.disconnect()
+    }
+
     func testEndpointChangeFailureClearsPendingConnectStateSoProfileRemainsDeletable() throws {
         let profile = ConnectionProfile(name: "Endpoint", host: "good.example.com", username: "user")
         try store.saveProfiles([profile])

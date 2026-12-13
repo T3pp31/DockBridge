@@ -545,21 +545,10 @@ final class ConnectionListViewModel: ObservableObject {
 
             if pendingEndpointChanges.isEmpty {
                 showEndpointChangeWarning = false
+                restartPendingConnectAfterEndpointWarnings()
             } else {
-                // Do not leave a requestConnect-originated pending profile
-                // wedged behind another profile's load-time warning.
-                if pendingConnectProfile?.id == change.profileID {
-                    clearPendingConnectState()
-                }
                 presentNextEndpointChangeWarning()
                 return
-            }
-
-            if let profile = pendingConnectProfile {
-                pendingConnectProfile = nil
-                if !deletedProfileIDs.contains(profile.id) {
-                    requestConnect(profile: profile)
-                }
             }
         } catch {
             // SwiftUI already dismissed the alert when the button was tapped;
@@ -580,10 +569,16 @@ final class ConnectionListViewModel: ObservableObject {
             profiles = try store.restoreTrustedEndpoint(for: change)
             pendingEndpointChanges.removeAll { $0.id == change.id }
             pendingEndpointChange = nil
-            clearPendingConnectState()
+            let cancelsPendingConnect = pendingConnectProfile?.id == change.profileID
+            if cancelsPendingConnect {
+                clearPendingConnectState()
+            }
 
             if pendingEndpointChanges.isEmpty {
                 showEndpointChangeWarning = false
+                if !cancelsPendingConnect {
+                    restartPendingConnectAfterEndpointWarnings()
+                }
             } else {
                 presentNextEndpointChangeWarning()
             }
@@ -625,6 +620,14 @@ final class ConnectionListViewModel: ObservableObject {
     func declineNewProfileTrust() {
         pendingNewProfileTrustProfiles = []
         showNewProfileTrustConfirmation = false
+    }
+
+    private func restartPendingConnectAfterEndpointWarnings() {
+        guard let profile = pendingConnectProfile else { return }
+        pendingConnectProfile = nil
+        if !deletedProfileIDs.contains(profile.id) {
+            requestConnect(profile: profile)
+        }
     }
 
     private func presentNextEndpointChangeWarning() {
