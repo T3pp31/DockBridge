@@ -147,6 +147,7 @@ test_ids = [
   "remote_path_exists_reports_dangling_symlink_destination",
   "testConnectionRestoreReusesSavedRemoteListing",
   "testConnectionRestoreFallsBackWhenSavedRemotePathIsMissing",
+  "testRemoteFileTableCachePreservesFolderFirstOrderingAndSkipsUnrelatedChanges",
 ]
 
 [[feature]]
@@ -168,6 +169,7 @@ test_ids = [
   "testJumpToLocalBookmarkSchedulesSingleLocalReload",
   "testJumpToSecurityScopedLocalBookmarkSchedulesSingleLocalReload",
   "testConnectionRestoreSchedulesSingleLocalReload",
+  "testLocalFileTableCachePreservesFolderFirstOrderingAndSkipsUnrelatedChanges",
 ]
 
 [[feature]]

@@ -3,7 +3,6 @@
   "comments": [
     "\"eof.txt\" or \"session closed\"). Remove quoted paths before matching",
     "#306). Bound it like the other SFTP requests.",
-    "(KeyPathComparator cannot order `Bool`, so folder-first is applied",
     "(host, port) may trust the new key; the other hosts attached to",
     "(metadata is best-effort; scp/rsync expose the same caveat).",
     "(permissions, missing device node); surface the OS error so the",
@@ -69,7 +68,6 @@
     "Another writer recreated the item after the failed update. Preserve",
     "Any other SFTP error during a transfer/list is a transfer",
     "Any other error that surfaces after a cancel is reported as",
-    "Apply the column sort first, then stable-sort folders to the front",
     "Apply zero as well: mode 0000 is a valid and intentional mode.",
     "Arabic letter mark",
     "Atomic-save editors may briefly remove or rename the file.",
@@ -411,7 +409,6 @@
     "are already enforced declaratively by clap (conflicts_with_all).",
     "around every chunk to preserve the existing stalled-server behavior.",
     "as a brand-new fast transfer.",
-    "as a stable secondary pass).",
     "as defaults for other aliases.",
     "attempt so an interrupted download continues instead of",
     "attributes are fetched afresh, which is essential for polling.",

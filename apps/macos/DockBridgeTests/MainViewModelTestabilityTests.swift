@@ -725,6 +725,157 @@ final class MainViewModelTestabilityTests: XCTestCase {
         XCTAssertTrue(viewModel.remoteTableItems.first?.isParentDirectory == true)
     }
 
+
+    func testLocalFileTableCachePreservesFolderFirstOrderingAndSkipsUnrelatedChanges() async throws {
+        let directory = baseDirectory.appendingPathComponent("local-sort-cache", isDirectory: true)
+        let folder = directory.appendingPathComponent("afolder", isDirectory: true)
+        let secondFolder = directory.appendingPathComponent("bfolder", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: secondFolder, withIntermediateDirectories: true)
+        try "z".write(to: directory.appendingPathComponent("z.txt"), atomically: true, encoding: .utf8)
+        try "y".write(to: directory.appendingPathComponent("y.txt"), atomically: true, encoding: .utf8)
+        viewModel.localPath = directory
+
+        let loaded = expectation(description: "Local items loaded")
+        let subscription = viewModel.$localItems.dropFirst().sink { _ in loaded.fulfill() }
+        viewModel.reloadLocal()
+        await fulfillment(of: [loaded], timeout: 5)
+        subscription.cancel()
+
+        let forwardName = [KeyPathComparator(\LocalFileItem.name, order: .forward)]
+        let descendingName = [KeyPathComparator(\LocalFileItem.name, order: .reverse)]
+        XCTAssertEqual(
+            viewModel.sortedLocalItems(using: forwardName).map(\.name),
+            ["afolder", "bfolder", "y.txt", "z.txt"]
+        )
+        XCTAssertEqual(
+            viewModel.sortedLocalItems(using: descendingName).map(\.name),
+            ["bfolder", "afolder", "z.txt", "y.txt"]
+        )
+        let metricsBeforeUnrelatedChanges = viewModel.localFileTableCacheMetricsForTesting
+
+        viewModel.selectedLocalItemIDs = Set(viewModel.localItems.map(\.id))
+        viewModel.errorMessage = "unrelated state"
+        XCTAssertEqual(
+            viewModel.sortedLocalItems(using: descendingName).map(\.name),
+            ["bfolder", "afolder", "z.txt", "y.txt"]
+        )
+        let localMetricsAfterUnrelatedChanges = viewModel.localFileTableCacheMetricsForTesting
+        XCTAssertEqual(
+            localMetricsAfterUnrelatedChanges.filterComputations,
+            metricsBeforeUnrelatedChanges.filterComputations
+        )
+        XCTAssertEqual(
+            localMetricsAfterUnrelatedChanges.sortComputations,
+            metricsBeforeUnrelatedChanges.sortComputations
+        )
+
+        viewModel.localFilter = "folder"
+        XCTAssertEqual(
+            viewModel.sortedLocalItems(using: descendingName).map(\.name),
+            ["bfolder", "afolder"]
+        )
+        let localMetricsAfterFilterChange = viewModel.localFileTableCacheMetricsForTesting
+        XCTAssertTrue(
+            localMetricsAfterFilterChange.filterComputations > metricsBeforeUnrelatedChanges.filterComputations
+        )
+        XCTAssertTrue(
+            localMetricsAfterFilterChange.sortComputations > metricsBeforeUnrelatedChanges.sortComputations
+        )
+
+        viewModel.localFilter = ""
+        _ = viewModel.sortedLocalItems(using: descendingName)
+        let metricsBeforeItemsChange = viewModel.localFileTableCacheMetricsForTesting
+        try "x".write(to: directory.appendingPathComponent("x.txt"), atomically: true, encoding: .utf8)
+        let reloaded = expectation(description: "Updated local items loaded")
+        let reloadSubscription = viewModel.$localItems
+            .dropFirst()
+            .first(where: { $0.contains { $0.name == "x.txt" } })
+            .sink { _ in reloaded.fulfill() }
+        viewModel.reloadLocal()
+        await fulfillment(of: [reloaded], timeout: 5)
+        reloadSubscription.cancel()
+
+        XCTAssertEqual(
+            viewModel.sortedLocalItems(using: descendingName).map(\.name),
+            ["bfolder", "afolder", "z.txt", "y.txt", "x.txt"]
+        )
+        let metricsAfterItemsChange = viewModel.localFileTableCacheMetricsForTesting
+        XCTAssertTrue(
+            metricsAfterItemsChange.filterComputations > metricsBeforeItemsChange.filterComputations
+        )
+        XCTAssertTrue(
+            metricsAfterItemsChange.sortComputations > metricsBeforeItemsChange.sortComputations
+        )
+    }
+
+    func testRemoteFileTableCachePreservesFolderFirstOrderingAndSkipsUnrelatedChanges() async {
+        bridge.connectionStatus = .connected(endpoint: "user@example.com:22")
+        viewModel.remotePath = "/srv"
+        bridge.directoryListings["/srv"] = [
+            makeRemoteItem(name: "afolder", path: "/srv/afolder", isDirectory: true),
+            makeRemoteItem(name: "bfolder", path: "/srv/bfolder", isDirectory: true),
+            makeRemoteItem(name: "z.txt", path: "/srv/z.txt"),
+            makeRemoteItem(name: "y.txt", path: "/srv/y.txt")
+        ]
+
+        await viewModel.reloadRemote()
+
+        let descendingName = [KeyPathComparator(\RemoteFileRecord.name, order: .reverse)]
+        XCTAssertEqual(
+            viewModel.sortedRemoteItems(using: descendingName).map(\.name),
+            ["bfolder", "afolder", "z.txt", "y.txt"]
+        )
+        let metricsBeforeUnrelatedChanges = viewModel.remoteFileTableCacheMetricsForTesting
+
+        viewModel.selectedRemoteItemIDs = Set(viewModel.remoteItems.map(\.id))
+        viewModel.errorMessage = "unrelated state"
+        XCTAssertEqual(
+            viewModel.sortedRemoteItems(using: descendingName).map(\.name),
+            ["bfolder", "afolder", "z.txt", "y.txt"]
+        )
+        let remoteMetricsAfterUnrelatedChanges = viewModel.remoteFileTableCacheMetricsForTesting
+        XCTAssertEqual(
+            remoteMetricsAfterUnrelatedChanges.filterComputations,
+            metricsBeforeUnrelatedChanges.filterComputations
+        )
+        XCTAssertEqual(
+            remoteMetricsAfterUnrelatedChanges.sortComputations,
+            metricsBeforeUnrelatedChanges.sortComputations
+        )
+
+        viewModel.remoteFilter = "folder"
+        XCTAssertEqual(
+            viewModel.sortedRemoteItems(using: descendingName).map(\.name),
+            ["bfolder", "afolder"]
+        )
+        let remoteMetricsAfterFilterChange = viewModel.remoteFileTableCacheMetricsForTesting
+        XCTAssertTrue(
+            remoteMetricsAfterFilterChange.filterComputations > metricsBeforeUnrelatedChanges.filterComputations
+        )
+        XCTAssertTrue(
+            remoteMetricsAfterFilterChange.sortComputations > metricsBeforeUnrelatedChanges.sortComputations
+        )
+
+        viewModel.remoteFilter = ""
+        _ = viewModel.sortedRemoteItems(using: descendingName)
+        let metricsBeforeItemsChange = viewModel.remoteFileTableCacheMetricsForTesting
+        bridge.directoryListings["/srv"]?.append(makeRemoteItem(name: "x.txt", path: "/srv/x.txt"))
+        await viewModel.reloadRemote()
+
+        XCTAssertEqual(
+            viewModel.sortedRemoteItems(using: descendingName).map(\.name),
+            ["bfolder", "afolder", "z.txt", "y.txt", "x.txt"]
+        )
+        let metricsAfterItemsChange = viewModel.remoteFileTableCacheMetricsForTesting
+        XCTAssertTrue(
+            metricsAfterItemsChange.filterComputations > metricsBeforeItemsChange.filterComputations
+        )
+        XCTAssertTrue(
+            metricsAfterItemsChange.sortComputations > metricsBeforeItemsChange.sortComputations
+        )
+    }
+
     // MARK: - Hidden files
 
     func testReloadRemoteHidesDotFilesWhenSettingIsOff() async {
