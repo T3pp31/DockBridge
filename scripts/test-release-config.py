@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Test release metadata and workflow consumers offline, without build tools."""
+import hashlib
 import os
 import pathlib
 import re
@@ -56,6 +57,8 @@ class ReleaseConfigTests(unittest.TestCase):
         self.other_cwd.mkdir()
         self.script = self.root / "scripts" / "release-config.sh"
         shutil.copyfile(ROOT / "scripts" / "release-config.sh", self.script)
+        self.install_xcodegen = self.root / "scripts" / "install-xcodegen.sh"
+        shutil.copyfile(ROOT / "scripts" / "install-xcodegen.sh", self.install_xcodegen)
         self.config = self.root / "config" / "release.toml"
         self.config.write_text(CONFIG)
         (self.root / "Cargo.toml").write_text('[workspace.package]\nversion = "1.2.3"\n')
@@ -297,28 +300,121 @@ class ReleaseConfigTests(unittest.TestCase):
                 self.assert_failure(result)
                 self.assertEqual(self.output.read_text(), "")
 
-    def test_xcodegen_validation_still_precedes_download(self):
-        # Stop unconditionally at curl; these tests never download or install tools.
-        self.env.update(RUNNER_TEMP=str(self.root), GITHUB_PATH=str(self.output))
-        preamble = 'curl() { echo download > "$GITHUB_OUTPUT"; return 99; }\n'
+    def write_command_stub(self, name, body):
+        bin_dir = self.root / "stub-bin"
+        bin_dir.mkdir(exist_ok=True)
+        path = bin_dir / name
+        path.write_text("#!/usr/bin/env bash\n" + body)
+        path.chmod(0o755)
+        self.env["PATH"] = f"{bin_dir}:{self.env['PATH']}"
+
+    def run_install_xcodegen(self):
+        return subprocess.run(
+            ["bash", str(self.install_xcodegen)], cwd=self.root, env=self.env,
+            capture_output=True, text=True, timeout=5,
+        )
+
+    def prepare_xcodegen_install(self):
+        runner_temp = self.root / "runner-temp"
+        runner_temp.mkdir(exist_ok=True)
+        self.env.update(RUNNER_TEMP=str(runner_temp), GITHUB_PATH=str(self.output))
+
+    def test_workflows_delegate_xcodegen_install_to_shared_script(self):
         for workflow in ("ci.yml", "release.yml"):
-            self.output.write_text("")
-            self.config.write_text(CONFIG)
-            with self.subTest(workflow=workflow, case="valid"):
-                result = self.run_step(workflow, "Install pinned XcodeGen", preamble=preamble)
-                self.assertEqual(result.returncode, 99, result.stdout + result.stderr)
-                self.assertEqual(self.output.read_text(), "download\n")
-            for key in ("xcodegen_version", "xcodegen_sha256"):
-                with self.subTest(workflow=workflow, key=key):
-                    self.output.write_text("")
-                    self.config.write_text(re.sub(
-                        rf'^{key} = .*$', f'{key} = "invalid"', CONFIG, flags=re.MULTILINE))
-                    result = self.run_step(
-                        workflow, "Install pinned XcodeGen",
-                        preamble='curl() { echo unexpected > "$GITHUB_OUTPUT"; return 99; }\n')
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(f"Invalid {key}", result.stdout)
-                    self.assertEqual(self.output.read_text(), "")
+            with self.subTest(workflow=workflow):
+                text = (ROOT / ".github" / "workflows" / workflow).read_text()
+                self.assertIn(
+                    "      - name: Install pinned XcodeGen\n"
+                    "        run: bash scripts/install-xcodegen.sh\n",
+                    text,
+                )
+                self.assertNotIn("yonaskolb/XcodeGen", text)
+
+    def test_xcodegen_validation_still_precedes_download(self):
+        self.prepare_xcodegen_install()
+        self.write_command_stub("curl", 'echo download > "$GITHUB_PATH"\nexit 99\n')
+        self.config.write_text(CONFIG)
+        result = self.run_install_xcodegen()
+        self.assertEqual(result.returncode, 99, result.stdout + result.stderr)
+        self.assertEqual(self.output.read_text(), "download\n")
+
+        self.write_command_stub("curl", 'echo unexpected > "$GITHUB_PATH"\nexit 99\n')
+        for key in ("xcodegen_version", "xcodegen_sha256"):
+            with self.subTest(key=key):
+                self.output.write_text("")
+                self.config.write_text(re.sub(
+                    rf'^{key} = .*$', f'{key} = "invalid"', CONFIG, flags=re.MULTILINE))
+                result = self.run_install_xcodegen()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"Invalid {key}", result.stdout)
+                self.assertEqual(self.output.read_text(), "")
+
+    def test_xcodegen_checksum_failure_stops_before_unzip(self):
+        self.prepare_xcodegen_install()
+        self.config.write_text(CONFIG)
+        self.write_command_stub("curl", r'''output=""
+while [[ $# -gt 0 ]]; do
+  if [[ "$1" == "--output" ]]; then
+    shift
+    output="$1"
+  fi
+  shift
+done
+printf 'not the pinned archive' > "$output"
+''')
+        self.write_command_stub("unzip", 'echo called > unzip-called\n')
+        result = self.run_install_xcodegen()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("FAILED", result.stdout + result.stderr)
+        self.assertFalse((self.root / "unzip-called").exists())
+        self.assertEqual(self.output.read_text(), "")
+
+    def test_xcodegen_install_success_adds_executable_to_path(self):
+        self.prepare_xcodegen_install()
+        payload = b"pinned archive"
+        checksum = hashlib.sha256(payload).hexdigest()
+        self.config.write_text(CONFIG.replace("a" * 64, checksum))
+        self.write_command_stub("curl", r'''output=""
+while [[ $# -gt 0 ]]; do
+  if [[ "$1" == "--output" ]]; then
+    shift
+    output="$1"
+  fi
+  shift
+done
+printf 'pinned archive' > "$output"
+''')
+        self.write_command_stub("unzip", r'''mkdir -p "$RUNNER_TEMP/xcodegen/bin"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$RUNNER_TEMP/xcodegen/bin/xcodegen"
+chmod +x "$RUNNER_TEMP/xcodegen/bin/xcodegen"
+''')
+        result = self.run_install_xcodegen()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            self.output.read_text(),
+            f"{self.env['RUNNER_TEMP']}/xcodegen/bin\n",
+        )
+
+    def test_xcodegen_missing_executable_stops_before_path_update(self):
+        self.prepare_xcodegen_install()
+        payload = b"pinned archive"
+        checksum = hashlib.sha256(payload).hexdigest()
+        self.config.write_text(CONFIG.replace("a" * 64, checksum))
+        self.write_command_stub("curl", r'''output=""
+while [[ $# -gt 0 ]]; do
+  if [[ "$1" == "--output" ]]; then
+    shift
+    output="$1"
+  fi
+  shift
+done
+printf 'pinned archive' > "$output"
+''')
+        self.write_command_stub("unzip", ":\n")
+        result = self.run_install_xcodegen()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("does not contain executable xcodegen", result.stdout)
+        self.assertEqual(self.output.read_text(), "")
 
     def test_cargo_deny_validation_and_checksum_precede_install(self):
         self.env.update(RUNNER_TEMP=str(self.root), GITHUB_OUTPUT=str(self.output))
@@ -409,6 +505,11 @@ unzip() { echo called > unzip-called; }
             self.assertNotRegex(text, r"awk[^\n]*config/release\.toml")
             self.assertNotRegex(text, r"awk[^\n]*Cargo\.toml")
             self.assertNotRegex(text, r"//\\\{(?:app_name|version)\\\}/")
+        xcodegen_script = (ROOT / "scripts" / "install-xcodegen.sh").read_text()
+        xcodegen_keys = set(re.findall(
+            r"bash scripts/release-config\.sh ([a-z_][a-z0-9_]*)", xcodegen_script))
+        self.assertEqual(xcodegen_keys, {"xcodegen_version", "xcodegen_sha256"})
+        used_keys.update(xcodegen_keys)
         self.assertEqual(used_keys, set(KEYS))
 
     def test_scripts_use_shared_reader_without_adhoc_awk(self):
