@@ -71,7 +71,7 @@ pub(crate) fn quick(dry_run: bool) -> Result<(), String> {
     verify_quick_with_runner(|step| match step {
         QuickStep::Command { program, args, .. } => run(program, args.iter().copied()),
         QuickStep::FeatureMapCheck => feature_map::execute(true, None),
-        QuickStep::FeatureHygieneCheck => fixture_feature_hygiene(),
+        QuickStep::FeatureHygieneCheck => dependency_feature_hygiene(),
     })
 }
 
@@ -88,7 +88,7 @@ fn run(program: &str, args: impl IntoIterator<Item = &'static str>) -> Result<()
     run_with_echo(program, args, true)
 }
 
-pub(crate) fn fixture_feature_hygiene() -> Result<(), String> {
+pub(crate) fn dependency_feature_hygiene() -> Result<(), String> {
     for package in ["dockbridge-cli", "dockbridge-uniffi"] {
         let output = Command::new("cargo")
             .args(["tree", "-p", package, "-e", "normal,features", "--locked"])
@@ -101,9 +101,21 @@ pub(crate) fn fixture_feature_hygiene() -> Result<(), String> {
             ));
         }
         let graph = String::from_utf8_lossy(&output.stdout);
-        if graph.contains("dockbridge-core feature \"test-support\"") {
+        validate_dependency_feature_graph(package, &graph)?;
+    }
+    Ok(())
+}
+
+fn validate_dependency_feature_graph(package: &str, graph: &str) -> Result<(), String> {
+    if graph.contains("dockbridge-core feature \"test-support\"") {
+        return Err(format!(
+            "{package} default dependency graph enables dockbridge-core/test-support; keep the SFTP fixture behind the explicit feature"
+        ));
+    }
+    for feature in ["full", "process", "signal", "io-std", "parking_lot"] {
+        if graph.contains(&format!("tokio feature \"{feature}\"")) {
             return Err(format!(
-                "{package} default dependency graph enables dockbridge-core/test-support; keep the SFTP fixture behind the explicit feature"
+                "{package} default dependency graph enables tokio/{feature}; declare only the tokio features used by each crate"
             ));
         }
     }
@@ -180,5 +192,34 @@ mod tests {
         .unwrap_err();
         assert_eq!(error, "failed");
         assert_eq!(visited.len(), 2, "{visited:?}");
+    }
+
+    #[test]
+    fn dependency_feature_graph_rejects_unneeded_tokio_surface() {
+        for feature in ["full", "process", "signal", "io-std", "parking_lot"] {
+            let graph = format!("tokio feature \"{feature}\"");
+            let error = validate_dependency_feature_graph("dockbridge-cli", &graph).unwrap_err();
+            assert!(
+                error.contains(&format!("tokio/{feature}")),
+                "unexpected error: {error}"
+            );
+        }
+
+        assert!(validate_dependency_feature_graph(
+            "dockbridge-cli",
+            "tokio feature \"rt-multi-thread\""
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn dependency_feature_graph_rejects_default_fixture_support() {
+        let error = validate_dependency_feature_graph(
+            "dockbridge-cli",
+            "dockbridge-core feature \"test-support\"",
+        )
+        .unwrap_err();
+
+        assert!(error.contains("dockbridge-core/test-support"));
     }
 }
