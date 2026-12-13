@@ -435,6 +435,8 @@ final class MainViewModel: ObservableObject {
         }
     }
 
+    var localReloadGenerationForTesting: Int { localLoadGeneration }
+
     func reloadLocal() {
         cachedDisplayedLocalItems = nil
         let directory = localPath
@@ -526,8 +528,7 @@ final class MainViewModel: ObservableObject {
         }
 
         do {
-            var restoredRemoteItems: [RemoteFileRecord]?
-            var restoredRemotePath: String?
+            var restoredRemoteListing: (path: String, items: [RemoteFileRecord])?
             try await prepareRemoteWorkingDirectory(connectionGeneration: generation)
             guard generation == connectionGeneration, bridge.isConnected else { return }
             if let profileID = lastConnectedProfileID ?? bridge.connectedProfileID,
@@ -540,14 +541,10 @@ final class MainViewModel: ObservableObject {
                     guard generation == connectionGeneration, bridge.isConnected else { return }
                     applyRemotePath(savedRemotePath, recordHistory: false)
                     remoteHistory.reset(to: savedRemotePath)
-                    restoredRemoteItems = items
-                    restoredRemotePath = savedRemotePath
+                    restoredRemoteListing = (path: savedRemotePath, items: items)
                 }
             }
-            await reloadRemote(
-                prefetchedItems: restoredRemoteItems,
-                prefetchedPath: restoredRemotePath
-            )
+            await reloadRemote(prefetched: restoredRemoteListing)
             guard generation == connectionGeneration, bridge.isConnected else { return }
             if let profileID = lastConnectedProfileID ?? bridge.connectedProfileID,
                let profile = connectionList.profiles.first(where: { $0.id == profileID }) {
@@ -707,8 +704,7 @@ final class MainViewModel: ObservableObject {
     }
 
     func reloadRemote(
-        prefetchedItems: [RemoteFileRecord]? = nil,
-        prefetchedPath: String? = nil
+        prefetched: (path: String, items: [RemoteFileRecord])? = nil
     ) async {
         cachedDisplayedRemoteItems = nil
         guard bridge.isConnected else {
@@ -724,8 +720,8 @@ final class MainViewModel: ObservableObject {
 
         do {
             let items: [RemoteFileRecord]
-            if let prefetchedItems, prefetchedPath == path {
-                items = prefetchedItems
+            if let prefetched, prefetched.path == path {
+                items = prefetched.items
             } else {
                 items = try await bridge.listDirectory(path: path)
             }

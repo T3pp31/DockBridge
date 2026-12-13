@@ -151,6 +151,8 @@ test_ids = [
   "testCommitLocalRenameRenamesItemAndUpdatesSelection",
   "testLocalFileTableRowsRespectFilter",
   "testJumpToLocalBookmarkSchedulesSingleLocalReload",
+  "testJumpToSecurityScopedLocalBookmarkSchedulesSingleLocalReload",
+  "testConnectionRestoreSchedulesSingleLocalReload",
 ]
 
 [[feature]]

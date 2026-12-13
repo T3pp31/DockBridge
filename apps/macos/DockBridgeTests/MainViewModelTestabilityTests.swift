@@ -121,34 +121,34 @@ final class MainViewModelTestabilityTests: XCTestCase {
     private final class LocalListingProbe: @unchecked Sendable {
         private let lock = NSLock()
         private var entries = 0
-        private let firstEntryRelease = DispatchSemaphore(value: 0)
 
         var entryCount: Int {
             lock.withLock { entries }
         }
 
-        func enter() -> Int {
+        func enter() {
             lock.withLock {
                 entries += 1
-                return entries
             }
         }
+    }
 
-        func blockFirstEntry() {
-            _ = firstEntryRelease.wait(timeout: .now() + 2)
-        }
-
-        func releaseFirstEntry() {
-            firstEntryRelease.signal()
-        }
-
-        func waitForFirstEntry() async -> Bool {
-            for _ in 0..<100 {
-                if entryCount > 0 { return true }
-                await Task.yield()
+    private func makeLocalListingProbeViewModel(probe: LocalListingProbe) -> MainViewModel {
+        MainViewModel(
+            settings: settings,
+            bookmarkService: bookmarkService,
+            pathBookmarkStore: pathBookmarkStore,
+            bridge: bridge,
+            connectionList: connectionList,
+            transferQueue: transferQueue,
+            localItemsLoader: { directory, includesHiddenFiles in
+                probe.enter()
+                return try LocalFileItem.list(
+                    directory: directory,
+                    showHiddenFiles: includesHiddenFiles
+                )
             }
-            return false
-        }
+        )
     }
 
     // MARK: - Remote delete confirmation
@@ -805,43 +805,61 @@ final class MainViewModelTestabilityTests: XCTestCase {
             encoding: .utf8
         )
         let probe = LocalListingProbe()
-        let localViewModel = MainViewModel(
-            settings: settings,
-            bookmarkService: bookmarkService,
-            pathBookmarkStore: pathBookmarkStore,
-            bridge: bridge,
-            connectionList: connectionList,
-            transferQueue: transferQueue,
-            localItemsLoader: { directory, includesHiddenFiles in
-                if probe.enter() == 1 {
-                    probe.blockFirstEntry()
-                }
-                return try LocalFileItem.list(
-                    directory: directory,
-                    showHiddenFiles: includesHiddenFiles
-                )
-            }
-        )
+        let localViewModel = makeLocalListingProbeViewModel(probe: probe)
         let bookmark = PathBookmark(
             name: "Target",
             path: targetDirectory.path,
             pane: .local,
             securityScopedBookmark: nil
         )
+        let generationBeforeJump = localViewModel.localReloadGenerationForTesting
+        let loaded = expectation(description: "Local bookmark items loaded")
+        let subscription = localViewModel.$localItems
+            .dropFirst()
+            .first(where: { !$0.isEmpty })
+            .sink { _ in loaded.fulfill() }
 
         localViewModel.jumpToBookmark(bookmark)
 
-        let firstEntryStarted = await probe.waitForFirstEntry()
-        XCTAssertTrue(firstEntryStarted)
-        for _ in 0..<20 where probe.entryCount < 2 {
-            await Task.yield()
-        }
+        XCTAssertEqual(localViewModel.localReloadGenerationForTesting, generationBeforeJump + 1)
+        await fulfillment(of: [loaded], timeout: 2)
+        subscription.cancel()
         XCTAssertEqual(probe.entryCount, 1)
-        probe.releaseFirstEntry()
-        for _ in 0..<20 where localViewModel.localItems.isEmpty {
-            await Task.yield()
-        }
         XCTAssertEqual(localViewModel.localItems.map(\.name), ["file.txt"])
+    }
+
+    func testJumpToSecurityScopedLocalBookmarkSchedulesSingleLocalReload() async throws {
+        let targetDirectory = baseDirectory.appendingPathComponent("scoped-target", isDirectory: true)
+        try FileManager.default.createDirectory(at: targetDirectory, withIntermediateDirectories: true)
+        try "contents".write(
+            to: targetDirectory.appendingPathComponent("scoped-file.txt"),
+            atomically: true,
+            encoding: .utf8
+        )
+        let probe = LocalListingProbe()
+        let localViewModel = makeLocalListingProbeViewModel(probe: probe)
+        defer { localViewModel.onDisappear() }
+        let scopedData = try bookmarkService.createBookmark(for: targetDirectory)
+        let bookmark = PathBookmark(
+            name: "Scoped Target",
+            path: targetDirectory.path,
+            pane: .local,
+            securityScopedBookmark: scopedData
+        )
+        let generationBeforeJump = localViewModel.localReloadGenerationForTesting
+        let loaded = expectation(description: "Security-scoped bookmark items loaded")
+        let subscription = localViewModel.$localItems
+            .dropFirst()
+            .first(where: { !$0.isEmpty })
+            .sink { _ in loaded.fulfill() }
+
+        localViewModel.jumpToBookmark(bookmark)
+
+        XCTAssertEqual(localViewModel.localReloadGenerationForTesting, generationBeforeJump + 1)
+        await fulfillment(of: [loaded], timeout: 2)
+        subscription.cancel()
+        XCTAssertEqual(probe.entryCount, 1)
+        XCTAssertEqual(localViewModel.localItems.map(\.name), ["scoped-file.txt"])
     }
 
     func testCommitLocalRenameRenamesItemAndUpdatesSelection() async throws {
@@ -1633,6 +1651,40 @@ final class MainViewModelTestabilityTests: XCTestCase {
 
         XCTAssertEqual(viewModel.remotePath, "/")
         XCTAssertEqual(bridge.listedDirectories, ["/srv/missing", "/"])
+    }
+
+    func testConnectionRestoreSchedulesSingleLocalReload() async throws {
+        let targetDirectory = baseDirectory.appendingPathComponent("restored-local", isDirectory: true)
+        try FileManager.default.createDirectory(at: targetDirectory, withIntermediateDirectories: true)
+        try "contents".write(
+            to: targetDirectory.appendingPathComponent("restored.txt"),
+            atomically: true,
+            encoding: .utf8
+        )
+        var profile = makeProfile(name: "Connected")
+        profile.initialLocalPath = targetDirectory.path
+        try store.saveProfiles([profile])
+        connectionList.load()
+        bridge.connectionStatus = .connected(endpoint: profile.endpointLabel)
+        bridge.connectedProfileID = profile.id
+        bridge.initialRemoteDirectory = "/"
+        bridge.directoryListings["/"] = []
+        let probe = LocalListingProbe()
+        let localViewModel = makeLocalListingProbeViewModel(probe: probe)
+        let generationBeforeConnect = localViewModel.localReloadGenerationForTesting
+        let loaded = expectation(description: "Restored local items loaded")
+        let subscription = localViewModel.$localItems
+            .dropFirst()
+            .first(where: { !$0.isEmpty })
+            .sink { _ in loaded.fulfill() }
+
+        await localViewModel.onConnectionChanged(isConnected: true)
+
+        XCTAssertEqual(localViewModel.localReloadGenerationForTesting, generationBeforeConnect + 1)
+        await fulfillment(of: [loaded], timeout: 2)
+        subscription.cancel()
+        XCTAssertEqual(probe.entryCount, 1)
+        XCTAssertEqual(localViewModel.localItems.map(\.name), ["restored.txt"])
     }
 
     // MARK: - Path saving on disconnect
