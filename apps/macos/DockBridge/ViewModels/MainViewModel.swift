@@ -3,6 +3,70 @@ import Combine
 import Foundation
 import os
 
+private struct FilteredFileItemsCache<Item> {
+    private var inputVersion: Int?
+    private var filter = ""
+    private var cachedItems: [Item]?
+    private(set) var computationCount = 0
+
+    mutating func items(
+        inputVersion: Int,
+        source: [Item],
+        filter: String,
+        name: (Item) -> String
+    ) -> [Item] {
+        if self.inputVersion == inputVersion, self.filter == filter, let cachedItems {
+            return cachedItems
+        }
+        computationCount += 1
+        let output: [Item]
+        if filter.isEmpty {
+            output = source
+        } else {
+            output = source.filter { item in
+                name(item).localizedCaseInsensitiveContains(filter)
+            }
+        }
+        self.inputVersion = inputVersion
+        self.filter = filter
+        cachedItems = output
+        return output
+    }
+}
+
+private struct FolderFirstSortedItemsCache<Item> {
+    private var inputVersion: Int?
+    private var sortOrder: [KeyPathComparator<Item>] = []
+    private var cachedItems: [Item]?
+    private(set) var computationCount = 0
+
+    mutating func items(
+        inputVersion: Int,
+        source: [Item],
+        sortOrder: [KeyPathComparator<Item>],
+        isDirectory: (Item) -> Bool
+    ) -> [Item] {
+        if self.inputVersion == inputVersion, self.sortOrder == sortOrder, let cachedItems {
+            return cachedItems
+        }
+        computationCount += 1
+        var directories: [Item] = []
+        var files: [Item] = []
+        for item in source.sorted(using: sortOrder) {
+            if isDirectory(item) {
+                directories.append(item)
+            } else {
+                files.append(item)
+            }
+        }
+        let output = directories + files
+        self.inputVersion = inputVersion
+        self.sortOrder = sortOrder
+        cachedItems = output
+        return output
+    }
+}
+
 @MainActor
 final class MainViewModel: ObservableObject {
     private static let remoteOpenTempFolderName = "DockBridge-open"
@@ -21,6 +85,7 @@ final class MainViewModel: ObservableObject {
     @Published private(set) var localItems: [LocalFileItem] = [] {
         didSet {
             cachedDisplayedLocalItems = nil
+            localFileItemsVersion &+= 1
         }
     }
     @Published var remotePath = "/" {
@@ -33,6 +98,7 @@ final class MainViewModel: ObservableObject {
     @Published private(set) var remoteItems: [RemoteFileRecord] = [] {
         didSet {
             cachedDisplayedRemoteItems = nil
+            remoteFileItemsVersion &+= 1
         }
     }
     @Published private(set) var showHiddenFiles: Bool
@@ -40,6 +106,7 @@ final class MainViewModel: ObservableObject {
         didSet {
             if oldValue != localFilter {
                 cachedDisplayedLocalItems = nil
+                localFileItemsVersion &+= 1
             }
         }
     }
@@ -47,11 +114,18 @@ final class MainViewModel: ObservableObject {
         didSet {
             if oldValue != remoteFilter {
                 cachedDisplayedRemoteItems = nil
+                remoteFileItemsVersion &+= 1
             }
         }
     }
     private var cachedDisplayedLocalItems: FileDropValidation.DisplayedLocalItems?
     private var cachedDisplayedRemoteItems: FileDropValidation.DisplayedRemoteItems?
+    private var localFileItemsVersion = 0
+    private var remoteFileItemsVersion = 0
+    private var localFilteredItemsCache = FilteredFileItemsCache<LocalFileItem>()
+    private var remoteFilteredItemsCache = FilteredFileItemsCache<RemoteFileRecord>()
+    private var localSortedItemsCache = FolderFirstSortedItemsCache<LocalFileItem>()
+    private var remoteSortedItemsCache = FolderFirstSortedItemsCache<RemoteFileRecord>()
     var localDropPathNormalizer: ((URL) -> String)? {
         didSet {
             cachedDisplayedLocalItems = nil
@@ -826,10 +900,25 @@ final class MainViewModel: ObservableObject {
     }
 
     var filteredLocalItems: [LocalFileItem] {
-        guard !localFilter.isEmpty else { return localItems }
-        return localItems.filter { item in
-            item.name.localizedCaseInsensitiveContains(localFilter)
-        }
+        localFilteredItemsCache.items(
+            inputVersion: localFileItemsVersion,
+            source: localItems,
+            filter: localFilter,
+            name: { $0.name }
+        )
+    }
+
+    func sortedLocalItems(using sortOrder: [KeyPathComparator<LocalFileItem>]) -> [LocalFileItem] {
+        localSortedItemsCache.items(
+            inputVersion: localFileItemsVersion,
+            source: filteredLocalItems,
+            sortOrder: sortOrder,
+            isDirectory: { $0.isDirectory }
+        )
+    }
+
+    var localFileTableCacheMetricsForTesting: (filterComputations: Int, sortComputations: Int) {
+        (localFilteredItemsCache.computationCount, localSortedItemsCache.computationCount)
     }
 
     var localTableItems: [LocalFileItem] {
@@ -841,10 +930,25 @@ final class MainViewModel: ObservableObject {
     }
 
     var filteredRemoteItems: [RemoteFileRecord] {
-        guard !remoteFilter.isEmpty else { return remoteItems }
-        return remoteItems.filter { item in
-            item.name.localizedCaseInsensitiveContains(remoteFilter)
-        }
+        remoteFilteredItemsCache.items(
+            inputVersion: remoteFileItemsVersion,
+            source: remoteItems,
+            filter: remoteFilter,
+            name: { $0.name }
+        )
+    }
+
+    func sortedRemoteItems(using sortOrder: [KeyPathComparator<RemoteFileRecord>]) -> [RemoteFileRecord] {
+        remoteSortedItemsCache.items(
+            inputVersion: remoteFileItemsVersion,
+            source: filteredRemoteItems,
+            sortOrder: sortOrder,
+            isDirectory: { $0.isDirectory }
+        )
+    }
+
+    var remoteFileTableCacheMetricsForTesting: (filterComputations: Int, sortComputations: Int) {
+        (remoteFilteredItemsCache.computationCount, remoteSortedItemsCache.computationCount)
     }
 
     var remoteTableItems: [RemoteFileRecord] {

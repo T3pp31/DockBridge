@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - ディレクトリ転送時のツリー走査を1回に統合し、空ディレクトリ再現用の一覧取得とファイル一覧取得の重複を削減 (#1582)。
+- ローカル・リモートのファイルテーブルでフィルタとソート結果を再利用し、選択や無関係な状態変更時の再計算を削減 (#1589)。
 
 ### Fixed
 
