@@ -121,8 +121,8 @@ final class AppSettingsServiceRobustnessTests: XCTestCase {
         // When: loadConfig is called
         let config = service.loadConfig()
 
-        // Then: it does not crash and clamps to a sane positive value
-        XCTAssertGreaterThanOrEqual(config.connectionTimeoutSecs, 1)
+        // Then: it does not crash and clamps to the positive lower bound
+        XCTAssertEqual(config.connectionTimeoutSecs, 1)
     }
 
     func testLoadConfigClampsRetryCountAtLowerNormalAndUpperBoundaries() {
