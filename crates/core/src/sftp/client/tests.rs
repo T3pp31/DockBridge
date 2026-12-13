@@ -2796,10 +2796,12 @@ async fn upload_entries_stops_new_files_after_first_failure_and_cleans_inflight_
     let local_dir = tempfile::tempdir().unwrap();
     let tree = local_dir.path().join("tree");
     tokio::fs::create_dir(&tree).await.unwrap();
+    // INVARIANT: Every admitted transfer must require multiple WRITEs. Otherwise the
+    // successful small file can finish before the one-shot failure is observed,
+    // legitimately admitting the third file before the first error exists.
+    let payload = vec![0x55; DEFAULT_TRANSFER_CHUNK_SIZE_BYTES + 1];
     for name in ["first.txt", "second.txt", "third.txt"] {
-        tokio::fs::write(tree.join(name), name.as_bytes())
-            .await
-            .unwrap();
+        tokio::fs::write(tree.join(name), &payload).await.unwrap();
     }
     server
         .failures
@@ -2832,9 +2834,12 @@ async fn upload_entries_stops_new_files_after_first_failure_and_cleans_inflight_
 #[tokio::test]
 async fn download_entries_stops_new_files_after_first_failure_and_cleans_inflight_partials() {
     let server = TestSftpServer::start().await;
+    // INVARIANT: Multiple READs per file keep the non-failing admitted transfer from
+    // finishing before the one-shot failure is observed (see upload above).
+    let payload = vec![0x55; DEFAULT_TRANSFER_CHUNK_SIZE_BYTES + 1];
     for name in ["first.txt", "second.txt", "third.txt"] {
         server
-            .write_remote_file(&format!("/download/tree/{name}"), name.as_bytes())
+            .write_remote_file(&format!("/download/tree/{name}"), &payload)
             .await;
     }
     let session = server.connect_session().await;
