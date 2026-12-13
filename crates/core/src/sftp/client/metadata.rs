@@ -61,6 +61,21 @@ impl<'a> SftpClient<'a> {
         }
     }
 
+    /// Reports whether a remote directory entry exists, including a dangling
+    /// symlink. Uses LSTAT semantics because rename overwrite protection cares
+    /// about the destination name itself rather than its symlink target.
+    pub async fn remote_path_exists(&self, path: &str) -> Result<bool, SftpError> {
+        let path = normalize_remote_path(path)?;
+        match self.sftp().symlink_metadata(&path).await {
+            Ok(_) => Ok(true),
+            Err(err) if is_remote_no_such_file_error(&err) => Ok(false),
+            Err(err) => Err(SftpError::StatFailed {
+                path: path.clone(),
+                message: err.to_string(),
+            }),
+        }
+    }
+
     /// Lists entries in a remote directory.
     ///
     /// One listing is bounded at 100,000 raw entries and 16 MiB of retained

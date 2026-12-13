@@ -109,7 +109,7 @@ final class ProfileTrustStoreTests: XCTestCase {
         XCTAssertEqual(backend.protectedKey, key)
     }
 
-    func testProtectedKeyReloadDoesNotRepeatLegacyLookupAfterAbsenceConfirmed() throws {
+    func testProtectedKeyReloadCachesKeyAndSkipsRepeatedKeychainReads() throws {
         let backend = InMemoryProfileTrustKeychain()
         let key = Data(repeating: 42, count: 32)
         backend.protectedKey = key
@@ -119,11 +119,11 @@ final class ProfileTrustStoreTests: XCTestCase {
             XCTAssertEqual(try store.loadOrCreateKey().withUnsafeBytes { Data($0) }, key)
         }
 
-        XCTAssertEqual(backend.protectedReadCount, 3)
+        XCTAssertEqual(backend.protectedReadCount, 1)
         XCTAssertEqual(backend.legacyReadCount, 1)
     }
 
-    func testProtectedKeyReloadDoesNotRepeatLegacyLookupAfterCleanup() throws {
+    func testProtectedKeyReloadCachesKeyAndSkipsLegacyLookupAfterCleanup() throws {
         let backend = InMemoryProfileTrustKeychain()
         let key = Data(repeating: 42, count: 32)
         backend.protectedKey = key
@@ -135,7 +135,7 @@ final class ProfileTrustStoreTests: XCTestCase {
         }
 
         XCTAssertNil(backend.legacyKey)
-        XCTAssertEqual(backend.protectedReadCount, 3)
+        XCTAssertEqual(backend.protectedReadCount, 1)
         XCTAssertEqual(backend.legacyReadCount, 1)
         XCTAssertEqual(backend.legacyDeleteCount, 1)
     }
@@ -199,7 +199,25 @@ final class ProfileTrustStoreTests: XCTestCase {
         XCTAssertEqual(backend.legacyReadCount, 2)
     }
 
-    func testInterruptedMigrationAfterPriorCleanupStillRetriesLegacyDeletion() throws {
+    func testDeleteKeyInvalidatesCachedSigningKey() throws {
+        let backend = InMemoryProfileTrustKeychain()
+        let originalKey = Data(repeating: 42, count: 32)
+        let rotatedKey = Data(repeating: 43, count: 32)
+        backend.protectedKey = originalKey
+        let store = ProfileTrustSigningKeyStore(operations: backend.operations)
+
+        XCTAssertEqual(try store.loadOrCreateKey().withUnsafeBytes { Data($0) }, originalKey)
+        XCTAssertEqual(try store.loadOrCreateKey().withUnsafeBytes { Data($0) }, originalKey)
+        XCTAssertEqual(backend.protectedReadCount, 1)
+
+        try store.deleteKey()
+        backend.protectedKey = rotatedKey
+
+        XCTAssertEqual(try store.loadOrCreateKey().withUnsafeBytes { Data($0) }, rotatedKey)
+        XCTAssertEqual(backend.protectedReadCount, 2)
+    }
+
+    func testInterruptedMigrationAfterProcessRestartStillRetriesLegacyDeletion() throws {
         let backend = InMemoryProfileTrustKeychain()
         let key = Data(repeating: 42, count: 32)
         backend.protectedKey = key
@@ -210,22 +228,25 @@ final class ProfileTrustStoreTests: XCTestCase {
         XCTAssertEqual(backend.legacyReadCount, 1)
 
         // Simulate external state where protected key disappears and a legacy
-        // key is present, then migration fails during legacy delete.
+        // key is present, then migration fails during legacy delete. A fresh
+        // store represents the next process; the original instance intentionally
+        // uses its cached key without re-reading external Keychain state.
         backend.protectedKey = nil
         backend.legacyKey = key
         backend.legacyDeleteStatus = errSecInteractionNotAllowed
-        XCTAssertThrowsError(try store.loadOrCreateKey())
+        let recoveryStore = ProfileTrustSigningKeyStore(operations: backend.operations)
+        XCTAssertThrowsError(try recoveryStore.loadOrCreateKey())
         XCTAssertEqual(backend.protectedKey, key)
         XCTAssertEqual(backend.legacyKey, key)
 
         // Subsequent load must still clean up the lingering matching legacy key.
         backend.legacyDeleteStatus = errSecSuccess
-        XCTAssertEqual(try store.loadOrCreateKey().withUnsafeBytes { Data($0) }, key)
+        XCTAssertEqual(try recoveryStore.loadOrCreateKey().withUnsafeBytes { Data($0) }, key)
         XCTAssertNil(backend.legacyKey)
 
         // And once cleaned up, further loads skip legacy lookups again.
         let legacyReadsAfterRecovery = backend.legacyReadCount
-        XCTAssertEqual(try store.loadOrCreateKey().withUnsafeBytes { Data($0) }, key)
+        XCTAssertEqual(try recoveryStore.loadOrCreateKey().withUnsafeBytes { Data($0) }, key)
         XCTAssertEqual(backend.legacyReadCount, legacyReadsAfterRecovery)
     }
 
@@ -376,7 +397,7 @@ final class ProfileTrustStoreTests: XCTestCase {
         try countingStore.updateTrusts(for: [existing, added, updated])
 
         // One verification and one signature, independent of batch size.
-        XCTAssertEqual(reads.count - readsBefore, 2)
+        XCTAssertEqual(reads.count - readsBefore, 0)
         XCTAssertEqual(try countingStore.loadTrustedEndpoints(), [
             existing.id: TrustedProfileEndpoint(profile: updated),
             unrelated.id: TrustedProfileEndpoint(profile: unrelated),

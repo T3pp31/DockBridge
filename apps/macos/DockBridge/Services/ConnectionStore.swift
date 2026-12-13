@@ -76,10 +76,11 @@ final class ConnectionStore: @unchecked Sendable {
     }
 
     func setSecurePermissions(for url: URL) throws {
-        try FileManager.default.setAttributes(
-            [.posixPermissions: NSNumber(value: Int16(0o600))],
-            ofItemAtPath: url.path
-        )
+        do {
+            try SecureLocalFilePermissions.setSecurePermissions(for: url)
+        } catch let error as SecureLocalFilePermissionsError {
+            throw ConnectionStoreError.readFailed(error.localizedDescription)
+        }
     }
 
     func loadProfiles() throws -> [ConnectionProfile] {
@@ -362,7 +363,11 @@ final class ConnectionStore: @unchecked Sendable {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(envelope)
             try data.write(to: url, options: .atomic)
-            try setSecurePermissions(for: url)
+            do {
+                try SecureLocalFilePermissions.setSecurePermissions(for: url)
+            } catch let error as SecureLocalFilePermissionsError {
+                throw ConnectionStoreError.writeFailed(error.localizedDescription)
+            }
             if updateTrust {
                 do {
                     try trustStore.updateTrusts(for: sourceProfiles, existingOnly: true)
@@ -377,6 +382,8 @@ final class ConnectionStore: @unchecked Sendable {
             }
         } catch let error as ProfileEncryptionError {
             throw ConnectionStoreError.writeFailed(error.localizedDescription)
+        } catch let error as ConnectionStoreError {
+            throw error
         } catch {
             throw ConnectionStoreError.writeFailed(error.localizedDescription)
         }

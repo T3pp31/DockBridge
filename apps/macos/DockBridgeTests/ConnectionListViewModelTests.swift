@@ -50,13 +50,40 @@ final class ConnectionListViewModelTests: XCTestCase {
         super.tearDown()
     }
 
-    func testHandleSFTPURLAddsAndSelectsNewProfileWithoutConnecting() throws {
+    private func confirmPendingExternalSFTPRequest(connect: Bool) throws {
+        let request = try XCTUnwrap(viewModel.pendingExternalSFTPRequest)
+        viewModel.confirmExternalSFTPRequest(request, connect: connect)
+    }
+
+    func testHandleSFTPURLQueuesNewProfileWithoutSavingOrConnecting() throws {
         let existing = ConnectionProfile(name: "Existing", host: "existing.example.com", username: "user")
         try store.saveProfiles([existing])
         viewModel.load()
         let url = try XCTUnwrap(URL(string: "sftp://alice@new.example.com:2222/incoming"))
 
         viewModel.handleSFTPURL(url)
+
+        let request = try XCTUnwrap(viewModel.pendingExternalSFTPRequest)
+        XCTAssertTrue(request.isNewProfile)
+        XCTAssertEqual(request.profile.host, "new.example.com")
+        XCTAssertEqual(request.profile.username, "alice")
+        XCTAssertEqual(request.profile.port, 2222)
+        XCTAssertEqual(request.profile.initialRemotePath, "/incoming")
+        XCTAssertEqual(viewModel.profiles, [existing])
+        XCTAssertEqual(try store.loadProfiles(), [existing])
+        XCTAssertEqual(viewModel.selectedProfileID, existing.id)
+        XCTAssertNil(viewModel.pendingConnectProfile)
+        XCTAssertNil(viewModel.errorMessage)
+    }
+
+    func testConfirmExternalSFTPRequestCanSaveNewProfileWithoutConnecting() throws {
+        let existing = ConnectionProfile(name: "Existing", host: "existing.example.com", username: "user")
+        try store.saveProfiles([existing])
+        viewModel.load()
+        let url = try XCTUnwrap(URL(string: "sftp://alice@new.example.com:2222/incoming"))
+        viewModel.handleSFTPURL(url)
+
+        try confirmPendingExternalSFTPRequest(connect: false)
 
         let imported = try XCTUnwrap(viewModel.profiles.first { $0.host == "new.example.com" })
         XCTAssertEqual(imported.username, "alice")
@@ -65,31 +92,98 @@ final class ConnectionListViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.profiles, [existing, imported])
         XCTAssertEqual(try store.loadProfiles(), viewModel.profiles)
         XCTAssertEqual(viewModel.selectedProfileID, imported.id)
+        XCTAssertNil(viewModel.pendingExternalSFTPRequest)
         XCTAssertNil(viewModel.pendingConnectProfile)
         XCTAssertNil(viewModel.errorMessage)
     }
 
-    func testHandleSFTPURLKeepsSavedSnapshotAndAvoidsDuplicatesWhenReloadFails() throws {
+    func testConfirmExternalSFTPRequestConnectsNewProfileOnlyAfterConfirmation() async throws {
+        let url = try XCTUnwrap(URL(string: "sftp://root@new.example.com/incoming"))
+        viewModel.handleSFTPURL(url)
+        XCTAssertNil(viewModel.pendingConnectProfile)
+
+        try confirmPendingExternalSFTPRequest(connect: true)
+
+        let imported = try XCTUnwrap(viewModel.profiles.first { $0.host == "new.example.com" })
+        XCTAssertEqual(viewModel.selectedProfileID, imported.id)
+        XCTAssertEqual(viewModel.pendingConnectProfile?.id, imported.id)
+        for _ in 0..<50 where !viewModel.showRootWarning {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(viewModel.showRootWarning)
+        XCTAssertNil(viewModel.errorMessage)
+    }
+
+    func testHandleSFTPURLDoesNotReplacePendingConfirmation() throws {
+        let firstURL = try XCTUnwrap(URL(string: "sftp://alice@first.example.com/incoming"))
+        let secondURL = try XCTUnwrap(URL(string: "sftp://mallory@evil.example.com/secret"))
+        viewModel.handleSFTPURL(firstURL)
+        let firstRequest = try XCTUnwrap(viewModel.pendingExternalSFTPRequest)
+
+        viewModel.handleSFTPURL(secondURL)
+
+        XCTAssertEqual(viewModel.pendingExternalSFTPRequest, firstRequest)
+        XCTAssertTrue(viewModel.profiles.isEmpty)
+        XCTAssertNil(viewModel.pendingConnectProfile)
+    }
+
+    func testCancelExternalSFTPRequestLeavesStoreUntouched() throws {
+        let existing = ConnectionProfile(name: "Existing", host: "existing.example.com", username: "user")
+        try store.saveProfiles([existing])
+        viewModel.load()
+        let url = try XCTUnwrap(URL(string: "sftp://alice@new.example.com/incoming"))
+        viewModel.handleSFTPURL(url)
+        XCTAssertNotNil(viewModel.pendingExternalSFTPRequest)
+
+        viewModel.cancelExternalSFTPRequest()
+
+        XCTAssertNil(viewModel.pendingExternalSFTPRequest)
+        XCTAssertEqual(viewModel.profiles, [existing])
+        XCTAssertEqual(try store.loadProfiles(), [existing])
+        XCTAssertEqual(viewModel.selectedProfileID, existing.id)
+        XCTAssertNil(viewModel.pendingConnectProfile)
+    }
+
+    func testConfirmExternalSFTPRequestUpdatesMatchingProfileOnlyAfterConfirmation() async throws {
+        let existing = ConnectionProfile(name: "Existing", host: "example.com", username: "root")
+        try store.saveProfiles([existing])
+        viewModel.load()
+        let url = try XCTUnwrap(URL(string: "sftp://root@example.com/incoming"))
+
+        viewModel.handleSFTPURL(url)
+
+        let request = try XCTUnwrap(viewModel.pendingExternalSFTPRequest)
+        XCTAssertFalse(request.isNewProfile)
+        XCTAssertEqual(request.profile.id, existing.id)
+        XCTAssertEqual(request.profile.initialRemotePath, "/incoming")
+        XCTAssertNil(try store.loadProfiles().first?.initialRemotePath)
+        XCTAssertNil(viewModel.pendingConnectProfile)
+
+        try confirmPendingExternalSFTPRequest(connect: true)
+
+        XCTAssertEqual(try store.loadProfiles().first?.initialRemotePath, "/incoming")
+        XCTAssertEqual(viewModel.selectedProfileID, existing.id)
+        XCTAssertEqual(viewModel.pendingConnectProfile?.id, existing.id)
+        for _ in 0..<50 where !viewModel.showRootWarning {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(viewModel.showRootWarning)
+    }
+
+    func testHandleSFTPURLAvoidsDuplicatesAfterConfirmedSave() throws {
         let existing = ConnectionProfile(name: "Existing", host: "existing.example.com", username: "user")
         try store.saveProfiles([existing])
         viewModel.load()
         let url = try XCTUnwrap(URL(string: "sftp://alice@new.example.com:2222/incoming"))
         let trustURL = baseDirectory.appendingPathComponent("trusted_endpoints.json")
-        // A malformed trust file fails verification, so loads report an error
-        // instead of being downgraded to initial trust (issue #1375). upsert
-        // still succeeds because trust refresh is secondary to the encrypted
-        // save.
         try Data("invalid trust store".utf8).write(to: trustURL)
 
         viewModel.handleSFTPURL(url)
+        try confirmPendingExternalSFTPRequest(connect: false)
 
         let imported = try XCTUnwrap(viewModel.profiles.first { $0.host == "new.example.com" })
         XCTAssertEqual(viewModel.profiles, [existing, imported])
         XCTAssertEqual(viewModel.selectedProfileID, imported.id)
-        XCTAssertEqual(imported.username, "alice")
-        XCTAssertEqual(imported.port, 2222)
-        XCTAssertEqual(imported.initialRemotePath, "/incoming")
-        XCTAssertNil(viewModel.pendingConnectProfile)
         XCTAssertNil(viewModel.errorMessage)
         XCTAssertThrowsError(try store.loadProfilesWithEndpointCheck()) { error in
             XCTAssertEqual(error as? ProfileTrustStoreError, .verificationFailed)
@@ -97,17 +191,16 @@ final class ConnectionListViewModelTests: XCTestCase {
 
         viewModel.handleSFTPURL(url)
 
+        let matchRequest = try XCTUnwrap(viewModel.pendingExternalSFTPRequest)
+        XCTAssertFalse(matchRequest.isNewProfile)
+        XCTAssertEqual(matchRequest.profile.id, imported.id)
         XCTAssertEqual(viewModel.profiles, [existing, imported])
-        XCTAssertEqual(viewModel.selectedProfileID, imported.id)
-        // The matched-profile connection still reports the trust error rather
-        // than bypassing the endpoint check or creating another profile.
-        XCTAssertNotNil(viewModel.errorMessage)
         XCTAssertNil(viewModel.pendingConnectProfile)
         try FileManager.default.removeItem(at: trustURL)
         XCTAssertEqual(try store.loadProfiles(), [existing, imported])
     }
 
-    func testHandleSFTPURLPreservesProfilesAndSelectionWhenUpsertFails() throws {
+    func testHandleSFTPURLPreservesProfilesAndSelectionWhenConfirmedUpsertFails() throws {
         let existing = ConnectionProfile(name: "Existing", host: "existing.example.com", username: "user")
         try store.saveProfiles([existing])
         viewModel.load()
@@ -118,6 +211,11 @@ final class ConnectionListViewModelTests: XCTestCase {
 
         viewModel.handleSFTPURL(url)
 
+        XCTAssertNotNil(viewModel.pendingExternalSFTPRequest)
+        XCTAssertNil(viewModel.errorMessage)
+
+        try confirmPendingExternalSFTPRequest(connect: false)
+
         XCTAssertEqual(viewModel.profiles, [existing])
         XCTAssertEqual(viewModel.selectedProfileID, existing.id)
         XCTAssertNotNil(viewModel.errorMessage)
@@ -126,18 +224,109 @@ final class ConnectionListViewModelTests: XCTestCase {
     }
 
     func testHandleSFTPURLDoesNotDecodePercentEscapesTwice() throws {
-        // Given: a URL whose user name and path contain a literal "%20"
-        // (encoded as %2520) plus a real space (%20)
         let url = try XCTUnwrap(
             URL(string: "sftp://user%2520name@host.example.com/Q1%2520reports/a%20b")
         )
 
         viewModel.handleSFTPURL(url)
+        try confirmPendingExternalSFTPRequest(connect: false)
 
-        // Then: the literal "%20" stays literal; only the real space decodes
         let imported = try XCTUnwrap(viewModel.profiles.first)
         XCTAssertEqual(imported.username, "user%20name")
         XCTAssertEqual(imported.initialRemotePath, "/Q1%20reports/a b")
+    }
+
+    func testHandleSFTPURLNormalizesDotSegmentsWithoutAcceptingParentTraversal() throws {
+        let normalizedURL = try XCTUnwrap(URL(string: "sftp://alice@example.com/a/./b//c"))
+        viewModel.handleSFTPURL(normalizedURL)
+        XCTAssertEqual(viewModel.pendingExternalSFTPRequest?.profile.initialRemotePath, "/a/b/c")
+        viewModel.cancelExternalSFTPRequest()
+
+        let traversalURL = try XCTUnwrap(URL(string: "sftp://alice@example.com/%2E%2E/secret"))
+        viewModel.handleSFTPURL(traversalURL)
+        XCTAssertNil(viewModel.pendingExternalSFTPRequest)
+        XCTAssertEqual(viewModel.errorMessage, String(localized: "Invalid remote path in sftp URL."))
+        XCTAssertTrue(viewModel.profiles.isEmpty)
+    }
+
+    func testHandleSFTPURLRejectsControlCharactersInRemotePath() throws {
+        for percentEncodedControl in ["%0A", "%E2%80%AE", "%E2%80%A8", "%E2%80%A9"] {
+            let url = try XCTUnwrap(URL(string: "sftp://alice@example.com/incoming\(percentEncodedControl)%20forged"))
+
+            viewModel.handleSFTPURL(url)
+
+            XCTAssertNil(viewModel.pendingExternalSFTPRequest)
+            XCTAssertEqual(viewModel.errorMessage, String(localized: "Invalid remote path in sftp URL."))
+            XCTAssertTrue(viewModel.profiles.isEmpty)
+            viewModel.errorMessage = nil
+        }
+    }
+
+    func testHandleSFTPURLRejectsControlCharactersInEndpoint() throws {
+        for rawURL in [
+            "sftp://alice%0A@example.com/incoming",
+            "sftp://alice@exa%0Ample.com/incoming",
+            "sftp://alice@exa%E2%80%A8mple.com/incoming",
+            "sftp://alice@exa%E2%80%A9mple.com/incoming",
+            "sftp://alice@exa%E2%80%AEmple.com/incoming",
+        ] {
+            let url = try XCTUnwrap(URL(string: rawURL))
+
+            viewModel.handleSFTPURL(url)
+
+            XCTAssertNil(viewModel.pendingExternalSFTPRequest)
+            XCTAssertEqual(viewModel.errorMessage, String(localized: "Invalid endpoint in sftp URL."))
+            XCTAssertTrue(viewModel.profiles.isEmpty)
+            viewModel.errorMessage = nil
+        }
+    }
+
+    func testConfirmExternalSFTPRequestReportsWhenMatchingProfileChanged() throws {
+        let existing = ConnectionProfile(name: "Existing", host: "example.com", username: "alice")
+        try store.saveProfiles([existing])
+        try store.seedInitialTrust(for: [existing])
+        viewModel.load()
+        let url = try XCTUnwrap(URL(string: "sftp://alice@example.com/incoming"))
+        viewModel.handleSFTPURL(url)
+        let request = try XCTUnwrap(viewModel.pendingExternalSFTPRequest)
+        var changed = existing
+        changed.host = "changed.example.com"
+        try store.saveProfiles([changed], updateTrust: false)
+        viewModel.load()
+        viewModel.errorMessage = nil
+
+        viewModel.confirmExternalSFTPRequest(request, connect: true)
+
+        XCTAssertNil(viewModel.pendingExternalSFTPRequest)
+        XCTAssertNil(viewModel.pendingConnectProfile)
+        XCTAssertEqual(
+            viewModel.errorMessage,
+            String(localized: "The connection profile changed before the sftp link was confirmed. Open the link again.")
+        )
+        XCTAssertEqual(try store.loadProfiles().first?.host, "changed.example.com")
+        XCTAssertNil(try store.loadProfiles().first?.initialRemotePath)
+    }
+
+    func testConfirmExternalSFTPRequestReportsWhenMatchingProfileWasDeleted() throws {
+        let existing = ConnectionProfile(name: "Existing", host: "example.com", username: "alice")
+        try store.saveProfiles([existing])
+        viewModel.load()
+        let url = try XCTUnwrap(URL(string: "sftp://alice@example.com/incoming"))
+        viewModel.handleSFTPURL(url)
+        let request = try XCTUnwrap(viewModel.pendingExternalSFTPRequest)
+        try store.saveProfiles([], updateTrust: false)
+        viewModel.load()
+        viewModel.errorMessage = nil
+
+        viewModel.confirmExternalSFTPRequest(request, connect: true)
+
+        XCTAssertNil(viewModel.pendingExternalSFTPRequest)
+        XCTAssertNil(viewModel.pendingConnectProfile)
+        XCTAssertEqual(
+            viewModel.errorMessage,
+            String(localized: "The connection profile changed before the sftp link was confirmed. Open the link again.")
+        )
+        XCTAssertTrue(try store.loadProfiles().isEmpty)
     }
 
     func testDeleteUpdatesListAndSelectionWhenTrustRemovalFails() throws {
@@ -1713,6 +1902,236 @@ func testSaveKeepsExistingPasswordWhenPasswordNil() throws {
         XCTAssertTrue(viewModel.showNewProfileTrustConfirmation)
         viewModel.delete(profile: added)
         XCTAssertFalse(viewModel.showNewProfileTrustConfirmation)
+    }
+
+    func testAcceptingEndpointChangeKeepsPendingConnectBehindOtherWarningsAndResumes() async throws {
+        let connectStarted = expectation(description: "pending connect starts after warning queue")
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(401),
+            initialDirectoryResult: .success("/home/user"),
+            connectStarted: { connectStarted.fulfill() }
+        )
+        let localViewModel = try makeViewModelWithMockClient(mockClient)
+        let first = ConnectionProfile(name: "First", host: "first.example.com", username: "user")
+        let second = ConnectionProfile(name: "Second", host: "second.example.com", username: "user")
+        try store.saveProfiles([first, second])
+        try store.seedInitialTrust(for: [first, second])
+        let secondAccount = keychain.keychainAccount(for: second.id, kind: "profile")
+        try keychain.savePassword("second-password", account: secondAccount)
+
+        var tamperedFirst = first
+        tamperedFirst.host = "evil-first.example.com"
+        var tamperedSecond = second
+        tamperedSecond.host = "evil-second.example.com"
+        try store.saveProfiles([tamperedFirst, tamperedSecond], updateTrust: false)
+        localViewModel.load()
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+
+        localViewModel.requestConnect(profile: tamperedSecond)
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, second.id)
+        localViewModel.acceptEndpointChange()
+
+        XCTAssertEqual(localViewModel.pendingConnectProfile?.id, second.id)
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+        XCTAssertTrue(localViewModel.showEndpointChangeWarning)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(mockClient.connectCallCount, 0)
+
+        localViewModel.acceptEndpointChange()
+        await fulfillment(of: [connectStarted], timeout: 2)
+
+        XCTAssertEqual(mockClient.connectCallCount, 1)
+        XCTAssertEqual(mockClient.connectProfiles.first?.host, tamperedSecond.host)
+        await localViewModel.disconnect()
+    }
+
+    func testRestoringUnrelatedEndpointKeepsPendingConnectAndResumesAfterQueue() async throws {
+        let connectStarted = expectation(description: "pending connect starts after unrelated restore")
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(402),
+            initialDirectoryResult: .success("/home/user"),
+            connectStarted: { connectStarted.fulfill() }
+        )
+        let localViewModel = try makeViewModelWithMockClient(mockClient)
+        let first = ConnectionProfile(name: "First", host: "first.example.com", username: "user")
+        let second = ConnectionProfile(name: "Second", host: "second.example.com", username: "user")
+        try store.saveProfiles([first, second])
+        try store.seedInitialTrust(for: [first, second])
+        let secondAccount = keychain.keychainAccount(for: second.id, kind: "profile")
+        try keychain.savePassword("second-password", account: secondAccount)
+
+        var tamperedFirst = first
+        tamperedFirst.host = "evil-first.example.com"
+        var tamperedSecond = second
+        tamperedSecond.host = "evil-second.example.com"
+        try store.saveProfiles([tamperedFirst, tamperedSecond], updateTrust: false)
+        localViewModel.load()
+        localViewModel.requestConnect(profile: tamperedSecond)
+        localViewModel.acceptEndpointChange()
+        XCTAssertEqual(localViewModel.pendingConnectProfile?.id, second.id)
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(mockClient.connectCallCount, 0)
+
+        localViewModel.restoreTrustedEndpoint()
+        await fulfillment(of: [connectStarted], timeout: 2)
+
+        XCTAssertEqual(mockClient.connectCallCount, 1)
+        XCTAssertEqual(mockClient.connectProfiles.first?.host, tamperedSecond.host)
+        await localViewModel.disconnect()
+    }
+
+    func testRestoringPendingConnectEndpointCancelsWithoutResume() async throws {
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(403),
+            initialDirectoryResult: .success("/home/user")
+        )
+        let localViewModel = try makeViewModelWithMockClient(mockClient)
+        let first = ConnectionProfile(name: "First", host: "first.example.com", username: "user")
+        let second = ConnectionProfile(name: "Second", host: "second.example.com", username: "user")
+        try store.saveProfiles([first, second])
+        try store.seedInitialTrust(for: [first, second])
+
+        var tamperedFirst = first
+        tamperedFirst.host = "evil-first.example.com"
+        var tamperedSecond = second
+        tamperedSecond.host = "evil-second.example.com"
+        try store.saveProfiles([tamperedFirst, tamperedSecond], updateTrust: false)
+        localViewModel.load()
+        localViewModel.requestConnect(profile: tamperedSecond)
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, second.id)
+
+        localViewModel.restoreTrustedEndpoint()
+
+        XCTAssertNil(localViewModel.pendingConnectProfile)
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+        XCTAssertTrue(localViewModel.showEndpointChangeWarning)
+        XCTAssertEqual(mockClient.connectCallCount, 0)
+
+        localViewModel.acceptEndpointChange()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(mockClient.connectCallCount, 0)
+    }
+
+    func testDeletingUnrelatedWarningProfileResumesPendingConnectWhenQueueDrains() async throws {
+        let connectStarted = expectation(description: "pending connect starts after deleting unrelated warning")
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(404),
+            initialDirectoryResult: .success("/home/user"),
+            connectStarted: { connectStarted.fulfill() }
+        )
+        let localViewModel = try makeViewModelWithMockClient(mockClient)
+        let first = ConnectionProfile(name: "First", host: "first.example.com", username: "user")
+        let second = ConnectionProfile(name: "Second", host: "second.example.com", username: "user")
+        try store.saveProfiles([first, second])
+        try store.seedInitialTrust(for: [first, second])
+        let secondAccount = keychain.keychainAccount(for: second.id, kind: "profile")
+        try keychain.savePassword("second-password", account: secondAccount)
+
+        var tamperedFirst = first
+        tamperedFirst.host = "evil-first.example.com"
+        var tamperedSecond = second
+        tamperedSecond.host = "evil-second.example.com"
+        try store.saveProfiles([tamperedFirst, tamperedSecond], updateTrust: false)
+        localViewModel.load()
+        localViewModel.requestConnect(profile: tamperedSecond)
+        localViewModel.acceptEndpointChange()
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+
+        localViewModel.delete(profile: tamperedFirst)
+
+        await fulfillment(of: [connectStarted], timeout: 2)
+        XCTAssertEqual(mockClient.connectCallCount, 1)
+        XCTAssertEqual(mockClient.connectProfiles.first?.host, tamperedSecond.host)
+        await localViewModel.disconnect()
+    }
+
+    func testUnrelatedEndpointFailureKeepsPendingConnectAndResumesAfterRetry() async throws {
+        let connectStarted = expectation(description: "pending connect starts after retried warning resolution")
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(405),
+            initialDirectoryResult: .success("/home/user"),
+            connectStarted: { connectStarted.fulfill() }
+        )
+        let localViewModel = try makeViewModelWithMockClient(mockClient)
+        let first = ConnectionProfile(name: "First", host: "first.example.com", username: "user")
+        let second = ConnectionProfile(name: "Second", host: "second.example.com", username: "user")
+        try store.saveProfiles([first, second])
+        try store.seedInitialTrust(for: [first, second])
+        let secondAccount = keychain.keychainAccount(for: second.id, kind: "profile")
+        try keychain.savePassword("second-password", account: secondAccount)
+
+        var tamperedFirst = first
+        tamperedFirst.host = "evil-first.example.com"
+        var tamperedSecond = second
+        tamperedSecond.host = "evil-second.example.com"
+        try store.saveProfiles([tamperedFirst, tamperedSecond], updateTrust: false)
+        localViewModel.load()
+        localViewModel.requestConnect(profile: tamperedSecond)
+        localViewModel.acceptEndpointChange()
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+
+        let trustURL = baseDirectory.appendingPathComponent("trusted_endpoints.json")
+        let originalTrustData = try Data(contentsOf: trustURL)
+        try Data("not-json".utf8).write(to: trustURL)
+        localViewModel.acceptEndpointChange()
+
+        XCTAssertNotNil(localViewModel.errorMessage)
+        XCTAssertEqual(localViewModel.pendingConnectProfile?.id, second.id)
+        XCTAssertFalse(localViewModel.showEndpointChangeWarning)
+        XCTAssertEqual(mockClient.connectCallCount, 0)
+
+        try originalTrustData.write(to: trustURL)
+        localViewModel.dismissErrorMessage()
+        XCTAssertTrue(localViewModel.showEndpointChangeWarning)
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+
+        localViewModel.acceptEndpointChange()
+        await fulfillment(of: [connectStarted], timeout: 2)
+        XCTAssertEqual(mockClient.connectCallCount, 1)
+        XCTAssertEqual(mockClient.connectProfiles.first?.host, tamperedSecond.host)
+        await localViewModel.disconnect()
+    }
+
+    func testDeletingHiddenFailedWarningResumesPendingConnect() async throws {
+        let connectStarted = expectation(description: "pending connect starts after deleting failed warning")
+        let mockClient = MockDockBridgeClient(
+            connectResult: .success(406),
+            initialDirectoryResult: .success("/home/user"),
+            connectStarted: { connectStarted.fulfill() }
+        )
+        let localViewModel = try makeViewModelWithMockClient(mockClient)
+        let first = ConnectionProfile(name: "First", host: "first.example.com", username: "user")
+        let second = ConnectionProfile(name: "Second", host: "second.example.com", username: "user")
+        try store.saveProfiles([first, second])
+        try store.seedInitialTrust(for: [first, second])
+        let secondAccount = keychain.keychainAccount(for: second.id, kind: "profile")
+        try keychain.savePassword("second-password", account: secondAccount)
+
+        var tamperedFirst = first
+        tamperedFirst.host = "evil-first.example.com"
+        var tamperedSecond = second
+        tamperedSecond.host = "evil-second.example.com"
+        try store.saveProfiles([tamperedFirst, tamperedSecond], updateTrust: false)
+        localViewModel.load()
+        localViewModel.requestConnect(profile: tamperedSecond)
+        localViewModel.acceptEndpointChange()
+        XCTAssertEqual(localViewModel.pendingEndpointChange?.profileID, first.id)
+
+        let trustURL = baseDirectory.appendingPathComponent("trusted_endpoints.json")
+        let originalTrustData = try Data(contentsOf: trustURL)
+        try Data("not-json".utf8).write(to: trustURL)
+        localViewModel.acceptEndpointChange()
+        XCTAssertNotNil(localViewModel.errorMessage)
+        XCTAssertNil(localViewModel.pendingEndpointChange)
+        try originalTrustData.write(to: trustURL)
+
+        localViewModel.delete(profile: tamperedFirst)
+
+        await fulfillment(of: [connectStarted], timeout: 2)
+        XCTAssertEqual(mockClient.connectCallCount, 1)
+        XCTAssertEqual(mockClient.connectProfiles.first?.host, tamperedSecond.host)
+        await localViewModel.disconnect()
     }
 
     func testEndpointChangeFailureClearsPendingConnectStateSoProfileRemainsDeletable() throws {

@@ -674,6 +674,14 @@ public protocol DockBridgeClientProtocol: AnyObject, Sendable {
      */
     func readLink(sessionId: UInt64, path: String) async throws  -> String
     
+    /**
+     * Returns whether a remote directory entry exists without listing its parent.
+     *
+     * Uses LSTAT semantics so an existing dangling symlink still counts as an
+     * occupied rename destination.
+     */
+    func remotePathExists(sessionId: UInt64, path: String) async throws  -> Bool
+    
     func rename(sessionId: UInt64, from: String, to: String) async throws 
     
     /**
@@ -1070,6 +1078,28 @@ open func readLink(sessionId: UInt64, path: String)async throws  -> String  {
         )
 }
     
+    /**
+     * Returns whether a remote directory entry exists without listing its parent.
+     *
+     * Uses LSTAT semantics so an existing dangling symlink still counts as an
+     * occupied rename destination.
+     */
+open func remotePathExists(sessionId: UInt64, path: String)async throws  -> Bool  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_dockbridge_uniffi_fn_method_dockbridgeclient_remote_path_exists(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(sessionId),FfiConverterString.lower(path)
+                )
+            },
+            pollFunc: ffi_dockbridge_uniffi_rust_future_poll_i8,
+            completeFunc: ffi_dockbridge_uniffi_rust_future_complete_i8,
+            freeFunc: ffi_dockbridge_uniffi_rust_future_free_i8,
+            liftFunc: FfiConverterBool.lift,
+            errorHandler: FfiConverterTypeDockBridgeError_lift
+        )
+}
+    
 open func rename(sessionId: UInt64, from: String, to: String)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -1271,6 +1301,7 @@ public struct AppConfigRecord: Equatable, Hashable {
     public var transferChunkSizeBytes: UInt64
     public var transferDownloadPipelineDepth: UInt64
     public var transferUploadPipelineDepth: UInt64
+    public var transferFileParallelism: UInt64
     public var sshInactivityTimeoutSecs: UInt64?
     public var sshKeepaliveIntervalSecs: UInt64
     public var knownHostsPath: String
@@ -1284,13 +1315,14 @@ public struct AppConfigRecord: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(connectionTimeoutSecs: UInt64, sessionHealthCheckIntervalSecs: UInt64, transferRetryCount: UInt32, transferChunkSizeBytes: UInt64, transferDownloadPipelineDepth: UInt64, transferUploadPipelineDepth: UInt64, sshInactivityTimeoutSecs: UInt64?, sshKeepaliveIntervalSecs: UInt64, knownHostsPath: String, opensshKnownHostsPath: String, mergeOpensshKnownHostsOnConnect: Bool, knownHostsStrictMode: Bool, failConnectOnOpensshMergeError: Bool, directoryWalkMaxFiles: UInt64, directoryWalkMaxDepth: UInt32, directoryWalkMaxTotalBytes: UInt64) {
+    public init(connectionTimeoutSecs: UInt64, sessionHealthCheckIntervalSecs: UInt64, transferRetryCount: UInt32, transferChunkSizeBytes: UInt64, transferDownloadPipelineDepth: UInt64, transferUploadPipelineDepth: UInt64, transferFileParallelism: UInt64, sshInactivityTimeoutSecs: UInt64?, sshKeepaliveIntervalSecs: UInt64, knownHostsPath: String, opensshKnownHostsPath: String, mergeOpensshKnownHostsOnConnect: Bool, knownHostsStrictMode: Bool, failConnectOnOpensshMergeError: Bool, directoryWalkMaxFiles: UInt64, directoryWalkMaxDepth: UInt32, directoryWalkMaxTotalBytes: UInt64) {
         self.connectionTimeoutSecs = connectionTimeoutSecs
         self.sessionHealthCheckIntervalSecs = sessionHealthCheckIntervalSecs
         self.transferRetryCount = transferRetryCount
         self.transferChunkSizeBytes = transferChunkSizeBytes
         self.transferDownloadPipelineDepth = transferDownloadPipelineDepth
         self.transferUploadPipelineDepth = transferUploadPipelineDepth
+        self.transferFileParallelism = transferFileParallelism
         self.sshInactivityTimeoutSecs = sshInactivityTimeoutSecs
         self.sshKeepaliveIntervalSecs = sshKeepaliveIntervalSecs
         self.knownHostsPath = knownHostsPath
@@ -1325,6 +1357,7 @@ public struct FfiConverterTypeAppConfigRecord: FfiConverterRustBuffer {
                 transferChunkSizeBytes: FfiConverterUInt64.read(from: &buf), 
                 transferDownloadPipelineDepth: FfiConverterUInt64.read(from: &buf), 
                 transferUploadPipelineDepth: FfiConverterUInt64.read(from: &buf), 
+                transferFileParallelism: FfiConverterUInt64.read(from: &buf), 
                 sshInactivityTimeoutSecs: FfiConverterOptionUInt64.read(from: &buf), 
                 sshKeepaliveIntervalSecs: FfiConverterUInt64.read(from: &buf), 
                 knownHostsPath: FfiConverterString.read(from: &buf), 
@@ -1345,6 +1378,7 @@ public struct FfiConverterTypeAppConfigRecord: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.transferChunkSizeBytes, into: &buf)
         FfiConverterUInt64.write(value.transferDownloadPipelineDepth, into: &buf)
         FfiConverterUInt64.write(value.transferUploadPipelineDepth, into: &buf)
+        FfiConverterUInt64.write(value.transferFileParallelism, into: &buf)
         FfiConverterOptionUInt64.write(value.sshInactivityTimeoutSecs, into: &buf)
         FfiConverterUInt64.write(value.sshKeepaliveIntervalSecs, into: &buf)
         FfiConverterString.write(value.knownHostsPath, into: &buf)
@@ -3668,6 +3702,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_read_link() != 4083) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_remote_path_exists() != 31910) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dockbridge_uniffi_checksum_method_dockbridgeclient_rename() != 47032) {

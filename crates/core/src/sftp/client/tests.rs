@@ -1,6 +1,4 @@
-use std::collections::VecDeque;
 use std::io::{self, ErrorKind};
-use std::net::SocketAddr;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -9,7 +7,6 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
 use tokio_util::sync::CancellationToken;
 
 use super::errors::{
@@ -30,17 +27,20 @@ use super::transfer_common::{
     partial_file_name, partial_local_path_for_suffix, random_partial_suffix, resume_partial_suffix,
     UPLOAD_REQUEST_TIMEOUT,
 };
-use super::transfer_resume::{
-    find_resumable_download_offset, find_resumable_upload_offset, RESUME_VERIFICATION_BYTES,
-};
+use super::transfer_resume::{find_resumable_download_offset, find_resumable_upload_offset};
 use super::upload_io::upload_from_reader;
 use super::SftpClient;
 use crate::config::{DEFAULT_TRANSFER_CHUNK_SIZE_BYTES, MIN_TRANSFER_CHUNK_SIZE_BYTES};
 use crate::error::{AuthError, RemoteStatusCode, SftpError};
-use crate::sftp::test_server::{list_partial_paths, TestSftpServer, KEYBOARD_INTERACTIVE_SECRET};
+use crate::sftp::test_server::{
+    list_partial_paths, spawn_tcp_delay_proxy, TestSftpServer, KEYBOARD_INTERACTIVE_SECRET,
+};
 use crate::sftp::tree::walk_remote_directory;
 use crate::transfer_overwrite::TransferOverwritePolicy;
 use russh_sftp::client::error::Error as SftpClientError;
+use russh_sftp::client::fs::OwnedChunkWriter;
+
+const TEST_RESUME_VERIFICATION_PIPELINE_DEPTH: usize = 8;
 
 struct AcceptAllPromptProxy;
 #[async_trait::async_trait]
@@ -175,11 +175,12 @@ async fn pipelinable_writer_missing_file_returns_error() {
     let writer_file = tokio::fs::File::create(&local_path).await.unwrap();
     let mut noop_progress = |_| {};
     let mut writer =
-        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut noop_progress);
+        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut noop_progress)
+            .await;
     writer.discard_file_for_test();
 
     let err = writer
-        .write_all(b"payload")
+        .write_chunk(b"payload".to_vec())
         .await
         .expect_err("a missing partial handle must fail instead of hanging");
 
@@ -207,9 +208,10 @@ async fn pipelinable_writer_resumes_at_initial_offset() {
         CancellationToken::new(),
         &mut on_progress,
         4,
-    );
+    )
+    .await;
 
-    writer.write_all(b"BBBB").await.unwrap();
+    writer.write_chunk(b"BBBB".to_vec()).await.unwrap();
 
     assert_eq!(transferred.load(Ordering::Relaxed), 4);
     assert_eq!(tokio::fs::read(&local_path).await.unwrap(), b"AAAABBBB");
@@ -231,11 +233,87 @@ async fn pipelinable_writer_reports_progress_after_bytes_are_visible() {
         progress_calls_in_callback.fetch_add(1, Ordering::Relaxed);
     };
     let mut writer =
-        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut on_progress);
+        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut on_progress)
+            .await;
 
-    writer.write_all(&payload).await.unwrap();
+    writer.write_chunk(payload).await.unwrap();
 
     assert_eq!(progress_calls.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn pipelinable_writer_accepts_owned_chunks() {
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("writer-owned-chunk");
+    let writer_file = tokio::fs::File::create(&local_path).await.unwrap();
+    let mut noop_progress = |_| {};
+    let mut writer =
+        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut noop_progress)
+            .await;
+    writer.write_chunk(vec![0x42; 1024]).await.unwrap();
+
+    assert_eq!(tokio::fs::read(&local_path).await.unwrap(), [0x42; 1024]);
+}
+
+#[tokio::test]
+async fn pipelinable_writer_writes_consecutive_owned_chunks_in_order() {
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("writer-consecutive-chunks");
+    tokio::fs::write(&local_path, b"AAAA").await.unwrap();
+    let writer_file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .open(&local_path)
+        .await
+        .unwrap();
+    let progress_values = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let progress_values_in_callback = Arc::clone(&progress_values);
+    let mut on_progress = move |bytes| {
+        progress_values_in_callback.lock().unwrap().push(bytes);
+    };
+    let mut writer = PipelinableTransferWriter::new_at_offset(
+        writer_file,
+        CancellationToken::new(),
+        &mut on_progress,
+        4,
+    )
+    .await;
+
+    writer.write_chunk(b"BBBB".to_vec()).await.unwrap();
+    writer.write_chunk(b"CCCC".to_vec()).await.unwrap();
+
+    assert_eq!(tokio::fs::read(&local_path).await.unwrap(), b"AAAABBBBCCCC");
+    assert_eq!(*progress_values.lock().unwrap(), vec![4, 8]);
+}
+
+#[tokio::test]
+async fn pipelinable_writer_splits_oversized_owned_chunks_at_offsets() {
+    const TEST_MAX_WRITE_SIZE: usize = 8 * 1024 * 1024;
+
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("writer-oversized-chunk");
+    tokio::fs::write(&local_path, b"PRE").await.unwrap();
+    let writer_file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .open(&local_path)
+        .await
+        .unwrap();
+    let payload: Vec<u8> = (0..TEST_MAX_WRITE_SIZE + 13)
+        .map(|index| (index % 251) as u8)
+        .collect();
+    let mut noop_progress = |_| {};
+    let mut writer = PipelinableTransferWriter::new_at_offset(
+        writer_file,
+        CancellationToken::new(),
+        &mut noop_progress,
+        3,
+    )
+    .await;
+
+    writer.write_chunk(payload.clone()).await.unwrap();
+
+    let mut expected = b"PRE".to_vec();
+    expected.extend_from_slice(&payload);
+    assert_eq!(tokio::fs::read(&local_path).await.unwrap(), expected);
 }
 
 #[tokio::test]
@@ -250,11 +328,11 @@ async fn pipelinable_writer_rejects_new_write_after_cancellation() {
         progress_calls_in_callback.fetch_add(1, Ordering::Relaxed);
     };
     let mut writer =
-        PipelinableTransferWriter::new(writer_file, cancellation.clone(), &mut on_progress);
+        PipelinableTransferWriter::new(writer_file, cancellation.clone(), &mut on_progress).await;
     cancellation.cancel();
 
     let err = writer
-        .write_all(b"payload")
+        .write_chunk(b"payload".to_vec())
         .await
         .expect_err("a cancelled writer must reject new write buffers");
 
@@ -335,14 +413,14 @@ async fn russh_sftp_dependency_contract_rejects_zero_pipeline_depth() {
         .expect("partial file should clone");
     let mut noop_progress = |_| {};
     let mut writer =
-        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut noop_progress);
+        PipelinableTransferWriter::new(writer_file, CancellationToken::new(), &mut noop_progress)
+            .await;
     let result = download_pipelined_to_writer(&mut remote_file, &mut writer, 0).await;
     assert!(
         matches!(result, Err(DownloadFlowError::Write(_))),
         "depth 0 should be rejected by low-level dependency API: {result:?}"
     );
 
-    writer.discard_pending_write_for_test();
     writer.discard_file_for_test();
     let _ = partial.abort(false, &mut remote_file).await;
     assert!(list_partial_paths(local_dir.path()).is_empty());
@@ -1933,6 +2011,7 @@ async fn find_resumable_download_offset_ignores_symlinked_partial() {
         payload.len() as u64,
         "/local/file.txt",
         "/download/file.txt",
+        TEST_RESUME_VERIFICATION_PIPELINE_DEPTH,
     );
     assert_eq!(offset.await, None);
 }
@@ -2733,6 +2812,148 @@ async fn upload_entry_mirrors_empty_directories_with_bounded_mkdirs() {
 }
 
 #[tokio::test]
+async fn download_entries_admits_multiple_files_before_first_completes() {
+    let server = TestSftpServer::start().await;
+    server
+        .write_remote_file("/download/parallel-tree/first.txt", b"first")
+        .await;
+    server
+        .write_remote_file("/download/parallel-tree/second.txt", b"second")
+        .await;
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session);
+    let local_dir = tempfile::tempdir().unwrap();
+    let reported = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let reported_in_callback = Arc::clone(&reported);
+    server
+        .failures
+        .pause_before_read_reply
+        .store(true, Ordering::SeqCst);
+
+    let execution =
+        client.download_entries("/download/parallel-tree", local_dir.path(), move |entry| {
+            reported_in_callback.lock().unwrap().push(entry.remote_path);
+        });
+    let observation = async {
+        let wait_result = tokio::time::timeout(Duration::from_secs(2), async {
+            while server
+                .failures
+                .pause_before_read_reply
+                .load(Ordering::SeqCst)
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        assert!(
+            wait_result.is_ok(),
+            "the first download did not start reading"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let reported_count = reported.lock().unwrap().len();
+        server.failures.continue_read.notify_one();
+        reported_count
+    };
+    let (execution_result, reported_count) = tokio::join!(execution, observation);
+
+    execution_result.unwrap();
+    assert_eq!(reported_count, 2);
+    assert_eq!(
+        std::fs::read(local_dir.path().join("parallel-tree/first.txt")).unwrap(),
+        b"first"
+    );
+    assert_eq!(
+        std::fs::read(local_dir.path().join("parallel-tree/second.txt")).unwrap(),
+        b"second"
+    );
+}
+
+#[tokio::test]
+async fn upload_entries_stops_new_files_after_first_failure_and_cleans_inflight_partials() {
+    let server = TestSftpServer::start().await;
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session);
+    let local_dir = tempfile::tempdir().unwrap();
+    let tree = local_dir.path().join("tree");
+    tokio::fs::create_dir(&tree).await.unwrap();
+    // INVARIANT: Every admitted transfer must require multiple WRITEs. Otherwise the
+    // successful small file can finish before the one-shot failure is observed,
+    // legitimately admitting the third file before the first error exists.
+    let payload = vec![0x55; DEFAULT_TRANSFER_CHUNK_SIZE_BYTES + 1];
+    for name in ["first.txt", "second.txt", "third.txt"] {
+        tokio::fs::write(tree.join(name), &payload).await.unwrap();
+    }
+    server
+        .failures
+        .fail_remote_write
+        .store(true, Ordering::SeqCst);
+    let mut created = None;
+
+    let err = client
+        .upload_entries(&tree, "/upload", &mut created, &mut |_| {})
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, SftpError::UploadFailed { .. }), "{err:?}");
+    assert_eq!(
+        server.failures.open_count.load(Ordering::SeqCst),
+        2,
+        "the two admitted uploads may finish cleanup, but the third file must not start"
+    );
+    assert!(
+        !server.remote_file_exists("/upload/tree/third.txt"),
+        "the failed batch must not start the third upload"
+    );
+    assert!(
+        server.remote_partial_paths().is_empty(),
+        "in-flight uploads must remove their partials after cancellation: {:?}",
+        server.remote_partial_paths()
+    );
+}
+
+#[tokio::test]
+async fn download_entries_stops_new_files_after_first_failure_and_cleans_inflight_partials() {
+    let server = TestSftpServer::start().await;
+    // INVARIANT: Multiple READs per file keep the non-failing admitted transfer from
+    // finishing before the one-shot failure is observed (see upload above).
+    let payload = vec![0x55; DEFAULT_TRANSFER_CHUNK_SIZE_BYTES + 1];
+    for name in ["first.txt", "second.txt", "third.txt"] {
+        server
+            .write_remote_file(&format!("/download/tree/{name}"), &payload)
+            .await;
+    }
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session);
+    let local_dir = tempfile::tempdir().unwrap();
+    server
+        .failures
+        .fail_remote_read
+        .store(true, Ordering::SeqCst);
+
+    let err = client
+        .download_entries("/download/tree", local_dir.path(), |_| {})
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, SftpError::DownloadFailed { .. }), "{err:?}");
+    assert_eq!(
+        server.failures.open_count.load(Ordering::SeqCst),
+        2,
+        "the two admitted downloads may finish cleanup, but the third file must not start"
+    );
+    let downloaded_root = local_dir.path().join("tree");
+    assert!(
+        !downloaded_root.join("third.txt").exists(),
+        "the failed batch must not start the third download"
+    );
+    assert!(
+        list_partial_paths(&downloaded_root).is_empty(),
+        "in-flight downloads must remove their partials after cancellation: {:?}",
+        list_partial_paths(&downloaded_root)
+    );
+}
+
+#[tokio::test]
 async fn download_entry_propagates_missing_path_list_error() {
     // Given: a remote path that does not exist
     let server = TestSftpServer::start().await;
@@ -3022,7 +3243,7 @@ async fn pipelined_download_reassembles_out_of_order_read_replies() {
     let file = tokio::fs::File::create(&out_path).await.unwrap();
     let mut noop_progress = |_| {};
     let mut writer =
-        PipelinableTransferWriter::new(file, CancellationToken::new(), &mut noop_progress);
+        PipelinableTransferWriter::new(file, CancellationToken::new(), &mut noop_progress).await;
     tokio::time::timeout(
         Duration::from_secs(5),
         download_pipelined_to_writer(&mut remote_file, &mut writer, 8),
@@ -3660,84 +3881,6 @@ async fn bench_download_high_latency_depth64() {
     eprintln!("bench_download_high_latency_depth64 elapsed_ms={elapsed_ms}");
 }
 
-/// One-way delay line: bytes leave `delay` after they arrive, preserving
-/// inter-arrival gaps so multiple in-flight SFTP packets experience RTT
-/// rather than serialized server-side sleeps.
-async fn delay_copy<R, W>(mut reader: R, mut writer: W, delay: Duration)
-where
-    R: tokio::io::AsyncRead + Unpin,
-    W: tokio::io::AsyncWrite + Unpin,
-{
-    let mut pending: VecDeque<(Instant, Vec<u8>)> = VecDeque::new();
-    let mut buf = vec![0_u8; 64 * 1024];
-    let mut eof = false;
-    loop {
-        while let Some((when, _)) = pending.front() {
-            if Instant::now() < *when {
-                break;
-            }
-            let data = pending.pop_front().unwrap().1;
-            if writer.write_all(&data).await.is_err() {
-                return;
-            }
-        }
-        if eof && pending.is_empty() {
-            let _ = writer.shutdown().await;
-            return;
-        }
-        if eof {
-            let wait = pending
-                .front()
-                .map(|(when, _)| when.saturating_duration_since(Instant::now()))
-                .unwrap_or(Duration::ZERO);
-            tokio::time::sleep(wait).await;
-            continue;
-        }
-        if let Some((when, _)) = pending.front() {
-            let wait = when.saturating_duration_since(Instant::now());
-            tokio::select! {
-                n = reader.read(&mut buf) => {
-                    match n {
-                        Ok(0) | Err(_) => eof = true,
-                        Ok(n) => pending.push_back((Instant::now() + delay, buf[..n].to_vec())),
-                    }
-                }
-                _ = tokio::time::sleep(wait) => {}
-            }
-        } else {
-            match reader.read(&mut buf).await {
-                Ok(0) | Err(_) => eof = true,
-                Ok(n) => pending.push_back((Instant::now() + delay, buf[..n].to_vec())),
-            }
-        }
-    }
-}
-
-async fn spawn_tcp_delay_proxy(upstream: SocketAddr, one_way: Duration) -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        loop {
-            let Ok((client, _)) = listener.accept().await else {
-                break;
-            };
-            tokio::spawn(async move {
-                let Ok(server) = TcpStream::connect(upstream).await else {
-                    return;
-                };
-                let _ = client.set_nodelay(true);
-                let _ = server.set_nodelay(true);
-                let (client_reader, client_writer) = client.into_split();
-                let (server_reader, server_writer) = server.into_split();
-                let to_server = tokio::spawn(delay_copy(client_reader, server_writer, one_way));
-                let to_client = tokio::spawn(delay_copy(server_reader, client_writer, one_way));
-                let _ = tokio::join!(to_server, to_client);
-            });
-        }
-    });
-    addr
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]
 async fn bench_upload_rtt_proxy_depth8_vs_64() {
@@ -4073,6 +4216,62 @@ async fn upload_succeeds_when_metadata_preservation_fails() {
             .unwrap(),
         b"payload"
     );
+}
+
+#[tokio::test]
+async fn remote_path_exists_distinguishes_files_directories_and_missing_paths() {
+    let server = TestSftpServer::start().await;
+    server.write_remote_file("/exists/file.txt", b"data").await;
+    server.create_remote_dir("/exists/dir").await;
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session);
+
+    assert!(client.remote_path_exists("/exists/file.txt").await.unwrap());
+    assert!(client
+        .remote_path_exists("/exists/file.txt/")
+        .await
+        .unwrap());
+    assert!(client.remote_path_exists("/exists/dir").await.unwrap());
+    assert!(client.remote_path_exists("/").await.unwrap());
+    assert!(!client
+        .remote_path_exists("/exists/missing.txt")
+        .await
+        .unwrap());
+}
+
+#[tokio::test]
+async fn remote_path_exists_preserves_inconclusive_stat_errors() {
+    let server = TestSftpServer::start().await;
+    server.write_remote_file("/exists/file.txt", b"data").await;
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session);
+    server.failures.fail_lstat.store(true, Ordering::SeqCst);
+
+    let err = client
+        .remote_path_exists("/exists/file.txt")
+        .await
+        .expect_err("generic LSTAT failure must remain inconclusive");
+
+    assert!(
+        matches!(err, SftpError::StatFailed { .. }),
+        "expected StatFailed, got {err:?}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn remote_path_exists_reports_dangling_symlink_destination() {
+    let server = TestSftpServer::start().await;
+    server.create_remote_dir("/exists").await;
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session);
+    client
+        .sftp()
+        .symlink("/exists/dangling", "missing-target")
+        .await
+        .unwrap();
+
+    assert!(client.remote_path_exists("/exists/dangling").await.unwrap());
 }
 
 #[tokio::test]
@@ -4664,9 +4863,16 @@ async fn upload_restarts_without_following_partial_symlink() {
     std::os::unix::fs::symlink("victim.bin", &planted_link).unwrap();
 
     assert_eq!(
-        find_resumable_upload_offset(&client, payload.len() as u64, "/upload", &local, remote,)
-            .await
-            .unwrap(),
+        find_resumable_upload_offset(
+            &client,
+            payload.len() as u64,
+            "/upload",
+            &local,
+            remote,
+            TEST_RESUME_VERIFICATION_PIPELINE_DEPTH,
+        )
+        .await
+        .unwrap(),
         None
     );
     // Recheck at reopen too, even if the caller already verified a prefix.
@@ -4713,7 +4919,7 @@ async fn upload_cancels_while_resume_verification_is_waiting_for_read() {
     let client = SftpClient::new(&session);
     let local_dir = tempfile::tempdir().unwrap();
     let local_path = local_dir.path().join("file.bin");
-    let chunk = RESUME_VERIFICATION_BYTES as usize;
+    let chunk = DEFAULT_TRANSFER_CHUNK_SIZE_BYTES;
     let payload = vec![b'A'; chunk * 3 + 17];
     tokio::fs::write(&local_path, &payload).await.unwrap();
     let remote = "/upload/file.bin";
@@ -4817,7 +5023,7 @@ async fn upload_resumes_matching_multiple_verification_chunks() {
     let client = SftpClient::new(&session);
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("file.bin");
-    let chunk = RESUME_VERIFICATION_BYTES as usize;
+    let chunk = DEFAULT_TRANSFER_CHUNK_SIZE_BYTES;
     let payload: Vec<u8> = (0..chunk * 3 + 17)
         .map(|index| ((index * 37 + index / chunk) % 251) as u8)
         .collect();
@@ -4830,11 +5036,30 @@ async fn upload_resumes_matching_multiple_verification_chunks() {
     );
     let offset = chunk * 2 + 3;
     server.write_remote_file(&partial, &payload[..offset]).await;
+    server.failures.read_requests.lock().unwrap().clear();
     assert_eq!(
-        find_resumable_upload_offset(&client, payload.len() as u64, "/upload", &local, remote,)
-            .await
-            .unwrap(),
+        find_resumable_upload_offset(
+            &client,
+            payload.len() as u64,
+            "/upload",
+            &local,
+            remote,
+            TEST_RESUME_VERIFICATION_PIPELINE_DEPTH,
+        )
+        .await
+        .unwrap(),
         Some(offset as u64)
+    );
+    let verification_reads = server.failures.read_requests.lock().unwrap().clone();
+    assert!(
+        verification_reads.len() > 1,
+        "large verification prefixes must use multiple pipelined READs: {verification_reads:?}"
+    );
+    assert!(
+        verification_reads
+            .iter()
+            .all(|(read_offset, len)| read_offset.saturating_add(*len as u64) <= offset as u64),
+        "verification must not read past the saved prefix: {verification_reads:?}"
     );
 
     client.upload(&source, remote).await.unwrap();
@@ -4885,7 +5110,7 @@ async fn upload_restarts_when_partial_differs_after_first_verification_chunk() {
     let client = SftpClient::new(&session);
     let local_dir = tempfile::tempdir().unwrap();
     let local_path = local_dir.path().join("file.bin");
-    let payload = vec![b'N'; RESUME_VERIFICATION_BYTES as usize * 2 + 1];
+    let payload = vec![b'N'; DEFAULT_TRANSFER_CHUNK_SIZE_BYTES * 2 + 1];
     tokio::fs::write(&local_path, &payload).await.unwrap();
     let remote = "/upload/file.bin";
     let partial_name = format!(
@@ -4893,8 +5118,8 @@ async fn upload_restarts_when_partial_differs_after_first_verification_chunk() {
         resume_partial_suffix(&local_path.display().to_string(), remote)
     );
     let partial = {
-        let mut bytes = payload[..RESUME_VERIFICATION_BYTES as usize + 3].to_vec();
-        bytes[RESUME_VERIFICATION_BYTES as usize + 1] = b'O';
+        let mut bytes = payload[..DEFAULT_TRANSFER_CHUNK_SIZE_BYTES + 3].to_vec();
+        bytes[DEFAULT_TRANSFER_CHUNK_SIZE_BYTES + 1] = b'O';
         bytes
     };
     server
@@ -4980,11 +5205,17 @@ async fn upload_resume_retains_partial_when_size_is_unknown_and_resumes_on_retry
             resume_partial_suffix(&local, remote)
         );
         server.write_remote_file(&partial_path, &payload[..4]).await;
-        let offset =
-            find_resumable_upload_offset(&client, payload.len() as u64, "/upload", &local, remote)
-                .await
-                .unwrap()
-                .unwrap();
+        let offset = find_resumable_upload_offset(
+            &client,
+            payload.len() as u64,
+            "/upload",
+            &local,
+            remote,
+            TEST_RESUME_VERIFICATION_PIPELINE_DEPTH,
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(offset, 4);
 
         // Fail only the recheck after successful content verification.
@@ -5033,9 +5264,16 @@ async fn upload_resume_retains_partial_when_size_is_unknown_and_resumes_on_retry
         assert_ne!(fresh.partial_path_for_test(), partial_path);
         fresh.abort(true).await.unwrap();
         assert_eq!(
-            find_resumable_upload_offset(&client, payload.len() as u64, "/upload", &local, remote,)
-                .await
-                .unwrap(),
+            find_resumable_upload_offset(
+                &client,
+                payload.len() as u64,
+                "/upload",
+                &local,
+                remote,
+                TEST_RESUME_VERIFICATION_PIPELINE_DEPTH,
+            )
+            .await
+            .unwrap(),
             Some(offset)
         );
         client.upload(&local_path, remote).await.unwrap();
@@ -5226,6 +5464,7 @@ async fn download_resumes_from_leftover_local_partial() {
             12,
             &local_path.display().to_string(),
             "/download/file.bin",
+            TEST_RESUME_VERIFICATION_PIPELINE_DEPTH,
         )
         .await,
         Some(4)
@@ -5328,7 +5567,7 @@ async fn download_initial_failure_uses_deterministic_partial_and_retry_resumes()
 #[tokio::test]
 async fn download_resumes_matching_partials_across_verification_chunks() {
     let server = TestSftpServer::start().await;
-    let chunk_size = RESUME_VERIFICATION_BYTES as usize;
+    let chunk_size = DEFAULT_TRANSFER_CHUNK_SIZE_BYTES;
     let payload: Vec<u8> = (0..chunk_size * 3 + 2)
         .map(|index| (index % 251) as u8)
         .collect();
@@ -5350,6 +5589,7 @@ async fn download_resumes_matching_partials_across_verification_chunks() {
             .await
             .unwrap();
 
+        server.failures.read_requests.lock().unwrap().clear();
         assert_eq!(
             find_resumable_download_offset(
                 &mut client.sftp().open("/download/file.bin").await.unwrap(),
@@ -5357,10 +5597,22 @@ async fn download_resumes_matching_partials_across_verification_chunks() {
                 payload.len() as u64,
                 &local,
                 "/download/file.bin",
+                TEST_RESUME_VERIFICATION_PIPELINE_DEPTH,
             )
             .await,
             Some(saved_size as u64),
             "matching partial must resume at {saved_size}"
+        );
+        let verification_reads = server.failures.read_requests.lock().unwrap().clone();
+        assert!(
+            verification_reads.len() > 1,
+            "large verification prefixes must use multiple pipelined READs: {verification_reads:?}"
+        );
+        assert!(
+            verification_reads
+                .iter()
+                .all(|(offset, len)| offset.saturating_add(*len as u64) <= saved_size as u64),
+            "verification must not read past the saved prefix: {verification_reads:?}"
         );
         client
             .download("/download/file.bin", &local_path)
@@ -5414,7 +5666,8 @@ async fn download_preserves_partial_after_verification_read_error_and_resumes_on
             local_dir.path(),
             payload.len() as u64,
             &local,
-            remote
+            remote,
+            TEST_RESUME_VERIFICATION_PIPELINE_DEPTH
         )
         .await,
         Some(4)
@@ -5422,6 +5675,46 @@ async fn download_preserves_partial_after_verification_read_error_and_resumes_on
     client.download(remote, &local_path).await.unwrap();
     assert_eq!(tokio::fs::read(&local_path).await.unwrap(), payload);
     assert!(list_partial_paths(local_dir.path()).is_empty());
+}
+
+#[tokio::test]
+async fn download_rejects_resume_when_remote_truncated_during_verification() {
+    let server = TestSftpServer::start().await;
+    let remote = "/download/file.bin";
+    let payload: Vec<u8> = (0..200).map(|index| (index % 251) as u8).collect();
+    server.write_remote_file(remote, &payload).await;
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session);
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_path = local_dir.path().join("file.bin");
+    let local = local_path.display().to_string();
+    let saved = &payload[..100];
+    let partial_path = local_dir.path().join(format!(
+        ".dockbridge-{}.partial",
+        resume_partial_suffix(&local, remote)
+    ));
+    tokio::fs::write(&partial_path, saved).await.unwrap();
+
+    let mut handle = client.sftp().open(remote).await.unwrap();
+    tokio::fs::write(server.root.join("download/file.bin"), &payload[..50])
+        .await
+        .unwrap();
+
+    assert_eq!(
+        find_resumable_download_offset(
+            &mut handle,
+            local_dir.path(),
+            payload.len() as u64,
+            &local,
+            remote,
+            TEST_RESUME_VERIFICATION_PIPELINE_DEPTH,
+        )
+        .await,
+        None,
+        "a short exact verification read must not be treated as a match"
+    );
+    assert_eq!(tokio::fs::read(&partial_path).await.unwrap(), saved);
+    assert_eq!(list_partial_paths(local_dir.path()), vec![partial_path]);
 }
 
 #[tokio::test]
@@ -5535,7 +5828,7 @@ async fn download_verifies_the_same_handle_when_remote_path_is_replaced() {
 #[tokio::test]
 async fn download_resumes_after_matching_multiple_verification_chunks() {
     let server = TestSftpServer::start().await;
-    let chunk = RESUME_VERIFICATION_BYTES as usize;
+    let chunk = DEFAULT_TRANSFER_CHUNK_SIZE_BYTES;
     let payload: Vec<u8> = (0..chunk * 3 + 13)
         .map(|index| ((index * 37 + index / chunk) % 251) as u8)
         .collect();
@@ -5561,7 +5854,8 @@ async fn download_resumes_after_matching_multiple_verification_chunks() {
                 local_dir.path(),
                 payload.len() as u64,
                 &local,
-                remote
+                remote,
+                TEST_RESUME_VERIFICATION_PIPELINE_DEPTH
             )
             .await,
             Some(saved_size as u64)
@@ -5602,6 +5896,7 @@ async fn download_preserves_resume_partial_after_verification_read_error() {
             payload.len() as u64,
             &local,
             remote,
+            TEST_RESUME_VERIFICATION_PIPELINE_DEPTH,
         )
         .await,
         None
@@ -5710,7 +6005,7 @@ async fn download_restarts_from_zero_when_partial_prefix_mismatches() {
 #[tokio::test]
 async fn download_restarts_when_partial_differs_after_first_verification_chunk() {
     let server = TestSftpServer::start().await;
-    let chunk_size = RESUME_VERIFICATION_BYTES as usize;
+    let chunk_size = DEFAULT_TRANSFER_CHUNK_SIZE_BYTES;
     let remote_content = vec![b'N'; chunk_size * 2 + 1];
     server
         .write_remote_file("/download/file.bin", &remote_content)

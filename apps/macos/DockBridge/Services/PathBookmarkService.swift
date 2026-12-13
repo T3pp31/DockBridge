@@ -54,10 +54,16 @@ final class PathBookmarkService {
         store.remove(id: id)
     }
 
-    func resolveLocalAccess(for bookmark: PathBookmark, preserving preservedURL: URL?) throws -> URL? {
+    func resolveLocalAccess(for bookmark: PathBookmark) throws -> URL? {
         guard let bookmarkData = bookmark.securityScopedBookmark else { return nil }
-        releaseAccess(preserving: preservedURL)
-        let url = try bookmarkService.resolveBookmark(bookmarkData)
+        let url = try bookmarkService.resolveBookmarkURL(bookmarkData)
+        if accessedURL == url {
+            return url
+        }
+        guard bookmarkService.beginAccessing(url) else {
+            throw SecurityScopedBookmarkError.accessDenied
+        }
+        releaseAccess()
         accessedURL = url
         return url
     }
@@ -72,11 +78,9 @@ final class PathBookmarkService {
         return url
     }
 
-    func releaseAccess(preserving preservedURL: URL?) {
+    func releaseAccess() {
         guard let url = accessedURL else { return }
-        if url != preservedURL {
-            bookmarkService.stopAccessing(url)
-        }
+        bookmarkService.stopAccessing(url)
         accessedURL = nil
     }
 }

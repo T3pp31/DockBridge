@@ -24,7 +24,7 @@ workspace = true
 [dependencies]
 async-trait.workspace = true
 dockbridge-core = { path = "../core" }
-tokio.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 # uniffi 0.33 gates `#[uniffi::export]` scaffolding behind `macro-scaffolding`.
 uniffi = { workspace = true, default-features = false, features = ["macro-scaffolding", "tokio"] }
 zeroize.workspace = true
@@ -34,4 +34,5 @@ uniffi = { workspace = true, default-features = false, features = ["build"] }
 
 [dev-dependencies]
 dockbridge-core = { path = "../core", features = ["test-support"] }
+tokio = { workspace = true, features = ["fs", "macros"] }
 tempfile = "3"

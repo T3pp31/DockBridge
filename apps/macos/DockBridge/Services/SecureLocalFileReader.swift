@@ -24,6 +24,45 @@ enum SecureLocalFileReaderError: LocalizedError {
     }
 }
 
+enum SecureLocalFilePermissionsError: LocalizedError {
+    case repairFailed(String)
+    case symlinkNotAllowed
+
+    var errorDescription: String? {
+        switch self {
+        case .repairFailed(let message):
+            return message
+        case .symlinkNotAllowed:
+            return String(localized: "Refusing to follow symbolic link.")
+        }
+    }
+}
+
+enum SecureLocalFilePermissions {
+    /// Sets `0600` without following a symbolic link, including a link swapped
+    /// in after validation. `fchmodat` does not need read permission, so an
+    /// owner-unreadable store can still be repaired (issue #1377).
+    static func setSecurePermissions(for url: URL) throws {
+        let path = url.path
+
+        var linkStat = stat()
+        guard lstat(path, &linkStat) == 0 else {
+            throw SecureLocalFilePermissionsError.repairFailed(String(cString: strerror(errno)))
+        }
+        let fileType = linkStat.st_mode & S_IFMT
+        guard fileType != S_IFLNK else {
+            throw SecureLocalFilePermissionsError.symlinkNotAllowed
+        }
+        guard fileType == S_IFREG else {
+            throw SecureLocalFilePermissionsError.repairFailed("not a regular file")
+        }
+
+        guard fchmodat(AT_FDCWD, path, mode_t(0o600), AT_SYMLINK_NOFOLLOW) == 0 else {
+            throw SecureLocalFilePermissionsError.repairFailed(String(cString: strerror(errno)))
+        }
+    }
+}
+
 enum SecureLocalFileReader {
     /// Local JSON stores are small; this limit prevents pathological files and
     /// files growing during the read from exhausting memory.

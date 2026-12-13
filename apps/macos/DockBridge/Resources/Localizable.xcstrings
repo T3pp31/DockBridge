@@ -35,6 +35,193 @@
         }
       }
     },
+    "Choose whether to save this endpoint as a new connection profile.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose whether to save this endpoint as a new connection profile."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この接続先を新しい接続プロファイルとして保存するか選択してください。"
+          }
+        }
+      }
+    },
+    "Connect only if you expected this link.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect only if you expected this link."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このリンクに心当たりがある場合のみ接続してください。"
+          }
+        }
+      }
+    },
+    "Endpoint: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Endpoint: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続先: %@"
+          }
+        }
+      }
+    },
+    "Invalid endpoint in sftp URL.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid endpoint in sftp URL."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sftp URL の接続先情報が無効です。"
+          }
+        }
+      }
+    },
+    "Invalid port in sftp URL.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid port in sftp URL."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sftp URL のポートが無効です。"
+          }
+        }
+      }
+    },
+    "Invalid remote path in sftp URL.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid remote path in sftp URL."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sftp URL のリモートパスが無効です。"
+          }
+        }
+      }
+    },
+    "Open SFTP Link?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open SFTP Link?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SFTPリンクを開きますか？"
+          }
+        }
+      }
+    },
+    "Remote path: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote path: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リモートパス: %@"
+          }
+        }
+      }
+    },
+    "The connection profile changed before the sftp link was confirmed. Open the link again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connection profile changed before the sftp link was confirmed. Open the link again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認前に接続プロファイルが変更されました。リンクを開き直してください。"
+          }
+        }
+      }
+    },
+    "Save Profile": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Profile"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロファイルを保存"
+          }
+        }
+      }
+    },
+    "Save and Connect": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save and Connect"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存して接続"
+          }
+        }
+      }
+    },
     "Unable to check the remote destination. Try again.": {
       "extractionState": "manual",
       "localizations": {
@@ -4509,6 +4696,23 @@
         }
       }
     },
+    "Maximum concurrent file transfers in one batch (1 ... 4).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maximum concurrent file transfers in one batch (1 ... 4)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1回のバッチで同時に実行するファイル転送の最大数です（1〜4）。"
+          }
+        }
+      }
+    },
     "Maximum concurrent in-flight SFTP WRITE requests (1 ... 256).": {
       "extractionState": "manual",
       "localizations": {
@@ -5236,6 +5440,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "アップロード失敗"
+          }
+        }
+      }
+    },
+    "File parallelism: %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File parallelism: %lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイル転送の並列数: %lld"
           }
         }
       }

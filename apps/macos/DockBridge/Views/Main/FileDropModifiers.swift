@@ -335,19 +335,7 @@ struct LocalFileTable: View {
     @State private var sortOrder = [KeyPathComparator(\LocalFileItem.name, order: .forward)]
 
     var sortedItems: [LocalFileItem] {
-        // Apply the column sort first, then stable-sort folders to the front
-        // (KeyPathComparator cannot order `Bool`, so folder-first is applied
-        // as a stable secondary pass).
-        return viewModel.filteredLocalItems
-            .sorted(using: sortOrder)
-            .enumerated()
-            .sorted { lhs, rhs in
-                if lhs.element.isDirectory != rhs.element.isDirectory {
-                    return lhs.element.isDirectory
-                }
-                return lhs.offset < rhs.offset
-            }
-            .map(\.element)
+        viewModel.sortedLocalItems(using: sortOrder)
     }
 
     var body: some View {
@@ -448,16 +436,7 @@ struct RemoteFileTable: View {
     @State private var sortOrder = [KeyPathComparator(\RemoteFileRecord.name, order: .forward)]
 
     var sortedItems: [RemoteFileRecord] {
-        return viewModel.filteredRemoteItems
-            .sorted(using: sortOrder)
-            .enumerated()
-            .sorted { lhs, rhs in
-                if lhs.element.isDirectory != rhs.element.isDirectory {
-                    return lhs.element.isDirectory
-                }
-                return lhs.offset < rhs.offset
-            }
-            .map(\.element)
+        viewModel.sortedRemoteItems(using: sortOrder)
     }
 
     var body: some View {

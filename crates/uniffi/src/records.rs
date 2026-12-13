@@ -9,6 +9,7 @@ pub struct AppConfigRecord {
     pub transfer_chunk_size_bytes: u64,
     pub transfer_download_pipeline_depth: u64,
     pub transfer_upload_pipeline_depth: u64,
+    pub transfer_file_parallelism: u64,
     pub ssh_inactivity_timeout_secs: Option<u64>,
     pub ssh_keepalive_interval_secs: u64,
     pub known_hosts_path: String,

@@ -24,6 +24,37 @@ const READ_OVERHEAD_LENGTH: u32 = 9;
 // write packet overhead excluding handle: type(1) + id(4) + handle_len(4) + offset(8) + data_len(4)
 const WRITE_OVERHEAD_LENGTH: u32 = 21;
 
+/// Receives ordered file chunks as owned buffers.
+///
+/// Unlike [`AsyncWrite`], this trait transfers ownership of each chunk to the
+/// sink. Sinks that write to positional or blocking file handles can therefore
+/// move the received allocation into the write operation instead of copying it
+/// into a separate buffer first.
+pub trait OwnedChunkWriter {
+    /// Writes one ordered chunk.
+    fn write_chunk(&mut self, chunk: Vec<u8>)
+        -> impl Future<Output = io::Result<()>> + '_;
+}
+
+struct AsyncWriteOwnedChunkWriter<'a, W> {
+    writer: &'a mut W,
+}
+
+impl<W> OwnedChunkWriter for AsyncWriteOwnedChunkWriter<'_, W>
+where
+    W: AsyncWrite + Unpin,
+{
+    fn write_chunk(
+        &mut self,
+        chunk: Vec<u8>,
+    ) -> impl Future<Output = io::Result<()>> + '_ {
+        async move {
+            self.writer.write_all(&chunk).await?;
+            Ok(())
+        }
+    }
+}
+
 struct FileState {
     f_read: StateFn<Option<Vec<u8>>>,
     f_seek: StateFn<u64>,
@@ -239,9 +270,64 @@ impl File {
     where
         W: tokio::io::AsyncWrite + Unpin,
     {
+        let mut writer = AsyncWriteOwnedChunkWriter { writer };
+        self.read_to_owned_chunk_writer_pipelined(&mut writer, max_inflight)
+            .await
+    }
+
+    /// Streams the remote file from the current position to an owned-chunk
+    /// writer, preserving the pipelining behavior of
+    /// [`Self::read_to_writer_pipelined`] while avoiding the copy otherwise
+    /// required to write through a borrowed `AsyncWrite` slice.
+    pub async fn read_to_owned_chunk_writer_pipelined<W>(
+        &mut self,
+        writer: &mut W,
+        max_inflight: usize,
+    ) -> SftpResult<u64>
+    where
+        W: OwnedChunkWriter,
+    {
+        self.read_to_owned_chunk_writer_pipelined_impl(writer, max_inflight, None)
+            .await
+    }
+
+    /// Streams exactly `len` bytes from the current position to an owned-chunk
+    /// writer with pipelined reads. Unlike the unbounded variant, EOF or a
+    /// short read before `len` bytes is an error.
+    pub async fn read_exact_to_owned_chunk_writer_pipelined<W>(
+        &mut self,
+        writer: &mut W,
+        max_inflight: usize,
+        len: u64,
+    ) -> SftpResult<u64>
+    where
+        W: OwnedChunkWriter,
+    {
+        let exact_end = self.pos.checked_add(len).ok_or_else(|| {
+            Error::UnexpectedBehavior("exact pipelined read length overflows u64".to_owned())
+        })?;
+        let total = self
+            .read_to_owned_chunk_writer_pipelined_impl(writer, max_inflight, Some(exact_end))
+            .await?;
+        if total != len {
+            return Err(Error::UnexpectedBehavior(format!(
+                "exact pipelined read ended after {total} bytes, expected {len}"
+            )));
+        }
+        Ok(total)
+    }
+
+    async fn read_to_owned_chunk_writer_pipelined_impl<W>(
+        &mut self,
+        writer: &mut W,
+        max_inflight: usize,
+        exact_end: Option<u64>,
+    ) -> SftpResult<u64>
+    where
+        W: OwnedChunkWriter,
+    {
         use futures::stream::{FuturesUnordered, StreamExt};
         use std::collections::BTreeMap;
-        use tokio::io::AsyncWriteExt;
 
         if max_inflight == 0 {
             return Err(Error::UnexpectedBehavior(
@@ -250,12 +336,15 @@ impl File {
         }
 
         let chunk_size = self.effective_read_len()?;
-        let file_end = self
-            .metadata()
-            .await
-            .ok()
-            .and_then(|m| m.size)
-            .filter(|&size| size >= self.pos);
+        let file_end = match exact_end {
+            Some(end) => Some(end),
+            None => self
+                .metadata()
+                .await
+                .ok()
+                .and_then(|m| m.size)
+                .filter(|&size| size >= self.pos),
+        };
 
         let mut total: u64 = 0;
         let mut next_offset = self.pos;
@@ -343,7 +432,7 @@ impl File {
 
             while let Some(chunk) = pending.remove(&next_to_write) {
                 let n = chunk.len() as u64;
-                writer.write_all(&chunk).await?;
+                writer.write_chunk(chunk).await?;
                 next_to_write += n;
                 total += n;
             }
