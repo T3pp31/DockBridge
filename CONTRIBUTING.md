@@ -43,12 +43,24 @@ commit `apps/macos/DockBridge.xcodeproj`.
 
 ## Checks required before a PR
 
+Use the canonical verification entry points instead of reconstructing the
+individual fmt, Clippy, and test commands:
+
 ```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-swift-format lint -r apps/macos/DockBridge apps/macos/DockBridgeTests  # if maintained
-(cd apps/macos && xcodebuild -scheme DockBridge -destination 'platform=macOS' build test)  # macOS
+cargo xtask verify quick
+cargo xtask feature-map --check
+python3 -B scripts/verify.py --fast
+python3 -B scripts/verify.py --swift
+```
+
+When adding a Python verification script that runs Cargo against the shared
+repository `target/` directory or another shared mutable resource, add its
+filename to `PYTHON_TEST_SERIAL_SCRIPTS` in `scripts/verify.py`.
+
+On macOS, also build and test the app:
+
+```sh
+(cd apps/macos && xcodebuild -scheme DockBridge -destination 'platform=macOS' build test)
 ```
 
 If your change touches Rust internals or transfer behavior, also run
@@ -71,7 +83,7 @@ Labels: `bug`, `enhancement`, `security`, `rust`, `github_actions`,
 
 - One PR per issue; reference the issue with `Closes #NNN`.
 - Keep changes minimal and focused; avoid unrelated refactors.
-- For `crates/*` changes, ensure `cargo test --workspace` and clippy pass.
+- For `crates/*` changes, ensure `cargo xtask verify quick` passes.
 - For `apps/macos` changes, note whether UniFFI bindings were regenerated and
   whether the change is testable on Linux (macOS-only code must at least parse).
 - Update `CHANGELOG.md` under `[Unreleased]` for user-visible changes.

@@ -7,6 +7,25 @@ use crate::sftp::path::{normalize_remote_path, validated_remote_entry};
 use super::errors::is_remote_no_such_file_error;
 use super::{RemoteFile, SftpClient};
 
+fn list_directory_error(err: SftpClientError, path: &str) -> SftpError {
+    match err {
+        SftpClientError::DirectoryListingEntriesExceeded { .. }
+        | SftpClientError::DirectoryListingMetadataBytesExceeded { .. } => {
+            SftpError::DirectoryListingLimitExceeded {
+                path: path.to_string(),
+                message: err.to_string(),
+            }
+        }
+        SftpClientError::Timeout => SftpError::Timeout {
+            path: path.to_string(),
+        },
+        _ => SftpError::ListFailed {
+            path: path.to_string(),
+            message: err.to_string(),
+        },
+    }
+}
+
 impl<'a> SftpClient<'a> {
     /// Resolves a relative remote path to an absolute path.
     pub async fn canonicalize_path(&self, path: &str) -> Result<String, SftpError> {
@@ -91,19 +110,7 @@ impl<'a> SftpClient<'a> {
                 self.directory_listing_max_metadata_bytes,
             )
             .await
-            .map_err(|err| match err {
-                SftpClientError::DirectoryListingEntriesExceeded { .. }
-                | SftpClientError::DirectoryListingMetadataBytesExceeded { .. } => {
-                    SftpError::DirectoryListingLimitExceeded {
-                        path: path.to_string(),
-                        message: err.to_string(),
-                    }
-                }
-                _ => SftpError::ListFailed {
-                    path: path.to_string(),
-                    message: err.to_string(),
-                },
-            })?;
+            .map_err(|err| list_directory_error(err, &path))?;
 
         let mut files = Vec::new();
         for entry in read_dir.by_ref() {
@@ -257,5 +264,18 @@ impl<'a> SftpClient<'a> {
         self.sftp().set_metadata(&path, attrs).await.map_err(|err| {
             SftpError::Other(anyhow::anyhow!("failed to set metadata on '{path}': {err}"))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_directory_timeout_stays_typed() {
+        assert!(matches!(
+            list_directory_error(SftpClientError::Timeout, "/remote"),
+            SftpError::Timeout { ref path } if path == "/remote"
+        ));
     }
 }

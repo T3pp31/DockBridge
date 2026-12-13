@@ -98,6 +98,7 @@ else
   else
     lipo -create "${RUST_LIB_PATHS[@]}" -output "${UNIVERSAL_LIB}"
   fi
+  touch "${UNIVERSAL_LIB}.build.stamp"
 
   # Keep the freshly assembled universal library instead of rebuilding for host.
   DOCKBRIDGE_SKIP_HOST_BUILD=1 ./scripts/generate-uniffi.sh "" release

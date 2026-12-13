@@ -45,6 +45,10 @@ extension TransferTaskRecord: Identifiable {
 extension DockBridgeError {
     var userFriendlyMessage: String {
         switch self {
+        case .Timeout, .ConnectFailed:
+            return String(localized: "Check the host, port, and network connection.")
+        case .ConnectionLost:
+            return String(localized: "The connection was closed. Reconnect and try again.")
         case .HostKeyMismatch:
             return String(localized: "The server's identity has changed. Disconnect and verify with your server administrator.")
         case .HostKeyRejected:
@@ -53,52 +57,17 @@ extension DockBridgeError {
             return String(localized: "Check the username and password.")
         case .PrivateKeyLoadFailed:
             return String(localized: "Unable to load the private key. Check the key file path, permissions, and passphrase.")
-        case .ConnectionLost(let message), .Other(let message), .Config(let message):
-            return Self.friendlyMessage(for: message)
+        case .InvalidRemotePath:
+            return String(localized: "The remote path is invalid.")
+        case .WalkLimitExceeded:
+            return String(localized: "The folder is too large to browse within the configured limits.")
         case .Cancelled:
             return String(localized: "Cancelled")
+        case .Config(let message), .Other(let message):
+            return Self.friendlyMessage(for: message)
         }
     }
 
-    static func isConnectionLostMessage(_ message: String) -> Bool {
-        let lowercased = message.lowercased()
-        if lowercased.contains("session closed")
-            || lowercased.contains("connection reset")
-            || lowercased.contains("broken pipe")
-            || lowercased.contains("connection refused")
-            || lowercased.contains("sender dropped")
-            || lowercased.contains("channel closed")
-            || lowercased.contains("recv error") {
-            return true
-        }
-        // Match disconnect phrases rather than a bare token so a path
-        // segment like "eof.txt" does not tear down a live session (issue #689).
-        return lowercased.contains("unexpected eof")
-            || lowercased.contains("eof while reading")
-            || lowercased.contains("connection closed: eof")
-            || lowercased.contains("eof from server")
-    }
-
-    /// Detects SSH authentication / private-key unlock failures from raw bridge messages.
-    /// Prefer matching the underlying Generic message before friendly mapping.
-    static func isAuthenticationMessage(_ message: String) -> Bool {
-        let lowercased = message.lowercased()
-
-        // Method unavailable is not recoverable via an interactive credential prompt.
-        if lowercased.contains("password authentication is not supported") {
-            return false
-        }
-
-        // Known friendly mapping produced by `friendlyMessage(for:)`.
-        if lowercased.contains("check the username and password") {
-            return true
-        }
-
-        return lowercased.contains("authentication failed")
-            || lowercased.contains("auth failed")
-            || lowercased.contains("failed to load private key")
-            || lowercased.contains("incorrect passphrase")
-    }
 
     static func friendlyMessage(for message: String) -> String {
         let lowercased = message.lowercased()
@@ -172,32 +141,19 @@ extension Error {
     }
 
     var isConnectionLost: Bool {
-        if let error = self as? DockBridgeError {
-            if case .ConnectionLost = error { return true }
-            if case .Other(let message) = error {
-                return DockBridgeError.isConnectionLostMessage(message)
-            }
-            return false
-        }
-        // Non-DockBridge errors carry no typed category; match only what we
-        // created ourselves so localized/system messages cannot be misread.
+        guard let error = self as? DockBridgeError else { return false }
+        if case .ConnectionLost = error { return true }
         return false
     }
 
     /// True when the error represents an authentication / key-passphrase failure.
     var isAuthenticationFailure: Bool {
-        if let error = self as? DockBridgeError {
-            switch error {
-            case .AuthFailed, .PrivateKeyLoadFailed:
-                return true
-            // ConnectionLost is a transport failure, never an auth failure;
-            // only untyped categories keep the message-based fallback.
-            case .Other(let message), .Config(let message):
-                return DockBridgeError.isAuthenticationMessage(message)
-            default:
-                return false
-            }
+        guard let error = self as? DockBridgeError else { return false }
+        switch error {
+        case .AuthFailed, .PrivateKeyLoadFailed:
+            return true
+        default:
+            return false
         }
-        return false
     }
 }

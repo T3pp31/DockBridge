@@ -104,6 +104,7 @@ implementation = [
   "apps/macos/DockBridge/Services/RustBridgeService.swift",
   "apps/macos/DockBridge/ViewModels/ConnectionListViewModel.swift",
   "crates/core/src/ssh/session.rs",
+  "crates/core/src/ssh/algorithm_policy.rs",
   "crates/core/src/ssh/session/prompt_deadline.rs",
   "crates/core/src/ssh/session/types.rs",
   "crates/uniffi/src/lib.rs",
@@ -111,6 +112,7 @@ implementation = [
 verification = ["rust", "macos"]
 test_ids = [
   "rsa_host_key_handshake_and_sftp_session_succeed",
+  "build_client_config_sets_preferred_and_timeout",
   "testAcceptingEndpointChangeKeepsPendingConnectBehindOtherWarningsAndResumes",
   "testDeletingHiddenFailedWarningResumesPendingConnect",
   "testDeletingUnrelatedWarningProfileResumesPendingConnectWhenQueueDrains",
@@ -127,10 +129,17 @@ user_goal = "接続や転送の失敗内容に応じて、再接続・接続設�
 entry_points = ["apps/macos/DockBridge/Views/Main/MainView.swift"]
 implementation = [
   "apps/macos/DockBridge/Models/ErrorRecoveryClassifier.swift",
+  "apps/macos/DockBridge/Models/UniFFIExtensions.swift",
   "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
+  "crates/uniffi/src/errors.rs",
 ]
-verification = ["macos"]
+verification = ["rust", "macos"]
 test_ids = [
+  "list_directory_invalid_path_preserves_structured_error",
+  "map_app_error_classifies_connection_variants",
+  "map_app_error_classifies_sftp_variants",
+  "sftp_validation_errors_keep_their_variant",
+  "testStructuredTransportErrorVariantsUseTypeBasedHandling",
   "testAuthMessagesMapToEditConnection",
   "testDisconnectedMapsToReconnect",
   "testProfileMentionedReturnsNilWhenAmbiguous",
@@ -140,6 +149,7 @@ test_ids = [
   "testProfileMentionedFindsLaterBoundaryMatchAfterInvalidOccurrence",
   "testProfileMentionedAppliesBoundaryToUserHostToken",
   "testTransferFailuresMapToShowInQueue",
+  "testWalkLimitFailureDoesNotShowMissingQueueItem",
 ]
 
 [[feature]]

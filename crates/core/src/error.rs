@@ -257,6 +257,9 @@ pub enum TransferError {
 
     #[error("failed to clean up the partial file after a transfer error: {message}")]
     CleanupFailed { message: String },
+
+    #[error(transparent)]
+    Sftp(SftpError),
 }
 
 /// Security-related errors.
@@ -307,16 +310,6 @@ pub enum ConfigError {
 
     #[error("invalid path {path}: {reason}")]
     InvalidPath { path: String, reason: String },
-}
-
-impl AppError {
-    /// Returns `true` when the error is a host key mismatch.
-    pub fn is_host_key_mismatch(&self) -> bool {
-        matches!(
-            self,
-            AppError::Security(SecurityError::HostKeyMismatch { .. })
-        )
-    }
 }
 
 #[cfg(test)]

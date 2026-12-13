@@ -14,6 +14,12 @@ rust-version = "1.91"
 license = "MIT"
 repository = "https://github.com/T3pp31/DockBridge"
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+lto = "thin"
+
 [workspace.lints.clippy]
 todo = "deny"
 unimplemented = "deny"
