@@ -2,6 +2,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use unicode_normalization::UnicodeNormalization;
+
 use crate::error::SftpError;
 
 fn reject_parent_dir_segment(path: &str) -> Result<(), SftpError> {
@@ -67,6 +69,24 @@ fn normalize_local_path(path: &Path) -> Result<PathBuf, SftpError> {
         }
     }
     Ok(normalized)
+}
+
+/// Conservative destination key for paths whose filesystem may be
+/// case-insensitive or Unicode-normalization-insensitive. False positives only
+/// serialize a batch; false negatives can order overwrite checks incorrectly.
+pub(crate) fn normalization_insensitive_key(value: &str) -> String {
+    value.nfc().collect::<String>().to_lowercase()
+}
+
+/// Resolves existing symlinks in `path` and returns a conservative comparison
+/// key. Unresolvable paths fall back to their lexical representation so batch
+/// validation cannot reject a destination that transfer setup would otherwise
+/// handle.
+pub(crate) async fn local_path_identity_key(path: &Path) -> String {
+    let resolved = resolve_local_path_for_root_check(path)
+        .await
+        .unwrap_or_else(|_| path.to_path_buf());
+    normalization_insensitive_key(&resolved.to_string_lossy())
 }
 
 fn invalid_local_path(path: &Path) -> SftpError {

@@ -6,7 +6,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::{clamp_transfer_chunk_size, DEFAULT_TRANSFER_DOWNLOAD_PIPELINE_DEPTH};
 use crate::error::SftpError;
-use crate::sftp::path::{ensure_local_path_within_root, join_remote_path, normalize_remote_path};
+use crate::sftp::path::{
+    ensure_local_path_within_root, join_remote_path, local_path_identity_key,
+    normalization_insensitive_key, normalize_remote_path,
+};
 use crate::sftp::tree::{
     is_local_directory, local_entry_name, walk_local_directory_with_options,
     walk_remote_directory_with_limits, RemoteFileEntry, WalkLocalDirectoryOptions,
@@ -29,12 +32,22 @@ use super::{default_chunk_size, SftpClient};
 impl<'a> SftpClient<'a> {
     /// Uploads a local file to a remote path.
     pub async fn upload(&self, local_path: &Path, remote_path: &str) -> Result<(), SftpError> {
+        self.upload_with_defaults_cancellable(local_path, remote_path, CancellationToken::new())
+            .await
+    }
+
+    async fn upload_with_defaults_cancellable(
+        &self,
+        local_path: &Path,
+        remote_path: &str,
+        cancellation: CancellationToken,
+    ) -> Result<(), SftpError> {
         self.upload_cancellable(
             local_path,
             remote_path,
             default_chunk_size(),
             TransferOverwritePolicy::default(),
-            CancellationToken::new(),
+            cancellation,
             |_| {},
         )
         .await
@@ -186,13 +199,23 @@ impl<'a> SftpClient<'a> {
 
     /// Downloads a remote file to a local path.
     pub async fn download(&self, remote_path: &str, local_path: &Path) -> Result<(), SftpError> {
+        self.download_with_defaults_cancellable(remote_path, local_path, CancellationToken::new())
+            .await
+    }
+
+    async fn download_with_defaults_cancellable(
+        &self,
+        remote_path: &str,
+        local_path: &Path,
+        cancellation: CancellationToken,
+    ) -> Result<(), SftpError> {
         self.download_cancellable(
             remote_path,
             local_path,
             default_chunk_size(),
             DEFAULT_TRANSFER_DOWNLOAD_PIPELINE_DEPTH,
             TransferOverwritePolicy::default(),
-            CancellationToken::new(),
+            cancellation,
             |_| {},
         )
         .await
@@ -449,30 +472,38 @@ impl<'a> SftpClient<'a> {
                     .await?;
             }
 
+            let skipped = result.skipped;
             let mut files = Vec::with_capacity(result.files.len());
-            for entry in &result.files {
+            let mut remote_destinations = HashSet::new();
+            let mut duplicate_remote_destinations = false;
+            for entry in result.files {
                 let remote_path = join_remote_path(&remote_root, &entry.relative_path)?;
-                files.push((entry.local_path.clone(), remote_path));
+                if !remote_destinations.insert(normalization_insensitive_key(&remote_path)) {
+                    duplicate_remote_destinations = true;
+                }
+                files.push((entry.local_path, remote_path));
             }
 
+            let parallelism = if duplicate_remote_destinations {
+                1
+            } else {
+                self.session.file_parallelism()
+            };
             let cancellation = CancellationToken::new();
             let mut pending = files.into_iter();
             let mut in_flight = FuturesUnordered::new();
             let mut first_error = None;
             loop {
-                while first_error.is_none() && in_flight.len() < self.session.file_parallelism() {
+                while first_error.is_none() && in_flight.len() < parallelism {
                     let Some((local_path, remote_path)) = pending.next() else {
                         break;
                     };
                     let cancellation = cancellation.clone();
                     in_flight.push(async move {
-                        self.upload_cancellable(
+                        self.upload_with_defaults_cancellable(
                             &local_path,
                             &remote_path,
-                            default_chunk_size(),
-                            TransferOverwritePolicy::default(),
                             cancellation,
-                            |_| {},
                         )
                         .await
                         .map(|()| remote_path)
@@ -494,9 +525,9 @@ impl<'a> SftpClient<'a> {
             if let Some(error) = first_error {
                 return Err(error);
             }
-            if !result.skipped.is_empty() {
+            if !skipped.is_empty() {
                 tracing::warn!(
-                    skipped = ?result.skipped,
+                    skipped = ?skipped,
                     "local directory walk skipped unreadable entries"
                 );
             }
@@ -516,8 +547,11 @@ impl<'a> SftpClient<'a> {
     /// Downloads a remote file or directory tree into a local directory,
     /// creating local directories once per batch. Mirrors empty directories.
     ///
-    /// Reports each remote entry via `on_entry` before its transfer runs so
-    /// the caller (e.g. the transfer manager) can enqueue a Pending task.
+    /// Reports each remote entry via `on_entry` when it is admitted for transfer
+    /// so the caller (e.g. the transfer manager) can enqueue a Pending task.
+    /// With parallelism above one, admission can run ahead of completion; a
+    /// reported entry can still be cancelled before transferring bytes when an
+    /// earlier file fails.
     pub async fn download_entries<F>(
         &self,
         remote_path: &str,
@@ -565,9 +599,14 @@ impl<'a> SftpClient<'a> {
             }
 
             let mut files = Vec::with_capacity(result.files.len());
+            let mut local_destinations = HashSet::new();
+            let mut duplicate_local_destinations = false;
             for entry in result.files {
                 let local_path = local_root.join(&entry.relative_path);
                 ensure_local_path_within_root(&local_root, &local_path).await?;
+                if !local_destinations.insert(local_path_identity_key(&local_path).await) {
+                    duplicate_local_destinations = true;
+                }
                 if let Some(parent) = local_path.parent() {
                     let mut ancestor = parent.to_path_buf();
                     while !created_dirs.contains(&ancestor) {
@@ -593,12 +632,17 @@ impl<'a> SftpClient<'a> {
                 files.push((entry, local_path));
             }
 
+            let parallelism = if duplicate_local_destinations {
+                1
+            } else {
+                self.session.file_parallelism()
+            };
             let cancellation = CancellationToken::new();
             let mut pending = files.into_iter();
             let mut in_flight = FuturesUnordered::new();
             let mut first_error = None;
             loop {
-                while first_error.is_none() && in_flight.len() < self.session.file_parallelism() {
+                while first_error.is_none() && in_flight.len() < parallelism {
                     let Some((entry, local_path)) = pending.next() else {
                         break;
                     };
@@ -606,14 +650,10 @@ impl<'a> SftpClient<'a> {
                     on_entry(entry);
                     let cancellation = cancellation.clone();
                     in_flight.push(async move {
-                        self.download_cancellable(
+                        self.download_with_defaults_cancellable(
                             &remote_path,
                             &local_path,
-                            default_chunk_size(),
-                            DEFAULT_TRANSFER_DOWNLOAD_PIPELINE_DEPTH,
-                            TransferOverwritePolicy::default(),
                             cancellation,
-                            |_| {},
                         )
                         .await
                     });

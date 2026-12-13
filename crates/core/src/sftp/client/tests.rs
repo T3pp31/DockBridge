@@ -2789,6 +2789,86 @@ async fn download_entries_admits_multiple_files_before_first_completes() {
 }
 
 #[tokio::test]
+async fn upload_entries_stops_new_files_after_first_failure_and_cleans_inflight_partials() {
+    let server = TestSftpServer::start().await;
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session);
+    let local_dir = tempfile::tempdir().unwrap();
+    let tree = local_dir.path().join("tree");
+    tokio::fs::create_dir(&tree).await.unwrap();
+    for name in ["first.txt", "second.txt", "third.txt"] {
+        tokio::fs::write(tree.join(name), name.as_bytes())
+            .await
+            .unwrap();
+    }
+    server
+        .failures
+        .fail_remote_write
+        .store(true, Ordering::SeqCst);
+    let mut created = None;
+
+    let err = client
+        .upload_entries(&tree, "/upload", &mut created, &mut |_| {})
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, SftpError::UploadFailed { .. }), "{err:?}");
+    assert_eq!(
+        server.failures.open_count.load(Ordering::SeqCst),
+        2,
+        "the two admitted uploads may finish cleanup, but the third file must not start"
+    );
+    assert!(
+        !server.remote_file_exists("/upload/tree/third.txt"),
+        "the failed batch must not start the third upload"
+    );
+    assert!(
+        server.remote_partial_paths().is_empty(),
+        "in-flight uploads must remove their partials after cancellation: {:?}",
+        server.remote_partial_paths()
+    );
+}
+
+#[tokio::test]
+async fn download_entries_stops_new_files_after_first_failure_and_cleans_inflight_partials() {
+    let server = TestSftpServer::start().await;
+    for name in ["first.txt", "second.txt", "third.txt"] {
+        server
+            .write_remote_file(&format!("/download/tree/{name}"), name.as_bytes())
+            .await;
+    }
+    let session = server.connect_session().await;
+    let client = SftpClient::new(&session);
+    let local_dir = tempfile::tempdir().unwrap();
+    server
+        .failures
+        .fail_remote_read
+        .store(true, Ordering::SeqCst);
+
+    let err = client
+        .download_entries("/download/tree", local_dir.path(), |_| {})
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, SftpError::DownloadFailed { .. }), "{err:?}");
+    assert_eq!(
+        server.failures.open_count.load(Ordering::SeqCst),
+        2,
+        "the two admitted downloads may finish cleanup, but the third file must not start"
+    );
+    let downloaded_root = local_dir.path().join("tree");
+    assert!(
+        !downloaded_root.join("third.txt").exists(),
+        "the failed batch must not start the third download"
+    );
+    assert!(
+        list_partial_paths(&downloaded_root).is_empty(),
+        "in-flight downloads must remove their partials after cancellation: {:?}",
+        list_partial_paths(&downloaded_root)
+    );
+}
+
+#[tokio::test]
 async fn download_entry_propagates_missing_path_list_error() {
     // Given: a remote path that does not exist
     let server = TestSftpServer::start().await;

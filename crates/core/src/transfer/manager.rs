@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::{AppConfig, DirectoryWalkLimits};
 use crate::error::{SftpError, TransferError};
+use crate::sftp::path::{local_path_identity_key, normalization_insensitive_key};
 use crate::sftp::{
     ensure_local_path_within_root, is_local_directory, join_remote_path, local_entry_name,
     normalize_remote_path, parent_remote_path, walk_local_directory_with_options,
@@ -1302,7 +1303,7 @@ impl TransferManager {
         tasks: Vec<TransferTask>,
         overwrite_policy: TransferOverwritePolicy,
     ) -> Result<(Vec<TransferTask>, BatchResult), TransferError> {
-        let parallelism = if has_duplicate_local_destinations(&tasks) {
+        let parallelism = if has_duplicate_local_destinations(&tasks).await {
             1
         } else {
             self.file_parallelism
@@ -1346,19 +1347,26 @@ fn transfer_error_from_sftp(error: SftpError) -> TransferError {
 }
 
 /// Duplicate upload destinations must stay input-ordered so overwrite checks
-/// observe earlier completions.
+/// observe earlier completions. Case and Unicode normalization are folded
+/// conservatively because remote filesystems do not advertise those rules.
 fn has_duplicate_remote_destinations(tasks: &[TransferTask]) -> bool {
     let mut seen = HashSet::new();
     tasks
         .iter()
-        .any(|task| !seen.insert(task.remote_path.as_str()))
+        .any(|task| !seen.insert(normalization_insensitive_key(&task.remote_path)))
 }
 
 /// Duplicate download destinations must stay input-ordered so overwrite checks
-/// observe earlier completions.
-fn has_duplicate_local_destinations(tasks: &[TransferTask]) -> bool {
+/// observe earlier completions. The key resolves existing local symlinks and
+/// folds case/Unicode normalization for filesystems such as APFS.
+async fn has_duplicate_local_destinations(tasks: &[TransferTask]) -> bool {
     let mut seen = HashSet::new();
-    tasks.iter().any(|task| !seen.insert(&task.local_path))
+    for task in tasks {
+        if !seen.insert(local_path_identity_key(&task.local_path).await) {
+            return true;
+        }
+    }
+    false
 }
 
 fn transfer_error_from_message(message: String) -> TransferError {
@@ -2756,6 +2764,95 @@ mod tests {
         }
     }
 
+    #[test]
+    fn duplicate_remote_destination_detection_folds_case_and_unicode_normalization() {
+        let manager = TransferManager::new(&AppConfig::default());
+        let first = manager.make_test_task(
+            0,
+            TransferDirection::Upload,
+            Path::new("first.txt"),
+            "/upload/Report.txt",
+        );
+        let case_variant = manager.make_test_task(
+            0,
+            TransferDirection::Upload,
+            Path::new("second.txt"),
+            "/upload/report.txt",
+        );
+        assert!(has_duplicate_remote_destinations(&[first, case_variant]));
+
+        let composed = manager.make_test_task(
+            0,
+            TransferDirection::Upload,
+            Path::new("first.txt"),
+            "/upload/e\u{301}.txt",
+        );
+        let precomposed = manager.make_test_task(
+            0,
+            TransferDirection::Upload,
+            Path::new("second.txt"),
+            "/upload/\u{e9}.txt",
+        );
+        assert!(has_duplicate_remote_destinations(&[composed, precomposed,]));
+    }
+
+    #[tokio::test]
+    async fn duplicate_local_destination_detection_folds_case_and_unicode_normalization() {
+        let directory = tempfile::tempdir().unwrap();
+        let manager = TransferManager::new(&AppConfig::default());
+        let first = manager.make_test_task(
+            0,
+            TransferDirection::Download,
+            &directory.path().join("Report.txt"),
+            "/download/first.txt",
+        );
+        let case_variant = manager.make_test_task(
+            0,
+            TransferDirection::Download,
+            &directory.path().join("report.txt"),
+            "/download/second.txt",
+        );
+        assert!(has_duplicate_local_destinations(&[first, case_variant]).await);
+
+        let composed = manager.make_test_task(
+            0,
+            TransferDirection::Download,
+            &directory.path().join("e\u{301}.txt"),
+            "/download/first.txt",
+        );
+        let precomposed = manager.make_test_task(
+            0,
+            TransferDirection::Download,
+            &directory.path().join("\u{e9}.txt"),
+            "/download/second.txt",
+        );
+        assert!(has_duplicate_local_destinations(&[composed, precomposed]).await);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn duplicate_local_destination_detection_resolves_existing_symlinks() {
+        let directory = tempfile::tempdir().unwrap();
+        let actual = directory.path().join("actual");
+        tokio::fs::create_dir(&actual).await.unwrap();
+        std::os::unix::fs::symlink(&actual, directory.path().join("link")).unwrap();
+        let manager = TransferManager::new(&AppConfig::default());
+        let through_link = manager.make_test_task(
+            0,
+            TransferDirection::Download,
+            &directory.path().join("link/shared.txt"),
+            "/download/first.txt",
+        );
+        let direct = manager.make_test_task(
+            0,
+            TransferDirection::Download,
+            &actual.join("shared.txt"),
+            "/download/second.txt",
+        );
+
+        assert!(has_duplicate_local_destinations(&[through_link, direct]).await);
+    }
+
     #[tokio::test]
     async fn upload_batch_file_parallelism_is_configurable_and_bounded() {
         for (parallelism, expected_max_in_progress) in [(1_usize, 1_usize), (2, 2)] {
@@ -2843,6 +2940,45 @@ mod tests {
             assert_eq!(finished[0].remote_path, "/upload/first.txt");
             assert_eq!(finished[1].remote_path, "/upload/second.txt");
         }
+    }
+
+    #[tokio::test]
+    async fn execute_task_batch_restores_input_order_after_out_of_order_completion() {
+        let manager = TransferManager::new(&AppConfig::default());
+        let first = manager.make_test_task(
+            0,
+            TransferDirection::Upload,
+            Path::new("first.txt"),
+            "/upload/first.txt",
+        );
+        let second = manager.make_test_task(
+            0,
+            TransferDirection::Upload,
+            Path::new("second.txt"),
+            "/upload/second.txt",
+        );
+        let first_id = first.id;
+        let second_id = second.id;
+
+        let (finished, batch) = manager
+            .execute_task_batch(vec![first, second], 2, |mut task| async move {
+                let delay = if task.remote_path.ends_with("first.txt") {
+                    Duration::from_millis(30)
+                } else {
+                    Duration::ZERO
+                };
+                tokio::time::sleep(delay).await;
+                task.status = TransferStatus::Completed;
+                Ok(task)
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(batch.succeeded, 2);
+        assert_eq!(
+            finished.iter().map(|task| task.id).collect::<Vec<_>>(),
+            vec![first_id, second_id]
+        );
     }
 
     #[tokio::test]

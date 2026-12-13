@@ -54,6 +54,8 @@ pub struct FailureConfig {
     pub successful_write_count: AtomicU64,
     /// Total WRITE requests handled by the test server (F34).
     pub write_count: AtomicU64,
+    /// Total OPEN requests handled by the test server.
+    pub open_count: AtomicU64,
     /// Recorded `(offset, len)` of every successful WRITE request (F44).
     pub write_requests: Mutex<Vec<(u64, usize)>>,
     /// Recorded `(offset, len)` of every successful READ request (F44).
@@ -703,6 +705,7 @@ impl russh_sftp::server::Handler for SftpHandler {
         pflags: OpenFlags,
         attrs: FileAttributes,
     ) -> Result<Handle, Self::Error> {
+        self.failures.open_count.fetch_add(1, Ordering::SeqCst);
         let local = self.resolve(&filename);
         if !self.is_within_root(&local) {
             return Err(StatusCode::PermissionDenied);
