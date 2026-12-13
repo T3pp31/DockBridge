@@ -96,13 +96,10 @@ class ReleaseGatingTests(unittest.TestCase):
                 self.assertTrue(step(self.diag_action, name, indent="    "))
 
         # Issues #1554/#264: the successful attempt is passed explicitly to
-        # verification, while retrying a watchdog kill requires a readable
-        # zero-failure result bundle rather than absence of log failure lines.
+        # verification; retry behavior is exercised by test-ci-xcodebuild.py.
         test_step = step(self.action, "Test macOS app", indent="    ")
         verify_step = step(self.action, "Verify macOS test result counts", indent="    ")
         self.assertIn("id: test", test_step)
-        self.assertIn('echo "xcresult=${xcresult}" >> "$GITHUB_OUTPUT"', test_step)
-        self.assertIn('if [ "$rc" -eq 142 ] && [ "$xcresult_readable" = true ]', test_step)
         self.assertIn("steps.test.outputs.xcresult", verify_step)
         self.assertNotIn('for xcresult in "$XCODEBUILD_TEST_ARTIFACT_PREFIX"-*.xcresult', verify_step)
 

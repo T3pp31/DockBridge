@@ -98,8 +98,9 @@ runs:
       # Retry decision evidence:
       #   - A readable .xcresult (written to disk by xcodebuild, immune to
       #     stdio buffering) must confirm zero failed tests before a watchdog
-      #     kill may be retried. Missing/corrupt bundles are inconclusive and
-      #     fail without retry.
+      #     kill may be retried. A missing/corrupt bundle is retry evidence only
+      #     when the log proves the kill happened before "Testing started";
+      #     after tests start it is inconclusive and fails without retry.
       #   - Log failure lines remain decisive when present, but their absence
       #     is never retry evidence because SIGALRM can discard buffered lines.
       # E2E/verify tests that are skipped (XCTSkip) never appear as failures,
@@ -150,25 +151,30 @@ runs:
             DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS=TestSupport/DockBridgeTest.entitlements 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
           echo "::endgroup::"
           if [ "$rc" -eq 0 ]; then
-            echo "xcresult=${xcresult}" >> "$GITHUB_OUTPUT"
+            if ! echo "xcresult=${xcresult}" >> "$GITHUB_OUTPUT"; then
+              echo "::error::Failed to write the successful .xcresult step output"
+              exit 1
+            fi
             exit 0
           fi
-          # Authoritative retry evidence: a readable .xcresult with zero failed
-          # tests. A missing/corrupt bundle is inconclusive, so it must not be
-          # retried using only log output that may have been lost with the kill.
+          # Authoritative retry evidence after tests start: a readable .xcresult
+          # with zero failed tests. A missing/corrupt bundle is inconclusive then;
+          # before "Testing started" no test failure can have occurred yet.
           xcresult_failed=""
+          xcresult_expected_failures=""
           xcresult_readable=false
           if [ -d "$xcresult" ]; then
             xcresult_json=$(xcrun xcresulttool get test-results summary --path "$xcresult" 2>/dev/null) || xcresult_json=""
             if [ -n "$xcresult_json" ]; then
               xcresult_failed=$(printf '%s' "$xcresult_json" | jq -r '.failedTests // empty' 2>/dev/null) || xcresult_failed=""
-              if [[ "$xcresult_failed" =~ ^[0-9]+$ ]]; then
+              xcresult_expected_failures=$(printf '%s' "$xcresult_json" | jq -r '.expectedFailures // empty' 2>/dev/null) || xcresult_expected_failures=""
+              if [[ "$xcresult_failed" =~ ^[0-9]+$ ]] && [[ "$xcresult_expected_failures" =~ ^[0-9]+$ ]]; then
                 xcresult_readable=true
               fi
             fi
           fi
-          if [ "$xcresult_readable" = true ] && [ "$xcresult_failed" -gt 0 ]; then
-            echo "::error::xcodebuild reported ${xcresult_failed} failed test(s) in the result bundle; failing without retry"
+          if [ "$xcresult_readable" = true ] && { [ "$xcresult_failed" -gt 0 ] || [ "$xcresult_expected_failures" -gt 0 ]; }; then
+            echo "::error::xcodebuild reported ${xcresult_failed} failed test(s) and ${xcresult_expected_failures} expected failure(s) in the result bundle; failing without retry"
             exit "$rc"
           fi
           # Failure lines are still decisive when present, but absence is not
@@ -177,19 +183,27 @@ runs:
             exit "$rc"
           fi
           # Retry only an explicit watchdog kill (perl alarm => SIGALRM =>
-          # exit 142) when the result bundle independently confirms that no
-          # failure was recorded. Any other nonzero exit (xcodebuild usage /
-          # destination errors, crash) is deterministic and must fail fast.
-          if [ "$rc" -eq 142 ] && [ "$xcresult_readable" = true ] && [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
+          # exit 142) when the result bundle confirms that no failure was
+          # recorded, or when a pre-start stall means no test had run. Any other
+          # nonzero exit (usage / destination errors, crash) is deterministic.
+          retryable_stall=false
+          if [ "$rc" -eq 142 ] && [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
+            if [ "$xcresult_readable" = true ] && [ "$xcresult_failed" -eq 0 ] && [ "$xcresult_expected_failures" -eq 0 ]; then
+              retryable_stall=true
+            elif [ "$xcresult_readable" = false ] && ! grep -q "Testing started" "$log"; then
+              retryable_stall=true
+            fi
+          fi
+          if [ "$retryable_stall" = true ]; then
             echo "::warning::xcodebuild test stalled (exit ${rc}); retrying once"
-            # Kill leftover xcodebuild in this step's process group (the run
-            # shell, perl -> exec xcodebuild, and its test subprocesses share
-            # one PGID). Match the executable exactly: a full-command pattern
-            # also matches the shell carrying this script and kills the step.
+            # Kill leftover xcodebuild/xctest in this step's process group
+            # (the run shell, perl -> exec xcodebuild, and its test subprocesses
+            # share one PGID). Exact executable matching cannot match the shell.
             # Other process groups cannot be reached through `-g <pgid>` (#267).
             our_pgid=$(ps -o pgid= -p $$ | tr -d ' ')
             if [ -n "$our_pgid" ]; then
               pkill -g "$our_pgid" -x xcodebuild 2>/dev/null || true
+              pkill -g "$our_pgid" -x xctest 2>/dev/null || true
             fi
             # TEST_HOST lives outside our_pgid. Kill only DockBridge PIDs that
             # appeared after this step started so the retry is a fresh host.
