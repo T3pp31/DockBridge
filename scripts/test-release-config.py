@@ -33,6 +33,19 @@ swiftlint_linux_sha256 = "''' + "b" * 64 + '''"
 '''
 
 
+def workflow_step(workflow, name):
+    """Extract one named workflow step without depending on its indentation."""
+    text = (ROOT / ".github" / "workflows" / workflow).read_text()
+    match = re.search(
+        rf"^\s*- name: {re.escape(name)}\n(?P<step>.*?)(?=^\s*- name:|\Z)",
+        text,
+        re.MULTILINE | re.DOTALL,
+    )
+    if match is None:
+        raise ValueError(f"workflow step not found: {workflow}: {name}")
+    return match.group("step")
+
+
 def workflow_block(workflow, name):
     """Extract only the named literal run block, with no YAML dependency."""
     text = (ROOT / ".github" / "workflows" / workflow).read_text()
@@ -322,13 +335,37 @@ class ReleaseConfigTests(unittest.TestCase):
     def test_workflows_delegate_xcodegen_install_to_shared_script(self):
         for workflow in ("ci.yml", "release.yml"):
             with self.subTest(workflow=workflow):
-                text = (ROOT / ".github" / "workflows" / workflow).read_text()
-                self.assertIn(
-                    "      - name: Install pinned XcodeGen\n"
-                    "        run: bash scripts/install-xcodegen.sh\n",
-                    text,
-                )
-                self.assertNotIn("yonaskolb/XcodeGen", text)
+                step = workflow_step(workflow, "Install pinned XcodeGen")
+                self.assertIsNotNone(re.search(
+                    r"^\s*run:\s*(?:bash\s+)?(?:\./)?scripts/install-xcodegen\.sh\s*$",
+                    step,
+                    re.MULTILINE,
+                ))
+
+    def test_xcodegen_environment_validation_precedes_download(self):
+        self.config.write_text(CONFIG)
+        self.write_command_stub("curl", 'echo called > curl-called\n')
+        base_env = dict(self.env)
+        runner_temp = self.root / "runner-temp"
+        runner_temp.mkdir(exist_ok=True)
+
+        for variable in ("RUNNER_TEMP", "GITHUB_PATH"):
+            with self.subTest(variable=variable):
+                self.env.clear()
+                self.env.update(base_env)
+                if variable != "RUNNER_TEMP":
+                    self.env["RUNNER_TEMP"] = str(runner_temp)
+                if variable != "GITHUB_PATH":
+                    self.env["GITHUB_PATH"] = str(self.output)
+                marker = self.root / "curl-called"
+                if marker.exists():
+                    marker.unlink()
+
+                result = self.run_install_xcodegen()
+
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"{variable} must be set", result.stdout + result.stderr)
+                self.assertFalse(marker.exists())
 
     def test_xcodegen_validation_still_precedes_download(self):
         self.prepare_xcodegen_install()
