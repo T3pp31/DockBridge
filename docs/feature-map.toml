@@ -28,6 +28,11 @@ test_ids = [
   "testLoadProfilesRejectsSymlinkedStoreFile",
   "testProtectedKeyReloadCachesKeyAndSkipsRepeatedKeychainReads",
   "testDeleteKeyInvalidatesCachedSigningKey",
+  "testConnectLoadsSavedKeychainCredentialsOffMainThread",
+  "testConnectLoadsSavedKeychainPassphraseOffMainThread",
+  "testConnectReportsKeychainPasswordReadFailure",
+  "testConnectUsesCredentialSnapshotWhenSessionCredentialChangesDuringKeychainRead",
+  "testDeleteDuringKeychainCredentialReadWaitsForInFlightConnect",
   "testDeleteKeyInvalidatesCachedSigningKeyAcrossInstances",
   "testObservedKeyAbsenceInvalidatesCachedSigningKeyAcrossInstances",
 ]
