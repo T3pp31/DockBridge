@@ -7,7 +7,8 @@ private struct FilteredFileItemsCache<Item> {
     private var inputVersion: Int?
     private var filter = ""
     private var cachedItems: [Item]?
-    private(set) var computationCount = 0
+    /// Identity of the filtered output consumed by the sorted-items cache.
+    private(set) var revision = 0
 
     mutating func items(
         inputVersion: Int,
@@ -18,7 +19,7 @@ private struct FilteredFileItemsCache<Item> {
         if self.inputVersion == inputVersion, self.filter == filter, let cachedItems {
             return cachedItems
         }
-        computationCount += 1
+        revision += 1
         let output: [Item]
         if filter.isEmpty {
             output = source
@@ -35,21 +36,28 @@ private struct FilteredFileItemsCache<Item> {
 }
 
 private struct FolderFirstSortedItemsCache<Item> {
-    private var inputVersion: Int?
+    private var sourceRevision: Int?
     private var sortOrder: [KeyPathComparator<Item>] = []
     private var cachedItems: [Item]?
+    #if DEBUG
     private(set) var computationCount = 0
+    #endif
 
     mutating func items(
-        inputVersion: Int,
+        sourceRevision: Int,
         source: [Item],
         sortOrder: [KeyPathComparator<Item>],
         isDirectory: (Item) -> Bool
     ) -> [Item] {
-        if self.inputVersion == inputVersion, self.sortOrder == sortOrder, let cachedItems {
+        if self.sourceRevision == sourceRevision,
+           self.sortOrder == sortOrder,
+           let cachedItems {
             return cachedItems
         }
+        #if DEBUG
         computationCount += 1
+        #endif
+        // INVARIANT: KeyPathComparator cannot order Bool; use a stable partition after the column sort.
         var directories: [Item] = []
         var files: [Item] = []
         for item in source.sorted(using: sortOrder) {
@@ -60,7 +68,7 @@ private struct FolderFirstSortedItemsCache<Item> {
             }
         }
         let output = directories + files
-        self.inputVersion = inputVersion
+        self.sourceRevision = sourceRevision
         self.sortOrder = sortOrder
         cachedItems = output
         return output
@@ -85,7 +93,7 @@ final class MainViewModel: ObservableObject {
     @Published private(set) var localItems: [LocalFileItem] = [] {
         didSet {
             cachedDisplayedLocalItems = nil
-            localFileItemsVersion &+= 1
+            localFileItemsVersion += 1
         }
     }
     @Published var remotePath = "/" {
@@ -98,7 +106,7 @@ final class MainViewModel: ObservableObject {
     @Published private(set) var remoteItems: [RemoteFileRecord] = [] {
         didSet {
             cachedDisplayedRemoteItems = nil
-            remoteFileItemsVersion &+= 1
+            remoteFileItemsVersion += 1
         }
     }
     @Published private(set) var showHiddenFiles: Bool
@@ -106,7 +114,6 @@ final class MainViewModel: ObservableObject {
         didSet {
             if oldValue != localFilter {
                 cachedDisplayedLocalItems = nil
-                localFileItemsVersion &+= 1
             }
         }
     }
@@ -114,7 +121,6 @@ final class MainViewModel: ObservableObject {
         didSet {
             if oldValue != remoteFilter {
                 cachedDisplayedRemoteItems = nil
-                remoteFileItemsVersion &+= 1
             }
         }
     }
@@ -909,17 +915,20 @@ final class MainViewModel: ObservableObject {
     }
 
     func sortedLocalItems(using sortOrder: [KeyPathComparator<LocalFileItem>]) -> [LocalFileItem] {
-        localSortedItemsCache.items(
-            inputVersion: localFileItemsVersion,
-            source: filteredLocalItems,
+        let source = filteredLocalItems
+        return localSortedItemsCache.items(
+            sourceRevision: localFilteredItemsCache.revision,
+            source: source,
             sortOrder: sortOrder,
             isDirectory: { $0.isDirectory }
         )
     }
 
+    #if DEBUG
     var localFileTableCacheMetricsForTesting: (filterComputations: Int, sortComputations: Int) {
-        (localFilteredItemsCache.computationCount, localSortedItemsCache.computationCount)
+        (localFilteredItemsCache.revision, localSortedItemsCache.computationCount)
     }
+    #endif
 
     var localTableItems: [LocalFileItem] {
         var items = filteredLocalItems
@@ -939,17 +948,20 @@ final class MainViewModel: ObservableObject {
     }
 
     func sortedRemoteItems(using sortOrder: [KeyPathComparator<RemoteFileRecord>]) -> [RemoteFileRecord] {
-        remoteSortedItemsCache.items(
-            inputVersion: remoteFileItemsVersion,
-            source: filteredRemoteItems,
+        let source = filteredRemoteItems
+        return remoteSortedItemsCache.items(
+            sourceRevision: remoteFilteredItemsCache.revision,
+            source: source,
             sortOrder: sortOrder,
             isDirectory: { $0.isDirectory }
         )
     }
 
+    #if DEBUG
     var remoteFileTableCacheMetricsForTesting: (filterComputations: Int, sortComputations: Int) {
-        (remoteFilteredItemsCache.computationCount, remoteSortedItemsCache.computationCount)
+        (remoteFilteredItemsCache.revision, remoteSortedItemsCache.computationCount)
     }
+    #endif
 
     var remoteTableItems: [RemoteFileRecord] {
         var items = filteredRemoteItems
