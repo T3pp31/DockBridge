@@ -269,8 +269,11 @@ final class MainViewModel: ObservableObject {
     private let remoteEditStore: RemoteEditSessionStore
     private var lastRemoteEditErrorMessage: String?
     private var cancellables = Set<AnyCancellable>()
+    typealias LocalItemsLoader = @Sendable (URL, Bool) throws -> [LocalFileItem]
+
     private let pathBookmarkService: PathBookmarkService
     private let trashLocalItemOperation: @Sendable (URL) throws -> Void
+    private let localItemsLoader: LocalItemsLoader
     private var localInfoLoadGeneration = 0
     private var defaultLocalAccessURL: URL?
     private var lastAppliedDefaultLocalPath: String
@@ -305,7 +308,10 @@ final class MainViewModel: ObservableObject {
             try FileManager.default.trashItem(at: url, resultingItemURL: nil)
         },
         remoteEditTempRoot: URL? = nil,
-        openFileOperation: @escaping (URL) -> Bool = { SystemWorkspaceService.open($0) }
+        openFileOperation: @escaping (URL) -> Bool = { SystemWorkspaceService.open($0) },
+        localItemsLoader: @escaping LocalItemsLoader = { directory, includesHiddenFiles in
+            try LocalFileItem.list(directory: directory, showHiddenFiles: includesHiddenFiles)
+        }
     ) {
         self.settings = settings
         self.bookmarkService = bookmarkService
@@ -317,6 +323,7 @@ final class MainViewModel: ObservableObject {
         self.connectionList = connectionList
         self.transferQueue = transferQueue
         self.trashLocalItemOperation = trashLocalItemOperation
+        self.localItemsLoader = localItemsLoader
         let editTempRoot = remoteEditTempRoot
             ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
                 .appendingPathComponent(Self.remoteOpenTempFolderName, isDirectory: true)
@@ -428,6 +435,8 @@ final class MainViewModel: ObservableObject {
         }
     }
 
+    var localReloadGenerationForTesting: Int { localLoadGeneration }
+
     func reloadLocal() {
         cachedDisplayedLocalItems = nil
         let directory = localPath
@@ -435,11 +444,12 @@ final class MainViewModel: ObservableObject {
         localLoadGeneration += 1
         let generation = localLoadGeneration
 
+        let loader = localItemsLoader
         Task {
             let items: [LocalFileItem]
             do {
                 items = try await BlockingWork.run(priority: .userInitiated) {
-                    try LocalFileItem.list(directory: directory, showHiddenFiles: includesHiddenFiles)
+                    try loader(directory, includesHiddenFiles)
                 }
             } catch {
                 guard generation == localLoadGeneration else { return }
@@ -518,6 +528,7 @@ final class MainViewModel: ObservableObject {
         }
 
         do {
+            var restoredRemoteListing: (path: String, items: [RemoteFileRecord])?
             try await prepareRemoteWorkingDirectory(connectionGeneration: generation)
             guard generation == connectionGeneration, bridge.isConnected else { return }
             if let profileID = lastConnectedProfileID ?? bridge.connectedProfileID,
@@ -525,15 +536,15 @@ final class MainViewModel: ObservableObject {
                 // A configured initial path takes priority; the last visited
                 // path is only a fallback.
                 let targetRemote = profile.initialRemotePath ?? profile.lastRemotePath
-                if let savedRemotePath = targetRemote, !savedRemotePath.isEmpty {
-                    if await remoteDirectoryExists(savedRemotePath) {
-                        guard generation == connectionGeneration, bridge.isConnected else { return }
-                        applyRemotePath(savedRemotePath, recordHistory: false)
-                        remoteHistory.reset(to: savedRemotePath)
-                    }
+                if let savedRemotePath = targetRemote, !savedRemotePath.isEmpty,
+                   let items = await remoteDirectoryListing(savedRemotePath) {
+                    guard generation == connectionGeneration, bridge.isConnected else { return }
+                    applyRemotePath(savedRemotePath, recordHistory: false)
+                    remoteHistory.reset(to: savedRemotePath)
+                    restoredRemoteListing = (path: savedRemotePath, items: items)
                 }
             }
-            await reloadRemote()
+            await reloadRemote(prefetched: restoredRemoteListing)
             guard generation == connectionGeneration, bridge.isConnected else { return }
             if let profileID = lastConnectedProfileID ?? bridge.connectedProfileID,
                let profile = connectionList.profiles.first(where: { $0.id == profileID }) {
@@ -546,7 +557,6 @@ final class MainViewModel: ObservableObject {
                     if FileManager.default.fileExists(atPath: localURL.path) {
                         guard generation == connectionGeneration, bridge.isConnected else { return }
                         applyLocalPath(localURL, recordHistory: false)
-                        reloadLocal()
                     }
                 }
             }
@@ -607,7 +617,6 @@ final class MainViewModel: ObservableObject {
                     preserving: defaultLocalAccessURL
                 ) {
                     applyLocalPath(url)
-                    reloadLocal()
                     return
                 }
             } catch {
@@ -616,7 +625,6 @@ final class MainViewModel: ObservableObject {
         }
 
         applyLocalPath(URL(fileURLWithPath: bookmark.path, isDirectory: true))
-        reloadLocal()
     }
 
     private func releasePathBookmarkAccess() {
@@ -632,13 +640,8 @@ final class MainViewModel: ObservableObject {
         }
     }
 
-    private func remoteDirectoryExists(_ path: String) async -> Bool {
-        do {
-            _ = try await bridge.listDirectory(path: path)
-            return true
-        } catch {
-            return false
-        }
+    private func remoteDirectoryListing(_ path: String) async -> [RemoteFileRecord]? {
+        try? await bridge.listDirectory(path: path)
     }
 
     func prepareRemoteWorkingDirectory(connectionGeneration generation: Int) async throws {
@@ -700,7 +703,9 @@ final class MainViewModel: ObservableObject {
         Task { await reloadRemote() }
     }
 
-    func reloadRemote() async {
+    func reloadRemote(
+        prefetched: (path: String, items: [RemoteFileRecord])? = nil
+    ) async {
         cachedDisplayedRemoteItems = nil
         guard bridge.isConnected else {
             remoteItems = []
@@ -714,7 +719,12 @@ final class MainViewModel: ObservableObject {
         isLoadingRemote = true
 
         do {
-            let items = try await bridge.listDirectory(path: path)
+            let items: [RemoteFileRecord]
+            if let prefetched, prefetched.path == path {
+                items = prefetched.items
+            } else {
+                items = try await bridge.listDirectory(path: path)
+            }
             let filtered = items.filter { item in
                 guard RemotePath.pathMatchesEntry(
                     parent: path,
