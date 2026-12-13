@@ -60,10 +60,10 @@ final class PathBookmarkService {
         if accessedURL == url {
             return url
         }
-        releaseAccess()
         guard bookmarkService.beginAccessing(url) else {
             throw SecurityScopedBookmarkError.accessDenied
         }
+        releaseAccess()
         accessedURL = url
         return url
     }

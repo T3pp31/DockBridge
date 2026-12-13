@@ -1288,8 +1288,8 @@ final class MainViewModel: ObservableObject {
     func commitLocalRename() async {
         guard let target = localRenameTarget else { return }
         let name = localRenameText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard RemotePath.isValidEntryName(name) else {
-            errorMessage = RemoteEntryNameError.invalidCharacters.localizedDescription
+        guard EntryNameValidator.isValidSingleComponent(name) else {
+            errorMessage = LocalFileOperationError.invalidName.localizedDescription
             return
         }
         guard name != target.name else {
@@ -1321,8 +1321,8 @@ final class MainViewModel: ObservableObject {
 
     func commitLocalMkdir() async {
         let name = localMkdirName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard RemotePath.isValidEntryName(name) else {
-            errorMessage = RemoteEntryNameError.invalidCharacters.localizedDescription
+        guard EntryNameValidator.isValidSingleComponent(name) else {
+            errorMessage = LocalFileOperationError.invalidName.localizedDescription
             return
         }
         do {

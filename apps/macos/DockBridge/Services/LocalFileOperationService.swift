@@ -1,10 +1,13 @@
 import Foundation
 
 enum LocalFileOperationError: LocalizedError {
+    case invalidName
     case itemAlreadyExists(String)
 
     var errorDescription: String? {
         switch self {
+        case .invalidName:
+            return String(localized: "The name cannot be '.'/'..' or contain '/' or null characters.")
         case .itemAlreadyExists(let name):
             return String(
                 format: String(localized: "A file or folder named '%@' already exists."),
@@ -41,8 +44,8 @@ enum LocalFileOperationService {
     }
 
     static func renameItem(at source: URL, to name: String, originalName: String) async throws -> URL {
-        guard RemotePath.isValidEntryName(name) else {
-            throw RemoteEntryNameError.invalidCharacters
+        guard EntryNameValidator.isValidSingleComponent(name) else {
+            throw LocalFileOperationError.invalidName
         }
         let destination = source.deletingLastPathComponent().appendingPathComponent(name)
         try await BlockingWork.run(priority: .userInitiated) {
@@ -56,6 +59,9 @@ enum LocalFileOperationService {
     }
 
     static func makeDirectory(named name: String, in directory: URL) async throws -> URL {
+        guard EntryNameValidator.isValidSingleComponent(name) else {
+            throw LocalFileOperationError.invalidName
+        }
         let destination = directory.appendingPathComponent(name, isDirectory: true)
         try await BlockingWork.run(priority: .userInitiated) {
             try FileManager.default.createDirectory(

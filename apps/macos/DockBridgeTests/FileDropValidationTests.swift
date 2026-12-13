@@ -757,7 +757,10 @@ final class LocalFileOperationServiceTests: XCTestCase {
                 )
                 XCTFail("Expected invalid name \(name.debugDescription) to be rejected")
             } catch {
-                XCTAssertTrue(error is RemoteEntryNameError)
+                guard case LocalFileOperationError.invalidName = error else {
+                    XCTFail("Expected invalidName, got \(error)")
+                    return
+                }
             }
             XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
             try FileManager.default.removeItem(at: source)
@@ -773,7 +776,7 @@ final class LocalFileOperationServiceTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
-        for name in ["a..b", "..hidden", "report..final.txt"] {
+        for name in ["a..b", "..hidden", "report..final.txt", "a:b", "a\\b"] {
             let source = root.appendingPathComponent("source.txt")
             try Data("contents".utf8).write(to: source)
 

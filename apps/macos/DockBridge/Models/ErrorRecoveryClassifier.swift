@@ -62,7 +62,7 @@ enum ErrorRecoveryClassifier {
             containsDelimitedToken(
                 in: lowered,
                 token: $0.endpointLabel.lowercased(),
-                isIdentifierCharacter: isEndpointIdentifierCharacter
+                kind: .endpoint
             )
         }
         if endpointMatches.count == 1 { return endpointMatches[0] }
@@ -71,7 +71,7 @@ enum ErrorRecoveryClassifier {
             containsDelimitedToken(
                 in: lowered,
                 token: "\($0.username)@\($0.host)".lowercased(),
-                isIdentifierCharacter: isEndpointIdentifierCharacter
+                kind: .endpoint
             )
         }
         if userHostMatches.count == 1 { return userHostMatches[0] }
@@ -80,7 +80,7 @@ enum ErrorRecoveryClassifier {
             !$0.name.isEmpty && containsDelimitedToken(
                 in: lowered,
                 token: $0.name.lowercased(),
-                isIdentifierCharacter: isNameIdentifierCharacter
+                kind: .profileName
             )
         }
         if namedMatches.count == 1 { return namedMatches[0] }
@@ -89,7 +89,7 @@ enum ErrorRecoveryClassifier {
             containsDelimitedToken(
                 in: lowered,
                 token: $0.host.lowercased(),
-                isIdentifierCharacter: isEndpointIdentifierCharacter
+                kind: .endpoint
             )
         }
         if hostMatches.count == 1 { return hostMatches[0] }
@@ -102,19 +102,24 @@ enum ErrorRecoveryClassifier {
         case afterToken
     }
 
+    private enum TokenKind {
+        case endpoint
+        case profileName
+    }
+
     private static func containsDelimitedToken(
         in text: String,
         token: String,
-        isIdentifierCharacter: (String, String.Index, TokenBoundarySide) -> Bool
+        kind: TokenKind
     ) -> Bool {
         guard !token.isEmpty else { return false }
         var searchStart = text.startIndex
         while searchStart < text.endIndex,
               let range = text.range(of: token, range: searchStart..<text.endIndex) {
             let startsAtBoundary = range.lowerBound == text.startIndex
-                || !isIdentifierCharacter(text, text.index(before: range.lowerBound), .beforeToken)
+                || !isTokenIdentifierCharacter(in: text, at: text.index(before: range.lowerBound), side: .beforeToken, kind: kind)
             let endsAtBoundary = range.upperBound == text.endIndex
-                || !isIdentifierCharacter(text, range.upperBound, .afterToken)
+                || !isTokenIdentifierCharacter(in: text, at: range.upperBound, side: .afterToken, kind: kind)
             if startsAtBoundary && endsAtBoundary {
                 return true
             }
@@ -123,41 +128,35 @@ enum ErrorRecoveryClassifier {
         return false
     }
 
-    private static func isEndpointIdentifierCharacter(
+    private static func isTokenIdentifierCharacter(
         in text: String,
         at index: String.Index,
-        side: TokenBoundarySide
+        side: TokenBoundarySide,
+        kind: TokenKind
     ) -> Bool {
         let character = text[index]
-        if character == "." {
+        if character == ".", kind == .endpoint {
             if side == .beforeToken {
                 guard index > text.startIndex else { return false }
-                return isHostLabelCharacter(text[text.index(before: index)])
+                return isASCIILabelCharacter(text[text.index(before: index)], allowsHyphen: true)
             }
             let afterIndex = text.index(after: index)
             guard afterIndex < text.endIndex else { return false }
-            return isHostLabelCharacter(text[afterIndex])
+            return isASCIILabelCharacter(text[afterIndex], allowsHyphen: true)
         }
-        return character.unicodeScalars.allSatisfy { scalar in
-            CharacterSet.alphanumerics.contains(scalar)
-                || scalar == "-"
-                || scalar == "_"
-        }
+        return isASCIILabelCharacter(character, allowsHyphen: kind == .endpoint)
     }
 
-    private static func isHostLabelCharacter(_ character: Character) -> Bool {
+    private static func isASCIILabelCharacter(_ character: Character, allowsHyphen: Bool) -> Bool {
         character.unicodeScalars.allSatisfy { scalar in
-            CharacterSet.alphanumerics.contains(scalar) || scalar == "-" || scalar == "_"
-        }
-    }
-
-    private static func isNameIdentifierCharacter(
-        in text: String,
-        at index: String.Index,
-        side: TokenBoundarySide
-    ) -> Bool {
-        text[index].unicodeScalars.allSatisfy { scalar in
-            CharacterSet.alphanumerics.contains(scalar) || scalar == "_"
+            switch scalar.value {
+            case 48...57, 65...90, 97...122, 95:
+                return true
+            case 45:
+                return allowsHyphen
+            default:
+                return false
+            }
         }
     }
 }

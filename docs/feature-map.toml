@@ -96,6 +96,9 @@ test_ids = [
   "testProfileMentionedReturnsNilWhenAmbiguous",
   "testProfileMentionedDoesNotMatchHostInsideSubdomain",
   "testProfileMentionedDoesNotMatchNameInsideLongerWord",
+  "testProfileMentionedMatchesHostBeforeJapaneseParticle",
+  "testProfileMentionedFindsLaterBoundaryMatchAfterInvalidOccurrence",
+  "testProfileMentionedAppliesBoundaryToUserHostToken",
   "testTransferFailuresMapToShowInQueue",
 ]
 
@@ -146,6 +149,7 @@ implementation = [
   "apps/macos/DockBridge/ViewModels/MainViewModel.swift",
   "apps/macos/DockBridge/Views/Main/FileDropModifiers.swift",
   "apps/macos/DockBridge/Models/LocalFileItem.swift",
+  "apps/macos/DockBridge/Models/EntryNameValidator.swift",
   "apps/macos/DockBridge/Services/LocalFileOperationService.swift",
 ]
 verification = ["macos"]
@@ -272,6 +276,9 @@ verification = ["macos"]
 test_ids = [
   "testAddAndFilterBookmarksByPaneAndProfile",
   "testResolveLocalAccessReleasesOnlyItsOwnReferenceForSharedURL",
+  "testResolveLocalAccessReleasesPreviousBookmarkAfterSwitching",
+  "testResolveLocalAccessKeepsPreviousBookmarkWhenNewAccessFails",
+  "testRestoreAccessDoesNotOwnBookmarkWhenBeginFails",
   "testNavigateRecordsBackStack",
   "testGoToPathResolverExpandsHomeAndRequiresDirectory",
   "testGoToPathResolverNormalizesRemoteInput",

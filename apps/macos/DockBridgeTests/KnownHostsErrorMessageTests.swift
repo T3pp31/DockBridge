@@ -467,6 +467,44 @@ final class ErrorRecoveryKindTests: XCTestCase {
         XCTAssertNil(longerDomainMatch)
     }
 
+    func testProfileMentionedMatchesHostBeforeJapaneseParticle() {
+        let example = ConnectionProfile(name: "", host: "example.com", username: "alice")
+
+        let matched = ErrorRecoveryClassifier.profileMentioned(
+            in: "example.comへの接続に失敗",
+            profiles: [example]
+        )
+
+        XCTAssertEqual(matched?.id, example.id)
+    }
+
+    func testProfileMentionedFindsLaterBoundaryMatchAfterInvalidOccurrence() {
+        let example = ConnectionProfile(name: "", host: "example.com", username: "alice")
+
+        let matched = ErrorRecoveryClassifier.profileMentioned(
+            in: "error talking to example.com.evil, retrying example.com",
+            profiles: [example]
+        )
+
+        XCTAssertEqual(matched?.id, example.id)
+    }
+
+    func testProfileMentionedAppliesBoundaryToUserHostToken() {
+        let example = ConnectionProfile(name: "", host: "example.com", port: 2222, username: "alice")
+
+        let subdomainMatch = ErrorRecoveryClassifier.profileMentioned(
+            in: "failed to authenticate alice@example.com.evil",
+            profiles: [example]
+        )
+        let exactMatch = ErrorRecoveryClassifier.profileMentioned(
+            in: "failed to authenticate alice@example.com",
+            profiles: [example]
+        )
+
+        XCTAssertNil(subdomainMatch)
+        XCTAssertEqual(exactMatch?.id, example.id)
+    }
+
     func testProfileMentionedDoesNotMatchNameInsideLongerWord() {
         let dev = ConnectionProfile(name: "dev", host: "dev.example", username: "alice")
 

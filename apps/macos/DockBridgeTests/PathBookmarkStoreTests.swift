@@ -207,16 +207,196 @@ final class PathBookmarkServiceTests: XCTestCase {
         XCTAssertEqual(calls.starts, 1)
         XCTAssertEqual(calls.stops, 1)
     }
+
+    func testResolveLocalAccessReleasesPreviousBookmarkAfterSwitching() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("path-bookmark-switch-\(UUID().uuidString)", isDirectory: true)
+        let firstTarget = root.appendingPathComponent("first", isDirectory: true)
+        let secondTarget = root.appendingPathComponent("second", isDirectory: true)
+        try FileManager.default.createDirectory(at: firstTarget, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: secondTarget, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let calls = PathBookmarkAccessCallRecorder()
+        let scoped = SecurityScopedBookmarkService(
+            startAccess: { url in calls.recordStart(url) },
+            stopAccess: { url in calls.recordStop(url) }
+        )
+        let suiteName = "PathBookmarkServiceTests.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("Failed to create isolated UserDefaults suite")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let service = PathBookmarkService(
+            store: PathBookmarkStore(defaults: defaults),
+            bookmarkService: scoped
+        )
+        let firstBookmark = PathBookmark(
+            name: "First",
+            path: firstTarget.path,
+            pane: .local,
+            securityScopedBookmark: try scoped.createBookmark(for: firstTarget)
+        )
+        let secondBookmark = PathBookmark(
+            name: "Second",
+            path: secondTarget.path,
+            pane: .local,
+            securityScopedBookmark: try scoped.createBookmark(for: secondTarget)
+        )
+
+        guard let firstAccess = try service.resolveLocalAccess(for: firstBookmark) else {
+            XCTFail("Expected first bookmark access")
+            return
+        }
+        guard let secondAccess = try service.resolveLocalAccess(for: secondBookmark) else {
+            XCTFail("Expected second bookmark access")
+            return
+        }
+
+        XCTAssertFalse(scoped.isAccessActive(for: firstAccess))
+        XCTAssertTrue(scoped.isAccessActive(for: secondAccess))
+        XCTAssertEqual(calls.startedURLs, [firstAccess, secondAccess])
+        XCTAssertEqual(calls.stoppedURLs, [firstAccess])
+
+        service.releaseAccess()
+        XCTAssertEqual(calls.stoppedURLs, [firstAccess, secondAccess])
+    }
+
+    func testResolveLocalAccessKeepsPreviousBookmarkWhenNewAccessFails() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("path-bookmark-switch-failure-\(UUID().uuidString)", isDirectory: true)
+        let firstTarget = root.appendingPathComponent("first", isDirectory: true)
+        let secondTarget = root.appendingPathComponent("second", isDirectory: true)
+        try FileManager.default.createDirectory(at: firstTarget, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: secondTarget, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let calls = PathBookmarkAccessCallRecorder()
+        let scoped = SecurityScopedBookmarkService(
+            startAccess: { url in calls.recordStart(url) },
+            stopAccess: { url in calls.recordStop(url) }
+        )
+        let suiteName = "PathBookmarkServiceTests.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("Failed to create isolated UserDefaults suite")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let service = PathBookmarkService(
+            store: PathBookmarkStore(defaults: defaults),
+            bookmarkService: scoped
+        )
+        let firstBookmarkData = try scoped.createBookmark(for: firstTarget)
+        let secondBookmarkData = try scoped.createBookmark(for: secondTarget)
+        let resolvedSecondTarget = try scoped.resolveBookmarkURL(secondBookmarkData)
+        calls.rejectStarts(for: resolvedSecondTarget)
+        let firstBookmark = PathBookmark(
+            name: "First",
+            path: firstTarget.path,
+            pane: .local,
+            securityScopedBookmark: firstBookmarkData
+        )
+        let secondBookmark = PathBookmark(
+            name: "Second",
+            path: secondTarget.path,
+            pane: .local,
+            securityScopedBookmark: secondBookmarkData
+        )
+
+        guard let firstAccess = try service.resolveLocalAccess(for: firstBookmark) else {
+            XCTFail("Expected first bookmark access")
+            return
+        }
+        XCTAssertThrowsError(try service.resolveLocalAccess(for: secondBookmark)) { error in
+            guard case SecurityScopedBookmarkError.accessDenied = error else {
+                XCTFail("Expected accessDenied, got \(error)")
+                return
+            }
+        }
+
+        XCTAssertTrue(scoped.isAccessActive(for: firstAccess))
+        XCTAssertFalse(scoped.isAccessActive(for: resolvedSecondTarget))
+        XCTAssertEqual(calls.startedURLs, [firstAccess, resolvedSecondTarget])
+        XCTAssertTrue(calls.stoppedURLs.isEmpty)
+
+        service.releaseAccess()
+        XCTAssertEqual(calls.stoppedURLs, [firstAccess])
+    }
+
+    func testRestoreAccessDoesNotOwnBookmarkWhenBeginFails() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("path-bookmark-restore-failure-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let calls = PathBookmarkAccessCallRecorder()
+        let scoped = SecurityScopedBookmarkService(
+            startAccess: { url in calls.recordStart(url) },
+            stopAccess: { url in calls.recordStop(url) }
+        )
+        let suiteName = "PathBookmarkServiceTests.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("Failed to create isolated UserDefaults suite")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let service = PathBookmarkService(
+            store: PathBookmarkStore(defaults: defaults),
+            bookmarkService: scoped
+        )
+        let bookmarkData = try scoped.createBookmark(for: root)
+        let resolvedTarget = try scoped.resolveBookmarkURL(bookmarkData)
+        calls.rejectStarts(for: resolvedTarget)
+        let bookmark = PathBookmark(
+            name: "Target",
+            path: root.path,
+            pane: .local,
+            securityScopedBookmark: bookmarkData
+        )
+
+        XCTAssertThrowsError(try service.restoreAccess(for: bookmark)) { error in
+            guard case SecurityScopedBookmarkError.accessDenied = error else {
+                XCTFail("Expected accessDenied, got \(error)")
+                return
+            }
+        }
+
+        XCTAssertFalse(scoped.isAccessActive(for: resolvedTarget))
+        XCTAssertEqual(calls.startedURLs, [resolvedTarget])
+        XCTAssertTrue(calls.stoppedURLs.isEmpty)
+    }
 }
 
 private final class PathBookmarkAccessCallRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var startCount = 0
     private var stopCount = 0
+    private var rejectedStartURLs: Set<URL> = []
+    private var recordedStartURLs: [URL] = []
+    private var recordedStopURLs: [URL] = []
 
     var starts: Int { lock.withLock { startCount } }
     var stops: Int { lock.withLock { stopCount } }
+    var startedURLs: [URL] { lock.withLock { recordedStartURLs } }
+    var stoppedURLs: [URL] { lock.withLock { recordedStopURLs } }
+
+    func rejectStarts(for url: URL) {
+        lock.withLock { rejectedStartURLs.insert(url) }
+    }
 
     func recordStart() { lock.withLock { startCount += 1 } }
     func recordStop() { lock.withLock { stopCount += 1 } }
+
+    func recordStart(_ url: URL) -> Bool {
+        lock.withLock {
+            startCount += 1
+            recordedStartURLs.append(url)
+            return !rejectedStartURLs.contains(url)
+        }
+    }
+
+    func recordStop(_ url: URL) {
+        lock.withLock {
+            stopCount += 1
+            recordedStopURLs.append(url)
+        }
+    }
 }

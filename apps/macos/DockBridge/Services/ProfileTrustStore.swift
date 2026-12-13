@@ -58,8 +58,8 @@ final class ProfileTrustStore: @unchecked Sendable {
 
     func setSecurePermissions(for url: URL) throws {
         do {
-            try SecureLocalFileReader.setSecurePermissions(for: url)
-        } catch let error as SecureLocalFileReaderError {
+            try SecureLocalFilePermissions.setSecurePermissions(for: url)
+        } catch let error as SecureLocalFilePermissionsError {
             throw ProfileTrustStoreError.readFailed(error.localizedDescription)
         }
     }
@@ -102,10 +102,9 @@ final class ProfileTrustStore: @unchecked Sendable {
             let data = try encodeSignedTrustedEndpoints(records)
             try data.write(to: url, options: .atomic)
             do {
-                try setSecurePermissions(for: url)
-            } catch ProfileTrustStoreError.readFailed(let message) {
-                // Report a permission failure while saving as a write failure.
-                throw ProfileTrustStoreError.writeFailed(message)
+                try SecureLocalFilePermissions.setSecurePermissions(for: url)
+            } catch let error as SecureLocalFilePermissionsError {
+                throw ProfileTrustStoreError.writeFailed(error.localizedDescription)
             }
         } catch let error as ProfileTrustStoreError {
             throw error
