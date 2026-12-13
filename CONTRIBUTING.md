@@ -53,6 +53,10 @@ python3 -B scripts/verify.py --fast
 python3 -B scripts/verify.py --swift
 ```
 
+When adding a Python verification script that runs Cargo against the shared
+repository `target/` directory or another shared mutable resource, add its
+filename to `PYTHON_TEST_SERIAL_SCRIPTS` in `scripts/verify.py`.
+
 On macOS, also build and test the app:
 
 ```sh

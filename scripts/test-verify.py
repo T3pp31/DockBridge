@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -54,6 +55,59 @@ class VerifyCliTests(unittest.TestCase):
                 "test-verify-vendored-sftp-fork.py",
                 "test-xtask-fixture.py",
             },
+        )
+        for script_name in MODULE.PYTHON_TEST_SERIAL_SCRIPTS:
+            source = (REPO_ROOT / "scripts" / script_name).read_text(encoding="utf-8")
+            self.assertIn("cargo", source, script_name)
+
+    def test_fast_python_test_results_cover_each_script_once_in_order(self) -> None:
+        original_run_cmd = MODULE._run_cmd
+        original_nested = os.environ.get("DOCKBRIDGE_VERIFY_NESTED")
+        os.environ["DOCKBRIDGE_VERIFY_NESTED"] = "0"
+
+        def fake_run_cmd(name, group, command, cwd=REPO_ROOT, env=None):
+            return MODULE.CheckResult(name, group, "pass", 0, command)
+
+        try:
+            MODULE._run_cmd = fake_run_cmd
+            results = MODULE.run_fast_checks(include_python_tests=True)
+        finally:
+            MODULE._run_cmd = original_run_cmd
+            if original_nested is None:
+                os.environ.pop("DOCKBRIDGE_VERIFY_NESTED", None)
+            else:
+                os.environ["DOCKBRIDGE_VERIFY_NESTED"] = original_nested
+
+        expected = [path.stem for path in sorted((REPO_ROOT / "scripts").glob("test-*.py"))]
+        actual = [
+            result.name
+            for result in results
+            if result.command and result.command[-1].startswith("scripts/test-")
+        ]
+        self.assertEqual(actual, expected)
+        self.assertEqual(len(actual), len(set(actual)))
+
+    def test_fast_guard_names_are_fixed(self) -> None:
+        original_run_cmd = MODULE._run_cmd
+
+        def fake_run_cmd(name, group, command, cwd=REPO_ROOT, env=None):
+            return MODULE.CheckResult(name, group, "pass", 0, command)
+
+        try:
+            MODULE._run_cmd = fake_run_cmd
+            results = MODULE.run_fast_checks(include_python_tests=False)
+        finally:
+            MODULE._run_cmd = original_run_cmd
+
+        self.assertEqual(
+            [result.name for result in results],
+            [
+                "comment-ratchet",
+                "swift-patterns",
+                "architecture-boundaries",
+                "rust-boundaries",
+                "state-charts",
+            ],
         )
 
     def test_ci_runs_python_tests_through_fast_verification_runner(self) -> None:

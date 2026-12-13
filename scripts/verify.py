@@ -144,29 +144,31 @@ def run_fast_checks(repo_root: Path = REPO_ROOT, include_python_tests: bool = Tr
         nested = os.environ.get("DOCKBRIDGE_VERIFY_NESTED") == "1"
         has_cargo = _resolve_cargo() is not None
         test_specs: list[tuple[str, list[str]]] = []
+        precomputed_results: dict[str, CheckResult] = {}
         for test_script in sorted(scripts_dir.glob("test-*.py")):
             if nested and test_script.name == "test-verify.py":
                 continue
             command = [py, "-B", str(test_script.relative_to(repo_root))]
+            test_specs.append((test_script.name, command))
             if not has_cargo and test_script.name == "test-verify-vendored-sftp-fork.py":
-                results.append(
-                    CheckResult(
-                        name=test_script.stem,
-                        group="fast",
-                        status="skip",
-                        duration_ms=0,
-                        command=command,
-                        output="requires runnable cargo (skipped in cargo-less environment).",
-                    )
+                precomputed_results[test_script.stem] = CheckResult(
+                    name=test_script.stem,
+                    group="fast",
+                    status="skip",
+                    duration_ms=0,
+                    command=command,
+                    output="requires runnable cargo (skipped in cargo-less environment).",
                 )
                 continue
-            test_specs.append((test_script.name, command))
 
         parallel_specs = [spec for spec in test_specs if spec[0] not in PYTHON_TEST_SERIAL_SCRIPTS]
         serial_specs = [spec for spec in test_specs if spec[0] in PYTHON_TEST_SERIAL_SCRIPTS]
 
         def run_spec(spec: tuple[str, list[str]]) -> CheckResult:
             script_name, command = spec
+            precomputed = precomputed_results.get(Path(script_name).stem)
+            if precomputed is not None:
+                return precomputed
             return _run_cmd(
                 Path(script_name).stem,
                 "fast",
@@ -186,7 +188,11 @@ def run_fast_checks(repo_root: Path = REPO_ROOT, include_python_tests: bool = Tr
             test_results[result.name] = result
 
         for script_name, _command in test_specs:
-            results.append(test_results[Path(script_name).stem])
+            stem = Path(script_name).stem
+            if stem in precomputed_results:
+                results.append(precomputed_results[stem])
+            else:
+                results.append(test_results[stem])
     return results
 
 

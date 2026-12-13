@@ -86,8 +86,11 @@ def main():
             stale_witnesses.append(("artifact stamp", stamp, newest_input))
     if library_inputs:
         newest_library_input = max(library_inputs, key=lambda path: path.stat().st_mtime)
-        library_freshness = library_stamp if library_stamp.is_file() else library
-        library_label = "static library build stamp" if library_stamp.is_file() else "static library"
+        library_freshness = library
+        library_label = "static library"
+        if library_stamp.is_file() and library_stamp.stat().st_mtime > library.stat().st_mtime:
+            library_freshness = library_stamp
+            library_label = "static library build stamp"
         if newest_library_input.stat().st_mtime > library_freshness.stat().st_mtime:
             stale_witnesses.append((library_label, library_freshness, newest_library_input))
     if stale_witnesses:

@@ -164,6 +164,7 @@ class GenerateUniffiTests(unittest.TestCase):
             self.assertGreater(artifact.stat().st_mtime, 100, artifact)
 
     def test_successful_noop_build_refreshes_library_stamp_without_relinking(self):
+        self.env["CARGO_TARGET_DIR"] = str(self.root / "target")
         library = self.seed_library(contents="current API")
         os.utime(library, (100, 100))
         self.cache_bindgen()
@@ -174,6 +175,8 @@ class GenerateUniffiTests(unittest.TestCase):
         self.assert_generated(result)
         self.assertEqual(library.stat().st_mtime, 100)
         self.assertGreater(pathlib.Path(str(library) + ".build.stamp").stat().st_mtime, 100)
+        check = self.check_artifacts(profile="release")
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
 
     def test_missing_library_and_default_target_directory(self):
         self.env.pop("CARGO_TARGET_DIR")
@@ -306,13 +309,21 @@ class GenerateUniffiTests(unittest.TestCase):
         result = self.check_artifacts()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_check_uniffi_artifacts_rejects_stale_library_build_stamp(self):
+    def test_check_uniffi_artifacts_accepts_fresh_library_with_stale_build_stamp(self):
         inputs, outputs = self.seed_artifact_check_fixture()
         os.utime(inputs[1], (180, 180))
         os.utime(outputs[5], (150, 150))
         result = self.check_artifacts()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_check_uniffi_artifacts_rejects_library_when_library_and_stamp_are_stale(self):
+        inputs, outputs = self.seed_artifact_check_fixture()
+        os.utime(inputs[1], (180, 180))
+        os.utime(outputs[0], (150, 150))
+        os.utime(outputs[5], (149, 149))
+        result = self.check_artifacts()
         self.assertEqual(result.returncode, 1)
-        self.assertIn("stale static library build stamp:", result.stderr)
+        self.assertIn("stale static library:", result.stderr)
         self.assertNotIn("stale artifact stamp:", result.stderr)
 
     def test_check_uniffi_artifacts_rejects_stale_stamp_even_with_fresh_library(self):
