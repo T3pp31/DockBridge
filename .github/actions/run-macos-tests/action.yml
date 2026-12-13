@@ -166,7 +166,7 @@ runs:
             xcresult_json=$(xcrun xcresulttool get test-results summary --path "$xcresult" 2>/dev/null) || xcresult_json=""
             if [ -n "$xcresult_json" ]; then
               xcresult_failed=$(printf '%s' "$xcresult_json" | jq -r '.failedTests // empty' 2>/dev/null) || xcresult_failed=""
-              xcresult_expected_failures=$(printf '%s' "$xcresult_json" | jq -r '.expectedFailures // empty' 2>/dev/null) || xcresult_expected_failures=""
+              xcresult_expected_failures=$(printf '%s' "$xcresult_json" | jq -r '.expectedFailures // 0' 2>/dev/null) || xcresult_expected_failures=""
               if [[ "$xcresult_failed" =~ ^[0-9]+$ ]] && [[ "$xcresult_expected_failures" =~ ^[0-9]+$ ]]; then
                 xcresult_readable=true
               fi

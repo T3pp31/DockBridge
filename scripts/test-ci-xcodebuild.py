@@ -29,7 +29,7 @@ xcrun() {
 }
 jq() {
     case " $* " in
-        *expectedFailures*) "$MOCK_PYTHON" -c 'import json,sys; print(json.load(sys.stdin).get("expectedFailures", ""))' ;;
+        *expectedFailures*) "$MOCK_PYTHON" -c 'import json,sys; print(json.load(sys.stdin).get("expectedFailures") or 0)' ;;
         *) "$MOCK_PYTHON" -c 'import json,sys; print(json.load(sys.stdin).get("failedTests", ""))' ;;
     esac
 }
@@ -238,6 +238,7 @@ sys.exit(status)
             ({"failedTests": 1, "expectedFailures": 0}, 1, False),
             ({"failedTests": 0, "expectedFailures": 1}, 1, False),
             ({"failedTests": 0, "expectedFailures": 0}, 2, True),
+            ({"failedTests": 0}, 2, True),
         ]
         for summary, expected_calls, retry_expected in cases:
             with self.subTest(summary=summary):
