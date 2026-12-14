@@ -245,8 +245,11 @@ implementation = [
   "crates/core/src/transfer/manager.rs",
   "vendor/bssh-russh-sftp/src/client/fs/file.rs",
 ]
-verification = ["rust"]
+verification = ["rust", "macos"]
 test_ids = [
+  "testDownloadDestinationUserSelectedRootContainsOnlyNestedPaths",
+  "testDownloadFolderSelectionRejectsContainerFolder",
+  "testRemoteDownloadKickoffDoesNotStartWhenFolderSelectionIsCancelled",
   "pipelined_upload_depth1_completes_without_deadlock",
   "pipelined_download_depth1_completes_without_deadlock",
   "pipelinable_writer_resumes_at_initial_offset",

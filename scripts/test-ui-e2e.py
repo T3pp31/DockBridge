@@ -74,8 +74,11 @@ class UIE2ETests(unittest.TestCase):
 
     def test_test_entitlements_keep_sandbox_without_restricted_keychain_group(self):
         entitlements = (MACOS / "TestSupport/DockBridgeTest.entitlements").read_text()
+        production_entitlements = (MACOS / "DockBridge/Resources/DockBridge.entitlements").read_text()
         self.assertIn("com.apple.security.app-sandbox", entitlements)
         self.assertIn("com.apple.security.network.client", entitlements)
+        self.assertIn("com.apple.security.files.user-selected.executable", entitlements)
+        self.assertIn("com.apple.security.files.user-selected.executable", production_entitlements)
         self.assertNotIn("keychain-access-groups", entitlements)
         project_yml = (MACOS / "project.yml").read_text()
         self.assertIn("CODE_SIGN_ENTITLEMENTS: $(DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS)", project_yml)

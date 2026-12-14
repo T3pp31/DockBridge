@@ -345,6 +345,149 @@ final class FileDropAcceptanceTests: XCTestCase {
 
     // MARK: - Async kickoff (non-blocking D&D accept)
 
+    func testDownloadDestinationUserSelectedRootContainsOnlyNestedPaths() {
+        let root = URL(fileURLWithPath: "/tmp/dockbridge-download-root", isDirectory: true)
+
+        XCTAssertTrue(MainViewModel.isURL(root, sameOrInside: root))
+        XCTAssertTrue(MainViewModel.isURL(
+            root.appendingPathComponent("nested", isDirectory: true),
+            sameOrInside: root
+        ))
+        XCTAssertFalse(MainViewModel.isURL(
+            URL(fileURLWithPath: "/tmp/dockbridge-download-root-other", isDirectory: true),
+            sameOrInside: root
+        ))
+        XCTAssertTrue(MainViewModel.isURL(
+            URL(fileURLWithPath: "/Users/devin", isDirectory: true),
+            sameOrInside: URL(fileURLWithPath: "/", isDirectory: true)
+        ))
+    }
+
+    func testDownloadDestinationRejectsSymlinkEscapingUserSelectedRoot() throws {
+        let base = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("dockbridge-containment-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("root", isDirectory: true)
+        let outside = base.appendingPathComponent("outside", isDirectory: true)
+        let link = root.appendingPathComponent("linked-outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        XCTAssertTrue(MainViewModel.isURL(
+            root.appendingPathComponent("child", isDirectory: true),
+            sameOrInside: root
+        ))
+        XCTAssertFalse(MainViewModel.isURL(link, sameOrInside: root))
+    }
+
+    func testDownloadDestinationNeverUsesContainerWhenSelectedRootIsAncestor() {
+        let containerHome = URL(fileURLWithPath: "/tmp/container/Data", isDirectory: true)
+        let selectedRoot = URL(fileURLWithPath: "/tmp", isDirectory: true)
+        let proposedDestination = containerHome.appendingPathComponent("Downloads", isDirectory: true)
+
+        XCTAssertEqual(
+            MainViewModel.resolvedUserAccessibleDownloadDestination(
+                proposedDestination: proposedDestination,
+                selectedRoot: selectedRoot,
+                containerHome: containerHome
+            ),
+            selectedRoot
+        )
+    }
+
+    func testDownloadDestinationPreservesNestedUserSelectedPath() {
+        let containerHome = URL(fileURLWithPath: "/tmp/container/Data", isDirectory: true)
+        let selectedRoot = URL(fileURLWithPath: "/tmp/root", isDirectory: true)
+        let proposedDestination = selectedRoot.appendingPathComponent("nested", isDirectory: true)
+
+        XCTAssertEqual(
+            MainViewModel.resolvedUserAccessibleDownloadDestination(
+                proposedDestination: proposedDestination,
+                selectedRoot: selectedRoot,
+                containerHome: containerHome
+            ),
+            proposedDestination
+        )
+    }
+
+    func testSandboxDetectionUsesSandboxContainerEnvironment() {
+        XCTAssertTrue(MainViewModel.isRunningInSandbox(environment: [
+            "APP_SANDBOX_CONTAINER_ID": "com.dockbridge.app",
+        ]))
+        XCTAssertFalse(MainViewModel.isRunningInSandbox(environment: [:]))
+    }
+
+    func testRemoteDownloadKickoffDoesNotStartWhenFolderSelectionIsCancelled() async throws {
+        var chooserCalls = 0
+        let (viewModel, fakeBridge, dir) = try makeFakeKickoffViewModel(
+            includeDefaultBookmark: false,
+            downloadDirectoryChooser: {
+                chooserCalls += 1
+                return nil
+            }
+        )
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let items = [RemoteFileDragPayload(path: "/remote/file.txt", isDirectory: false)]
+        let displayedItems = [
+            RemoteFileRecord(name: "file.txt", path: "/remote/file.txt", isDirectory: false, isSymlink: false, size: 1, modifiedAtSecs: nil, permissions: nil, uid: nil, gid: nil, symlinkTarget: nil, symlinkTargetIsDir: nil),
+        ]
+
+        let accepted = FileDropTransferKickoff.acceptRemoteDownloads(
+            items: items,
+            viewModel: viewModel,
+            displayedRemoteItems: displayedItems
+        )
+
+        XCTAssertTrue(accepted)
+        for _ in 0..<200 where chooserCalls == 0 {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(chooserCalls, 1)
+        XCTAssertTrue(fakeBridge.downloaded.isEmpty)
+    }
+
+    func testDownloadFolderSelectionPersistsAndSuppressesSecondPrompt() throws {
+        let selectedRoot = URL(fileURLWithPath: "/tmp", isDirectory: true)
+        var chooserCalls = 0
+        let (viewModel, _, dir) = try makeFakeKickoffViewModel(
+            includeDefaultBookmark: false,
+            downloadDirectoryChooser: {
+                chooserCalls += 1
+                return selectedRoot
+            }
+        )
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let first = try XCTUnwrap(viewModel.userAccessibleDownloadDestination(
+            proposedDestination: viewModel.localPath
+        ))
+        let second = try XCTUnwrap(viewModel.userAccessibleDownloadDestination(
+            proposedDestination: viewModel.localPath
+        ))
+
+        XCTAssertTrue(MainViewModel.isURL(first, sameOrInside: selectedRoot))
+        XCTAssertTrue(MainViewModel.isURL(second, sameOrInside: selectedRoot))
+        XCTAssertEqual(chooserCalls, 1)
+    }
+
+    func testDownloadFolderSelectionRejectsContainerFolder() throws {
+        var chooserCalls = 0
+        let containerHome = DefaultLocalPathResolver.containerHomeURL()
+        let (viewModel, _, dir) = try makeFakeKickoffViewModel(
+            includeDefaultBookmark: false,
+            downloadDirectoryChooser: {
+                chooserCalls += 1
+                return containerHome
+            }
+        )
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        XCTAssertNil(viewModel.userAccessibleDownloadDestination(proposedDestination: viewModel.localPath))
+        XCTAssertNotNil(viewModel.errorMessage)
+        XCTAssertEqual(chooserCalls, 1)
+    }
+
     func testRemoteDownloadKickoffAcceptsImmediatelyWithoutBlocking() async throws {
         // Issue #839 F11: wire connected FakeBridge and observe spawned download task + arguments.
         let (viewModel, fakeBridge, dir) = try makeFakeKickoffViewModel()
@@ -574,19 +717,43 @@ final class FileDropAcceptanceTests: XCTestCase {
         XCTAssertTrue(fakeBridge.renamed.isEmpty)
     }
 
-    private func makeFakeKickoffViewModel() throws -> (MainViewModel, FakeBridge, URL) {
+    private func makeFakeKickoffViewModel(
+        includeDefaultBookmark: Bool = true,
+        downloadDirectoryChooser: (() -> URL?)? = nil,
+        isSandboxed: Bool = true
+    ) throws -> (MainViewModel, FakeBridge, URL) {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("file-drop-fake-kickoff-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let bookmarkService = SecurityScopedBookmarkService(
+            startAccess: { _ in true },
+            stopAccess: { _ in () },
+            createBookmarkData: { url, _ in try JSONEncoder().encode(url) },
+            resolveBookmarkData: { data in (try JSONDecoder().decode(URL.self, from: data), false) }
+        )
+        let defaults = UITestHarness.makeUserDefaults()
+        let settings = AppSettingsService(defaults: defaults, bookmarkService: bookmarkService)
+        if includeDefaultBookmark {
+            let bookmark = try bookmarkService.createBookmark(for: directory)
+            var config = settings.loadConfig()
+            config.defaultLocalPath = directory.path
+            config.defaultLocalBookmark = bookmark
+            settings.saveConfig(config)
+        }
 
         let fakeBridge = FakeBridge()
         fakeBridge.connectionStatus = .connected(endpoint: "user@example.com:22")
         let transferQueue = TransferQueueViewModel(bridge: fakeBridge)
         let connectionList = ConnectionListViewModel(bridge: RustBridgeService())
         let viewModel = MainViewModel(
+            settings: settings,
+            bookmarkService: bookmarkService,
             bridge: fakeBridge,
             connectionList: connectionList,
-            transferQueue: transferQueue
+            transferQueue: transferQueue,
+            downloadDirectoryChooser: downloadDirectoryChooser,
+            isSandboxed: isSandboxed
         )
         viewModel.localPath = directory
         return (viewModel, fakeBridge, directory)

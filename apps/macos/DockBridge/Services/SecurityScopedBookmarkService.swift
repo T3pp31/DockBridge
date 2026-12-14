@@ -28,51 +28,61 @@ final class SecurityScopedBookmarkService: @unchecked Sendable {
 
     private let startAccess: @Sendable (URL) -> Bool
     private let stopAccess: @Sendable (URL) -> Void
+    private let createBookmarkData: @Sendable (URL, Bool) throws -> Data
+    private let resolveBookmarkData: @Sendable (Data) throws -> (url: URL, isStale: Bool)
 
     init(
         startAccess: @escaping @Sendable (URL) -> Bool = { $0.startAccessingSecurityScopedResource() },
-        stopAccess: @escaping @Sendable (URL) -> Void = { $0.stopAccessingSecurityScopedResource() }
+        stopAccess: @escaping @Sendable (URL) -> Void = { $0.stopAccessingSecurityScopedResource() },
+        createBookmarkData: (@Sendable (URL, Bool) throws -> Data)? = nil,
+        resolveBookmarkData: (@Sendable (Data) throws -> (url: URL, isStale: Bool))? = nil
     ) {
         self.startAccess = startAccess
         self.stopAccess = stopAccess
-    }
-
-    func createBookmark(for url: URL, readOnly: Bool = false) throws -> Data {
-        var options: URL.BookmarkCreationOptions = .withSecurityScope
-        if readOnly {
-            options.insert(.securityScopeAllowOnlyReadAccess)
-        }
-
-        do {
+        self.createBookmarkData = createBookmarkData ?? { url, readOnly in
+            var options: URL.BookmarkCreationOptions = .withSecurityScope
+            if readOnly {
+                options.insert(.securityScopeAllowOnlyReadAccess)
+            }
             return try url.bookmarkData(
                 options: options,
                 includingResourceValuesForKeys: nil,
                 relativeTo: nil
             )
+        }
+        self.resolveBookmarkData = resolveBookmarkData ?? { data in
+            var isStale = false
+            let url = try URL(
+                resolvingBookmarkData: data,
+                options: .withSecurityScope,
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            )
+            return (url, isStale)
+        }
+    }
+
+    func createBookmark(for url: URL, readOnly: Bool = false) throws -> Data {
+        do {
+            return try createBookmarkData(url, readOnly)
         } catch {
             throw SecurityScopedBookmarkError.creationFailed(underlying: error)
         }
     }
 
     func resolveBookmarkURL(_ data: Data) throws -> URL {
-        var isStale = false
-        let url: URL
+        let resolution: (url: URL, isStale: Bool)
         do {
-            url = try URL(
-                resolvingBookmarkData: data,
-                options: .withSecurityScope,
-                relativeTo: nil,
-                bookmarkDataIsStale: &isStale
-            )
+            resolution = try resolveBookmarkData(data)
         } catch {
             throw SecurityScopedBookmarkError.resolutionFailed(underlying: error)
         }
 
-        if isStale {
+        if resolution.isStale {
             throw SecurityScopedBookmarkError.staleBookmark
         }
 
-        return url
+        return resolution.url
     }
 
     /// Resolves a bookmark and begins long-term security-scoped access.
