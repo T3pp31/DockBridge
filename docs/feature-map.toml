@@ -346,10 +346,22 @@ implementation = [
 ]
 verification = ["macos"]
 test_ids = [
+  "testRemoteEditSandboxUsesHiddenUserSelectedTempRoot",
+  "testRemoteEditAccessSurvivesDefaultFolderChange",
+  "testRemoteEditSandboxIgnoresContainerDefaultBookmark",
+  "testRemoteEditSandboxSelectionCancellationDoesNotDownload",
+  "testRemoteEditBeginAccessFailureDoesNotDownload",
+  "testRemoteEditAccessReleasedWhenSessionStops",
+  "testRemoteEditAccessReleasedAfterSessionDirectoryDeletion",
+  "testRemoteEditAccessReleasedOnViewModelDeinit",
+  "testRemoteEditNonSandboxUsesFallbackTempRootWithoutPicker",
+  "testRemoteEditRefusesSymbolicLinkTempRoot",
   "testRemoteEditChangeUploadsWithReplaceAndReturnsToWatching",
   "testRemoteEditSameSizeAndModificationTimeContentChangeUploads",
   "testRemoteEditMetadataOnlyTouchDoesNotUpload",
   "testRemoteEditChangeDuringUploadDoesNotMarkPreUploadSnapshotSynced",
+  "testCleanupScansResolvedAndFallbackTempRoots",
+  "testCleanupRefusesSymbolicLinkTempRoot",
   "testCleanupDeletesCleanLeftoversButPreservesUnsyncedEdits",
   "testCleanupDeletesCleanLegacySnapshotWithoutStatusChangeTime",
   "testCleanupPreservesLegacySnapshotWhenSameMetadataContentChanged",

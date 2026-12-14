@@ -142,6 +142,12 @@ final class SecurityScopedBookmarkService: @unchecked Sendable {
         return (activeAccessCounts[url] ?? 0) > 0
     }
 
+    func accessCount(for url: URL) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeAccessCounts[url] ?? 0
+    }
+
     func withAccess<T>(to url: URL, perform work: () throws -> T) throws -> T {
         let accessed = beginAccessing(url)
         defer {

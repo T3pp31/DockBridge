@@ -110,6 +110,9 @@ final class RemoteEditSessionStore: ObservableObject {
     private let openFileOperation: (URL) -> Bool
     private let bridge: any RemoteBridging
     private let clock: any AppClock
+    /// Resolves the current writable temp root. `interactive` controls whether
+    /// user-mediated access may be requested; cleanup must never request it.
+    var remoteEditTempRootResolver: ((Bool) -> URL?)?
     weak var delegate: (any RemoteEditSessionStoreDelegate)?
 
     init(
@@ -156,13 +159,22 @@ final class RemoteEditSessionStore: ObservableObject {
 
         guard let delegate else { return }
 
-        let sessionDirectory = remoteEditTempRoot
+        let resolvedTempRoot: URL
+        if let remoteEditTempRootResolver {
+            guard let resolvedRoot = remoteEditTempRootResolver(true) else { return }
+            resolvedTempRoot = resolvedRoot
+        } else {
+            resolvedTempRoot = remoteEditTempRoot
+        }
+        guard let tempRoot = validatedRemoteEditTempRoot(resolvedTempRoot) else { return }
+        let sessionDirectory = tempRoot
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
 
         do {
             try FileManager.default.createDirectory(
                 at: sessionDirectory,
-                withIntermediateDirectories: true
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
             )
         } catch {
             errorMessage = error.dockBridgeUserMessage
@@ -300,9 +312,6 @@ final class RemoteEditSessionStore: ObservableObject {
 
         if isDirty {
             try? writePendingMarker(for: session)
-        }
-        remoteEditSessions.removeAll { $0.id == session.id }
-        if isDirty {
             errorMessage = String(
                 format: String(localized: "Stopped watching %@. The unsynced local copy was preserved at %@."),
                 session.localURL.lastPathComponent,
@@ -311,6 +320,7 @@ final class RemoteEditSessionStore: ObservableObject {
         } else {
             try? FileManager.default.removeItem(at: directory)
         }
+        remoteEditSessions.removeAll { $0.id == session.id }
         if remoteEditSessions.isEmpty {
             stopRemoteEditMonitoring()
         }
@@ -388,6 +398,57 @@ final class RemoteEditSessionStore: ObservableObject {
     /// Removes clean leftovers from previous runs. Any directory carrying an
     /// unsynced marker is deliberately retained for manual recovery.
     func cleanupRemoteOpenTemp() {
+        let primaryTempRoot = remoteEditTempRootResolver?(false) ?? remoteEditTempRoot
+        var tempRoots = [primaryTempRoot]
+        if primaryTempRoot.standardizedFileURL.path != remoteEditTempRoot.standardizedFileURL.path {
+            tempRoots.append(remoteEditTempRoot)
+        }
+
+        var preservedCount = 0
+        var preservedRootPaths: [String] = []
+        for tempRoot in tempRoots {
+            let count = cleanupRemoteOpenTemp(in: tempRoot)
+            if count > 0 {
+                preservedCount += count
+                preservedRootPaths.append(tempRoot.path)
+            }
+        }
+
+        if preservedCount > 0, errorMessage == nil {
+            errorMessage = String(
+                format: String(localized: "Preserved %lld unsynced external edit(s) in %@."),
+                Int64(preservedCount),
+                preservedRootPaths.joined(separator: ", ")
+            )
+        }
+    }
+
+    /// Rejects a temp root that would make downloads or cleanup operate
+    /// through a user-writable symbolic link or non-directory placeholder.
+    private func validatedRemoteEditTempRoot(_ tempRoot: URL) -> URL? {
+        if Self.isSymbolicLink(at: tempRoot) {
+            errorMessage = String(
+                localized: "The external edit temporary folder is a symbolic link. Remove it and try again."
+            )
+            return nil
+        }
+        var isDirectory = ObjCBool(false)
+        if FileManager.default.fileExists(atPath: tempRoot.path, isDirectory: &isDirectory),
+           !isDirectory.boolValue {
+            errorMessage = String(
+                localized: "The external edit temporary folder path is not a directory. Remove it and try again."
+            )
+            return nil
+        }
+        return tempRoot
+    }
+
+    private static func isSymbolicLink(at url: URL) -> Bool {
+        (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil
+    }
+
+    private func cleanupRemoteOpenTemp(in tempRoot: URL) -> Int {
+        guard validatedRemoteEditTempRoot(tempRoot) != nil else { return 0 }
         // A session file lives in `<session>/content/<file>`; the session
         // directory is two levels up. Legacy sessions (pre-content) placed
         // the file directly in `<session>/<file>`, so derive both candidates
@@ -397,10 +458,10 @@ final class RemoteEditSessionStore: ObservableObject {
             return [directory.deletingLastPathComponent(), directory]
         })
         guard let directories = try? FileManager.default.contentsOfDirectory(
-            at: remoteEditTempRoot,
+            at: tempRoot,
             includingPropertiesForKeys: [.isDirectoryKey],
             options: [.skipsSubdirectoryDescendants]
-        ) else { return }
+        ) else { return 0 }
 
         var preserved: [URL] = []
         for dir in directories {
@@ -472,13 +533,7 @@ final class RemoteEditSessionStore: ObservableObject {
             try? FileManager.default.removeItem(at: dir)
         }
 
-        if !preserved.isEmpty, errorMessage == nil {
-            errorMessage = String(
-                format: String(localized: "Preserved %lld unsynced external edit(s) in %@."),
-                Int64(preserved.count),
-                remoteEditTempRoot.path
-            )
-        }
+        return preserved.count
     }
 
     private var currentRemoteEditConnectionIdentity: String? {
