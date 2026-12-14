@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Content regressions for the macOS 15+ download site's install instructions."""
+from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import unittest
 
 
@@ -187,11 +189,14 @@ class WebsiteJapaneseGuideTests(unittest.TestCase):
         for required in [
             "hdiutil attach -nobrowse -readonly",
             "-mountpoint \"$MOUNTPOINT\"",
-            "DockBridge-*-macOS*.dmg",
+            "DockBridge-*-macOS.dmg DockBridge-*-macOS\\ \\(*\\).dmg",
             "ln -s \"$PWD/$DMG\" \"$VERIFY_DIR/$ASSET\"",
             "TARGET=\"/Applications/DockBridge.app\"",
             "TARGET=\"$HOME/Applications/DockBridge.app\"",
             "共有の/Applicationsに既存のDockBridgeがあります",
+            "STAGED=\"$STAGING_DIR/DockBridge.app\"",
+            "MOVED_BACKUP",
+            "mv \"$MOVED_BACKUP\" \"$TARGET\"",
             "open \"$TARGET\"",
             "quarantineを削除しません",
             "quarantineを引き継いだまま",
@@ -226,6 +231,90 @@ class WebsiteJapaneseGuideTests(unittest.TestCase):
             with self.subTest(asset=name):
                 self.assertIn(f"assets/{name}", self.guide)
                 self.assertTrue((ROOT / "website" / "assets" / name).is_file())
+
+    def test_embedded_install_script_is_shell_syntax_checked_and_fail_closed(self):
+        blocks = re.findall(r"<pre><code>(.*?)</code></pre>", self.guide, re.DOTALL)
+        self.assertGreaterEqual(len(blocks), 1)
+        wrapper = unescape(blocks[0])
+        lines = wrapper.splitlines()
+        self.assertEqual(lines[0], "bash <<'EOF'")
+        self.assertEqual(lines[-1], "EOF")
+        script = "\n".join(lines[1:-1])
+        result = subprocess.run(
+            ["bash", "-n", "-c", script], capture_output=True, text=True, timeout=5
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(script.index("set -euo pipefail"), script.index("shasum -a 256 -c"))
+
+    def test_checksum_failure_stops_before_mount_or_copy(self):
+        blocks = re.findall(r"<pre><code>(.*?)</code></pre>", self.guide, re.DOTALL)
+        wrapper = unescape(blocks[0])
+        lines = wrapper.splitlines()
+        script = "\n".join(lines[1:-1])
+        with tempfile.TemporaryDirectory(prefix="dockbridge-guide-test-") as tmp:
+            home = Path(tmp)
+            downloads = home / "Downloads"
+            downloads.mkdir()
+            (downloads / "DockBridge-1.2.3-macOS (1).dmg").write_bytes(b"fixture dmg")
+            bin_dir = home / "bin"
+            bin_dir.mkdir()
+            calls = home / "calls"
+            (bin_dir / "curl").write_text(
+                '#!/bin/sh\n'
+                'echo curl "$2" >> "$GUIDE_CALLS"\n'
+                'printf \'badchecksum  DockBridge-1.2.3-macOS.dmg\\n\' > "$4"\n'
+            )
+            (bin_dir / "shasum").write_text('#!/bin/sh\necho checksum-mismatch >&2\nexit 1\n')
+            for name in ["hdiutil", "ditto", "open"]:
+                (bin_dir / name).write_text(f"#!/bin/sh\necho {name} >> \"$GUIDE_CALLS\"\n")
+            (bin_dir / "pgrep").write_text("#!/bin/sh\nexit 1\n")
+            for executable in bin_dir.iterdir():
+                executable.chmod(0o755)
+            result = subprocess.run(
+                ["/bin/bash", "--noprofile", "--norc", "-c", script],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                env={
+                    "HOME": str(home),
+                    "PATH": f"{bin_dir}:/usr/bin:/bin:/usr/sbin:/sbin",
+                    "GUIDE_CALLS": str(calls),
+                },
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("checksum-mismatch", result.stderr)
+            call_log = calls.read_text() if calls.exists() else ""
+            self.assertIn(
+                "curl https://github.com/T3pp31/DockBridge/releases/download/v1.2.3/DockBridge-1.2.3-macOS.dmg.sha256",
+                call_log,
+            )
+            self.assertNotIn("hdiutil", call_log)
+            self.assertNotIn("ditto", call_log)
+            self.assertNotIn("open", call_log)
+
+    def test_guide_matches_release_config_repo_and_asset_contract(self):
+        repo = release_config("github_repo")
+        expanded_asset = release_config(
+            "--expand", "asset_name_template", "--version", "X.Y.Z"
+        )
+        asset_pattern = expanded_asset.replace("X.Y.Z", "${VERSION}")
+        self.assertIn(f"https://github.com/{repo}/releases/download", self.guide)
+        self.assertIn(f"--repo {repo}", self.guide)
+        self.assertIn(f'ASSET="{asset_pattern}"', self.guide)
+
+    def test_guide_safe_button_instructions_are_negative_and_explicit(self):
+        self.assertIn("検証前に <strong>Move to Trash</strong> を押さないでください", self.guide)
+        self.assertIn("<strong>Move to Trash</strong> ではなく <strong>Cancel</strong>", self.guide)
+        self.assertIn("<strong>Move to Trash</strong> ではなく <strong>Done</strong>", self.guide)
+
+    def test_guide_screenshots_reserve_dimensions(self):
+        for dimensions in [
+            'install-dmg-blocked.png" width="318" height="418"',
+            'install-app-not-opened.png" width="318" height="398"',
+            'install-open-anyway-confirm.png" width="318" height="418"',
+        ]:
+            with self.subTest(dimensions=dimensions):
+                self.assertIn(dimensions, self.guide)
 
 
 if __name__ == "__main__":

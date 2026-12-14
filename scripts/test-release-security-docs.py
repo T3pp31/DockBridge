@@ -40,10 +40,15 @@ class ReleaseSecurityDocsTests(unittest.TestCase):
             "gh attestation verify",
             "Open Anyway",
             "downloaded DMG itself may be rejected as damaged",
-            "quarantine-preserving mount and copy commands",
+            "quarantine-preserving installation workflow",
             "macOS installation guide",
             "Do not use `xattr`, remove quarantine attributes, disable Gatekeeper",
             "bypass explicit Open Anyway approval",
+            "checksum retrieval and verification, read-only DMG mount, app copy, existing-app backup, and launch",
+            "For higher-assurance environments",
+            "not part of the basic non-technical installation flow",
+            "Open the app only after checksum verification succeeds",
+            "When the optional attestation check is used, a missing or failed attestation is also not a successful verification",
             "In-app update installation",
             "remains disabled for unsigned releases",
             "restore the signing steps in",
@@ -60,6 +65,8 @@ class ReleaseSecurityDocsTests(unittest.TestCase):
         readme_download = section((ROOT / "README.md").read_text(encoding="utf-8"), "Download")
         self.assertIn("first-launch approval steps", readme_download)
         self.assertIn("Never use `xattr`", readme_download)
+        self.assertIn("does not require GitHub CLI", readme_download)
+        self.assertIn("technical users can additionally run `gh attestation verify`", readme_download)
 
     def test_summaries_do_not_duplicate_signing_or_notarization_status(self):
         # Both affirmative and negative status claims belong only in the policy.

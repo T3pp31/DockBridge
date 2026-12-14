@@ -27,7 +27,7 @@ shasum -a 256 -c "DockBridge-${VERSION}-macOS.dmg.sha256"
 
 The checksum must report `OK` before you open the DMG. If the check fails, stop; do not bypass Gatekeeper to work around a verification failure. For higher-assurance provenance verification, technical users can additionally run `gh attestation verify`, but GitHub CLI is not required for the basic installation flow.
 
-If macOS blocks the DMG or first launch after checksum verification succeeds, follow the first-launch approval steps and macOS 26 installation policy in the release security policy. Never use `xattr` or remove quarantine attributes. Terminal may be used only for the documented quarantine-preserving mount and copy commands, never to bypass explicit launch approval.
+If macOS blocks the DMG or first launch after checksum verification succeeds, follow the first-launch approval steps and macOS 26 installation policy in the release security policy. Never use `xattr` or remove quarantine attributes. Terminal may be used only for the documented quarantine-preserving installation workflow, never to bypass explicit launch approval.
 
 SHA-256 checks file integrity against the published checksum. Because the checksum and binary are published together, it does not independently prove publisher identity; optional GitHub attestation checks build provenance for this repository. See [release security policy](docs/security.md#code-signing-and-distribution) for the complete policy and [supply chain provenance](docs/security.md#supply-chain-provenance-attestation) for CLI and SBOM verification examples.
 
