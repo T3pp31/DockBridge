@@ -95,53 +95,76 @@
           <div class="card">
             <p>
               新しいmacOSでDMG自体が開けない場合は、次のコマンド全体をTerminalに1回だけ貼り付けます。
-              checksumの取得と検証、DMGのマウント、Applicationsへのコピーまで自動で行います。
+              checksumの取得と検証、DMGのマウント、Applicationsへのコピーまで自動で行います。同名ボリュームが開いていても専用のmount先を使い、連番付きで再ダウンロードしたDMGも選択できます。
               これはquarantineを削除しません。ブラウザが付けたquarantineを引き継いだままインストールします。
             </p>
             <pre><code>bash &lt;&lt;'EOF'
 set -euo pipefail
 cd "$HOME/Downloads"
-DMG="$(ls -t DockBridge-*-macOS.dmg 2&gt;/dev/null | head -n 1 || true)"
+DMG="$(ls -t DockBridge-*-macOS*.dmg 2&gt;/dev/null | head -n 1 || true)"
 if [ -z "$DMG" ]; then
   echo "DockBridge DMGがダウンロードフォルダに見つかりません。"
   exit 1
 fi
-
-VERSION="${DMG#DockBridge-}"
-VERSION="${VERSION%-macOS.dmg}"
-CHECKSUM="${DMG}.sha256"
-CHECKSUM_URL="https://github.com/T3pp31/DockBridge/releases/download/v${VERSION}/${CHECKSUM}"
-VOL="/Volumes/DockBridge ${VERSION}"
-MOUNTED=""
-
-cleanup() {
-  if [ -n "$MOUNTED" ]; then
-    hdiutil detach "$MOUNTED" -quiet &gt;/dev/null 2&gt;&amp;1 || true
-  fi
-}
-trap cleanup EXIT
-
-echo "checksumファイルを取得しています..."
-curl -fsSL "$CHECKSUM_URL" -o "$CHECKSUM"
-
-echo "checksumを検証しています..."
-shasum -a 256 -c "$CHECKSUM"
-
-echo "DockBridgeをインストールしています..."
-hdiutil attach -nobrowse -readonly "$DMG" &gt;/dev/null
-MOUNTED="$VOL"
 
 if pgrep -x DockBridge &gt;/dev/null 2&gt;&amp;1; then
   echo "起動中のDockBridgeを終了してから再実行してください。"
   exit 1
 fi
 
-if [ -d /Applications/DockBridge.app ]; then
-  mv /Applications/DockBridge.app "$HOME/.Trash/DockBridge-$(date +%Y%m%d%H%M%S).app"
+VERSION="${DMG#DockBridge-}"
+VERSION="${VERSION%-macOS*}"
+ASSET="DockBridge-${VERSION}-macOS.dmg"
+CHECKSUM="${ASSET}.sha256"
+CHECKSUM_URL="https://github.com/T3pp31/DockBridge/releases/download/v${VERSION}/${CHECKSUM}"
+TMPROOT="$(mktemp -d /tmp/DockBridge-install.XXXXXX)"
+MOUNTPOINT="$TMPROOT/volume"
+VERIFY_DIR="$TMPROOT/verify"
+HELPER="$TMPROOT/install-copy.sh"
+MOUNTED=""
+
+cleanup() {
+  if [ -n "$MOUNTED" ]; then
+    hdiutil detach "$MOUNTED" -quiet &gt;/dev/null 2&gt;&amp;1 || true
+  fi
+  rm -rf "$TMPROOT"
+}
+trap cleanup EXIT
+mkdir -p "$VERIFY_DIR" "$MOUNTPOINT"
+
+echo "checksumファイルを取得しています..."
+curl -fsSL "$CHECKSUM_URL" -o "$VERIFY_DIR/$CHECKSUM"
+
+echo "checksumを検証しています..."
+ln -s "$PWD/$DMG" "$VERIFY_DIR/$ASSET"
+(cd "$VERIFY_DIR" &amp;&amp; shasum -a 256 -c "$CHECKSUM")
+
+echo "DockBridgeをインストールしています..."
+hdiutil attach -nobrowse -readonly -mountpoint "$MOUNTPOINT" "$DMG" &gt;/dev/null
+MOUNTED="$MOUNTPOINT"
+
+mkdir -p "$HOME/.Trash"
+STAMP="$(date +%Y%m%d%H%M%S)"
+TRASH_TARGET="$HOME/.Trash/DockBridge-$STAMP-$$.app"
+{
+  echo '#!/bin/bash'
+  echo 'set -euo pipefail'
+  echo 'if [ -d /Applications/DockBridge.app ]; then'
+  printf '  mv /Applications/DockBridge.app %q\n' "$TRASH_TARGET"
+  echo 'fi'
+  printf 'ditto %q /Applications/DockBridge.app\n' "$MOUNTPOINT/DockBridge.app"
+  printf 'chown -R %s:%s /Applications/DockBridge.app\n' "$(id -u)" "$(id -g)"
+} &gt; "$HELPER"
+chmod 700 "$HELPER"
+
+if [ -w /Applications ]; then
+  "$HELPER"
+else
+  echo "Applicationsへのインストールには管理者認証が必要です。"
+  osascript -e "do shell script \"$HELPER\" with administrator privileges"
 fi
 
-ditto "$VOL/DockBridge.app" /Applications/DockBridge.app
-hdiutil detach "$VOL" -quiet
+hdiutil detach "$MOUNTPOINT" -quiet
 MOUNTED=""
 
 echo "インストールが完了しました。DockBridgeを起動します。"
@@ -150,6 +173,7 @@ EOF</code></pre>
             <ul>
               <li>ダウンロード先がダウンロードフォルダではない場合は、最初の <code>cd "$HOME/Downloads"</code> をそのフォルダへ変更してください。</li>
               <li>更新する場合は、実行前にDockBridgeを終了してください。起動中ならコマンドは停止します。</li>
+              <li><code>/Applications</code> に書き込めないアカウントでは、コマンドの途中でmacOSの管理者認証ダイアログが表示されます。</li>
               <li>既存のDockBridgeがある場合は、上書きを避けるため一度ゴミ箱へ移動します。アプリの設定は削除されません。必要ならゴミ箱から戻せます。</li>
               <li><code>xattr</code> でquarantineを削除する方法は使わないでください。</li>
               <li>checksumが一致しない場合は自動的に停止します。その場合はDMGを削除してダウンロードし直してください。</li>

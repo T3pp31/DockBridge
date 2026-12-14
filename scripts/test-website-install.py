@@ -186,7 +186,10 @@ class WebsiteJapaneseGuideTests(unittest.TestCase):
     def test_guide_uses_quarantine_preserving_terminal_install(self):
         for required in [
             "hdiutil attach -nobrowse -readonly",
-            'ditto "$VOL/DockBridge.app" /Applications/DockBridge.app',
+            "-mountpoint \"$MOUNTPOINT\"",
+            "DockBridge-*-macOS*.dmg",
+            "ln -s \"$PWD/$DMG\" \"$VERIFY_DIR/$ASSET\"",
+            "with administrator privileges",
             "open /Applications/DockBridge.app",
             "quarantineを削除しません",
             "quarantineを引き継いだまま",
