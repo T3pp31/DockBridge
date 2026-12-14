@@ -20,6 +20,7 @@
         <nav class="nav-links" aria-label="Site">
           <a href="#features">Features</a>
           <a href="#install">Install</a>
+          <a href="install-guide-ja.html">日本語ガイド</a>
           <a href="https://github.com/T3pp31/DockBridge/releases" target="_blank" rel="noopener noreferrer">Releases</a>
           <a href="https://github.com/T3pp31/DockBridge" target="_blank" rel="noopener noreferrer">GitHub</a>
         </nav>
@@ -96,6 +97,13 @@
         <div class="container">
           <h2>Install</h2>
           <div class="card">
+            <p>
+              <strong>macOS 26 users:</strong> the unsigned DMG itself may be blocked as
+              “damaged” before it can be mounted. See the
+              <a href="install-guide-ja.html">macOSインストールガイド</a>
+              for the verified Japanese walkthrough with screenshots and the
+              quarantine-preserving Terminal-assisted installation path.
+            </p>
             <ol class="steps">
               <li>
                 Download the latest <code>DockBridge-*-macOS.dmg</code> and its matching
@@ -107,7 +115,7 @@
               <li>
                 Before opening the DMG, install a
                 <a href="https://cli.github.com/" target="_blank" rel="noopener noreferrer">GitHub CLI</a>
-                version that supports <code>gh attestation verify</code>, then verify both the
+                version that supports <code>gh attestation verify</code>. Run <code>gh auth login</code> once first if GitHub CLI is not authenticated, then verify both the
                 checksum and build provenance. In that directory, replace <code>X.Y.Z</code>
                 with the downloaded version (without the leading <code>v</code>):
                 <pre><code>VERSION="X.Y.Z"
@@ -116,8 +124,8 @@ shasum -a 256 -c "DockBridge-${VERSION}-macOS.dmg.sha256" &amp;&amp;
                 The checksum must report <code>OK</code> and attestation verification must succeed.
                 If either check is missing or fails, delete the download and do not open it.
               </li>
-              <li>Double-click the verified DMG file to mount it.</li>
-              <li>Drag <code>DockBridge.app</code> into the <code>Applications</code> folder shortcut.</li>
+              <li>Double-click the verified DMG file to mount it. If macOS says the DMG is damaged, press Cancel and use the quarantine-preserving Terminal-assisted installation in the Japanese guide instead.</li>
+              <li>Drag <code>DockBridge.app</code> into the <code>Applications</code> folder shortcut. Skip this step if the Terminal-assisted command already copied the app.</li>
               <li>
                 Open DockBridge from Applications. Because current releases are unsigned and
                 not notarized, macOS may block first launch even after both verification
@@ -126,9 +134,10 @@ shasum -a 256 -c "DockBridge-${VERSION}-macOS.dmg.sha256" &amp;&amp;
               <li>
                 Only if both verification checks succeeded, approve the launch explicitly in
                 System Settings → Privacy &amp; Security → Open Anyway after the first launch
-                attempt. Never use <code>xattr</code>, remove quarantine attributes, or use
-                Terminal workarounds. If verification is missing or fails, delete the download
-                instead.
+                attempt. Never use <code>xattr</code> or remove quarantine attributes. Do not use Terminal
+                commands that bypass launch approval; the guide's mount and copy commands preserve
+                quarantine and still require Open Anyway. If verification is missing or fails,
+                delete the download instead.
               </li>
             </ol>
           </div>

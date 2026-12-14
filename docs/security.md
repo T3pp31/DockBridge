@@ -266,7 +266,7 @@ Current release verification requirements:
 
 - Verify the published SHA-256 checksum before opening a DMG. The checksum detects corruption and binds the downloaded bytes to the digest published for that release, but it does not independently prove publisher identity when the checksum and binary are served from the same release page.
 - Verify the GitHub build-provenance attestation with `gh attestation verify`. This binds the artifact digest to the DockBridge repository's release workflow. It is the strongest release verification available for unsigned builds, but it is not an Apple code-signature or notarization check.
-- Open the app only after both checks succeed. On macOS 15, approval of an unsigned app requires an explicit user action in System Settings → Privacy & Security → Open Anyway after the first launch attempt. Do not use `xattr`, remove quarantine attributes, or use Terminal workarounds.
+- Open the app only after both checks succeed. On macOS 15, approval of an unsigned app requires an explicit user action in System Settings → Privacy & Security → Open Anyway after the first launch attempt. On macOS 26, the downloaded DMG itself may be rejected as damaged before it can be mounted, with no Open Anyway action for the disk image. In that case, use only the documented quarantine-preserving mount and copy commands in the [macOS installation guide](https://t3pp31.github.io/DockBridge/install-guide-ja.html). Do not use `xattr`, remove quarantine attributes, disable Gatekeeper, or use Terminal commands that bypass explicit Open Anyway approval.
 - If either verification is missing or fails, delete the download and do not open or approve it.
 
 **In-app update installation** (`Download update` in the app) remains disabled for

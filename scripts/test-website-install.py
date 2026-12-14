@@ -172,5 +172,57 @@ class WebsiteInstallTests(unittest.TestCase):
             self.assertRegex(sentence.lower(), r"\bnever\s+use\s+xattr\b")
 
 
+class WebsiteJapaneseGuideTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.guide = (ROOT / "website" / "install-guide-ja.html").read_text(encoding="utf-8")
+
+    def test_guide_documents_macos_26_dmg_block_and_safe_buttons(self):
+        for required in [
+            "macOS 26",
+            "damaged and can't be opened",
+            "Move to Trash",
+            "Cancel",
+            "右クリック",
+            "開けないことがあります",
+        ]:
+            with self.subTest(required=required):
+                self.assertIn(required, self.guide)
+
+    def test_guide_uses_quarantine_preserving_terminal_install(self):
+        for required in [
+            "hdiutil attach -nobrowse -readonly",
+            'ditto "$VOL/DockBridge.app" /Applications/DockBridge.app',
+            "open /Applications/DockBridge.app",
+            "quarantineを削除しません",
+            "quarantineを引き継いだまま",
+        ]:
+            with self.subTest(required=required):
+                self.assertIn(required, self.guide)
+        self.assertNotIn("xattr -", self.guide)
+        self.assertNotIn("--no-quarantine", self.guide)
+
+    def test_guide_requires_verification_and_explicit_open_anyway(self):
+        positions = [
+            self.guide.index("shasum -a 256 -c"),
+            self.guide.index("gh attestation verify"),
+            self.guide.index("hdiutil attach"),
+            self.guide.index("Open Anyway"),
+        ]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("管理者ユーザー名とパスワード", self.guide)
+        self.assertIn("Apple Developer Program", self.guide)
+
+    def test_guide_screenshots_exist_and_are_referenced(self):
+        for name in [
+            "install-dmg-blocked.png",
+            "install-app-not-opened.png",
+            "install-open-anyway-confirm.png",
+        ]:
+            with self.subTest(asset=name):
+                self.assertIn(f"assets/{name}", self.guide)
+                self.assertTrue((ROOT / "website" / "assets" / name).is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

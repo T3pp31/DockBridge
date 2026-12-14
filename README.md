@@ -14,10 +14,11 @@ Pre-built macOS releases are available on the [download site](https://t3pp31.git
 
 - Requires macOS 15 Sequoia or later
 - For release security policy and verification prerequisites, see [release security policy](docs/security.md#code-signing-and-distribution).
+- For a screenshot-based Japanese macOS installation walkthrough, see the [macOSインストールガイド](https://t3pp31.github.io/DockBridge/install-guide-ja.html).
 
 ### Verify a download
 
-Download the DMG and its matching `.dmg.sha256` file from the **same GitHub Release** into the same directory. In that directory, replace `X.Y.Z` below with the downloaded version (without the leading `v`). Install a [GitHub CLI](https://cli.github.com/) version that supports `gh attestation verify` to check provenance:
+Download the DMG and its matching `.dmg.sha256` file from the **same GitHub Release** into the same directory. In that directory, replace `X.Y.Z` below with the downloaded version (without the leading `v`). Install a [GitHub CLI](https://cli.github.com/) version that supports `gh attestation verify` to check provenance. Run `gh auth login` once first if GitHub CLI is not authenticated:
 
 ```bash
 VERSION="X.Y.Z"
@@ -27,7 +28,7 @@ shasum -a 256 -c "DockBridge-${VERSION}-macOS.dmg.sha256" &&
 
 The checksum must report `OK`, and attestation verification must succeed before you open the DMG. If either check fails, stop; do not bypass Gatekeeper to work around a verification failure. Older releases may not have attestations; a missing attestation is not a successful verification.
 
-If macOS blocks first launch after both checks succeed, follow the first-launch approval steps in the release security policy. Never use `xattr`, remove quarantine attributes, or use Terminal workarounds.
+If macOS blocks the DMG or first launch after both checks succeed, follow the first-launch approval steps and macOS 26 installation policy in the release security policy. Never use `xattr` or remove quarantine attributes. Terminal may be used only for the documented quarantine-preserving mount and copy commands, never to bypass explicit launch approval.
 
 SHA-256 checks file integrity against the published checksum; GitHub attestation checks build provenance for this repository. See [release security policy](docs/security.md#code-signing-and-distribution) for the complete policy and [supply chain provenance](docs/security.md#supply-chain-provenance-attestation) for CLI and SBOM verification examples.
 
