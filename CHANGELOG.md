@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- macOS 26で未署名DMGがGUIから開けない場合に備え、GitHub CLI不要でchecksum検証からApplicationsへのコピーまで行う日本語インストールガイドをGitHub Pagesへ追加。
+
 ### Fixed
 
 - sandbox付きbuildでダウンロード先がユーザー選択済みフォルダのsecurity scope内にない場合、初回転送前にフォルダ選択を求めるよう修正。選択済みフォルダではmacOS sandboxのuser-selected権限でquarantineを付けずに書き込み、アプリコンテナへdamaged判定されるファイルを残さないようにした (#1637)。
