@@ -95,7 +95,7 @@
           <div class="card">
             <p>
               新しいmacOSでDMG自体が開けない場合は、次のコマンド全体をTerminalに1回だけ貼り付けます。
-              checksumの取得と検証、DMGのマウント、Applicationsへのコピーまで自動で行います。同名ボリュームが開いていても専用のmount先を使い、連番付きで再ダウンロードしたDMGも選択できます。
+              checksumの取得と検証、DMGのマウント、Applicationsフォルダへのコピーまで自動で行います。同名ボリュームが開いていても専用のmount先を使い、連番付きで再ダウンロードしたDMGも選択できます。
               これはquarantineを削除しません。ブラウザが付けたquarantineを引き継いだままインストールします。
             </p>
             <pre><code>bash &lt;&lt;'EOF'
@@ -120,7 +120,6 @@ CHECKSUM_URL="https://github.com/T3pp31/DockBridge/releases/download/v${VERSION}
 TMPROOT="$(mktemp -d /tmp/DockBridge-install.XXXXXX)"
 MOUNTPOINT="$TMPROOT/volume"
 VERIFY_DIR="$TMPROOT/verify"
-HELPER="$TMPROOT/install-copy.sh"
 MOUNTED=""
 
 cleanup() {
@@ -143,37 +142,32 @@ echo "DockBridgeをインストールしています..."
 hdiutil attach -nobrowse -readonly -mountpoint "$MOUNTPOINT" "$DMG" &gt;/dev/null
 MOUNTED="$MOUNTPOINT"
 
+if [ -w /Applications ]; then
+  TARGET="/Applications/DockBridge.app"
+else
+  mkdir -p "$HOME/Applications"
+  TARGET="$HOME/Applications/DockBridge.app"
+fi
+
 mkdir -p "$HOME/.Trash"
 STAMP="$(date +%Y%m%d%H%M%S)"
 TRASH_TARGET="$HOME/.Trash/DockBridge-$STAMP-$$.app"
-{
-  echo '#!/bin/bash'
-  echo 'set -euo pipefail'
-  echo 'if [ -d /Applications/DockBridge.app ]; then'
-  printf '  mv /Applications/DockBridge.app %q\n' "$TRASH_TARGET"
-  echo 'fi'
-  printf 'ditto %q /Applications/DockBridge.app\n' "$MOUNTPOINT/DockBridge.app"
-  printf 'chown -R %s:%s /Applications/DockBridge.app\n' "$(id -u)" "$(id -g)"
-} &gt; "$HELPER"
-chmod 700 "$HELPER"
-
-if [ -w /Applications ]; then
-  "$HELPER"
-else
-  echo "Applicationsへのインストールには管理者認証が必要です。"
-  osascript -e "do shell script \"$HELPER\" with administrator privileges"
+if [ -d "$TARGET" ]; then
+  mv "$TARGET" "$TRASH_TARGET"
 fi
+
+ditto "$MOUNTPOINT/DockBridge.app" "$TARGET"
 
 hdiutil detach "$MOUNTPOINT" -quiet
 MOUNTED=""
 
 echo "インストールが完了しました。DockBridgeを起動します。"
-open /Applications/DockBridge.app
+open "$TARGET"
 EOF</code></pre>
             <ul>
               <li>ダウンロード先がダウンロードフォルダではない場合は、最初の <code>cd "$HOME/Downloads"</code> をそのフォルダへ変更してください。</li>
               <li>更新する場合は、実行前にDockBridgeを終了してください。起動中ならコマンドは停止します。</li>
-              <li><code>/Applications</code> に書き込めないアカウントでは、コマンドの途中でmacOSの管理者認証ダイアログが表示されます。</li>
+              <li><code>/Applications</code> に書き込めないアカウントでは、管理者権限を使わずユーザー専用の <code>~/Applications</code> へインストールします。</li>
               <li>既存のDockBridgeがある場合は、上書きを避けるため一度ゴミ箱へ移動します。アプリの設定は削除されません。必要ならゴミ箱から戻せます。</li>
               <li><code>xattr</code> でquarantineを削除する方法は使わないでください。</li>
               <li>checksumが一致しない場合は自動的に停止します。その場合はDMGを削除してダウンロードし直してください。</li>

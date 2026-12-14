@@ -189,8 +189,9 @@ class WebsiteJapaneseGuideTests(unittest.TestCase):
             "-mountpoint \"$MOUNTPOINT\"",
             "DockBridge-*-macOS*.dmg",
             "ln -s \"$PWD/$DMG\" \"$VERIFY_DIR/$ASSET\"",
-            "with administrator privileges",
-            "open /Applications/DockBridge.app",
+            "TARGET=\"/Applications/DockBridge.app\"",
+            "TARGET=\"$HOME/Applications/DockBridge.app\"",
+            "open \"$TARGET\"",
             "quarantineを削除しません",
             "quarantineを引き継いだまま",
         ]:
@@ -198,6 +199,9 @@ class WebsiteJapaneseGuideTests(unittest.TestCase):
                 self.assertIn(required, self.guide)
         self.assertNotIn("xattr -", self.guide)
         self.assertNotIn("--no-quarantine", self.guide)
+        self.assertNotIn("install-copy.sh", self.guide)
+        self.assertNotIn("with administrator privileges", self.guide)
+        self.assertNotIn("chown -R", self.guide)
 
     def test_guide_requires_checksum_and_keeps_attestation_optional(self):
         positions = [
