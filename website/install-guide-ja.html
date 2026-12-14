@@ -112,6 +112,16 @@ if pgrep -x DockBridge &gt;/dev/null 2&gt;&amp;1; then
   exit 1
 fi
 
+if [ -w /Applications ]; then
+  TARGET="/Applications/DockBridge.app"
+elif [ -d /Applications/DockBridge.app ]; then
+  echo "共有の/Applicationsに既存のDockBridgeがあります。管理者アカウントで更新するか、管理者に削除を依頼してください。"
+  exit 1
+else
+  mkdir -p "$HOME/Applications"
+  TARGET="$HOME/Applications/DockBridge.app"
+fi
+
 VERSION="${DMG#DockBridge-}"
 VERSION="${VERSION%-macOS*}"
 ASSET="DockBridge-${VERSION}-macOS.dmg"
@@ -142,13 +152,6 @@ echo "DockBridgeをインストールしています..."
 hdiutil attach -nobrowse -readonly -mountpoint "$MOUNTPOINT" "$DMG" &gt;/dev/null
 MOUNTED="$MOUNTPOINT"
 
-if [ -w /Applications ]; then
-  TARGET="/Applications/DockBridge.app"
-else
-  mkdir -p "$HOME/Applications"
-  TARGET="$HOME/Applications/DockBridge.app"
-fi
-
 mkdir -p "$HOME/.Trash"
 STAMP="$(date +%Y%m%d%H%M%S)"
 TRASH_TARGET="$HOME/.Trash/DockBridge-$STAMP-$$.app"
@@ -167,7 +170,7 @@ EOF</code></pre>
             <ul>
               <li>ダウンロード先がダウンロードフォルダではない場合は、最初の <code>cd "$HOME/Downloads"</code> をそのフォルダへ変更してください。</li>
               <li>更新する場合は、実行前にDockBridgeを終了してください。起動中ならコマンドは停止します。</li>
-              <li><code>/Applications</code> に書き込めないアカウントでは、管理者権限を使わずユーザー専用の <code>~/Applications</code> へインストールします。</li>
+              <li><code>/Applications</code> に書き込めないアカウントでは、管理者権限を使わずユーザー専用の <code>~/Applications</code> へインストールします。ただし共有の <code>/Applications</code> に既存版がある場合は、Dockアイコンが旧版を開き続けるのを避けるため、管理者による更新または削除が必要です。</li>
               <li>既存のDockBridgeがある場合は、上書きを避けるため一度ゴミ箱へ移動します。アプリの設定は削除されません。必要ならゴミ箱から戻せます。</li>
               <li><code>xattr</code> でquarantineを削除する方法は使わないでください。</li>
               <li>checksumが一致しない場合は自動的に停止します。その場合はDMGを削除してダウンロードし直してください。</li>

@@ -191,6 +191,7 @@ class WebsiteJapaneseGuideTests(unittest.TestCase):
             "ln -s \"$PWD/$DMG\" \"$VERIFY_DIR/$ASSET\"",
             "TARGET=\"/Applications/DockBridge.app\"",
             "TARGET=\"$HOME/Applications/DockBridge.app\"",
+            "共有の/Applicationsに既存のDockBridgeがあります",
             "open \"$TARGET\"",
             "quarantineを削除しません",
             "quarantineを引き継いだまま",
