@@ -113,26 +113,25 @@
                 release asset list for the checksum file.
               </li>
               <li>
-                Before opening the DMG, install a
-                <a href="https://cli.github.com/" target="_blank" rel="noopener noreferrer">GitHub CLI</a>
-                version that supports <code>gh attestation verify</code>. Run <code>gh auth login</code> once first if GitHub CLI is not authenticated, then verify both the
-                checksum and build provenance. In that directory, replace <code>X.Y.Z</code>
-                with the downloaded version (without the leading <code>v</code>):
+                Before opening the DMG, verify the checksum with macOS's built-in
+                <code>shasum</code>. GitHub CLI is not required. In that directory, replace
+                <code>X.Y.Z</code> with the downloaded version (without the leading
+                <code>v</code>):
                 <pre><code>VERSION="X.Y.Z"
-shasum -a 256 -c "DockBridge-${VERSION}-macOS.dmg.sha256" &amp;&amp;
-  gh attestation verify "DockBridge-${VERSION}-macOS.dmg" --repo T3pp31/DockBridge</code></pre>
-                The checksum must report <code>OK</code> and attestation verification must succeed.
-                If either check is missing or fails, delete the download and do not open it.
+shasum -a 256 -c "DockBridge-${VERSION}-macOS.dmg.sha256"</code></pre>
+                The checksum must report <code>OK</code>. If the check is missing or fails,
+                delete the download and do not open it. Technical users can optionally verify
+                build provenance with <code>gh attestation verify</code>, but it is not required
+                for the basic installation flow.
               </li>
               <li>Double-click the verified DMG file to mount it. If macOS says the DMG is damaged, press Cancel and use the quarantine-preserving Terminal-assisted installation in the Japanese guide instead.</li>
               <li>Drag <code>DockBridge.app</code> into the <code>Applications</code> folder shortcut. Skip this step if the Terminal-assisted command already copied the app.</li>
               <li>
                 Open DockBridge from Applications. Because current releases are unsigned and
-                not notarized, macOS may block first launch even after both verification
-                checks succeed.
+                not notarized, macOS may block first launch even after checksum verification succeeds.
               </li>
               <li>
-                Only if both verification checks succeeded, approve the launch explicitly in
+                Only if checksum verification succeeded, approve the launch explicitly in
                 System Settings → Privacy &amp; Security → Open Anyway after the first launch
                 attempt. Never use <code>xattr</code> or remove quarantine attributes. Do not use Terminal
                 commands that bypass launch approval; the guide's mount and copy commands preserve

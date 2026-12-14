@@ -46,7 +46,7 @@
               <li>macOS 26では、DMGを開く前から「damaged and can't be opened」と表示されることがあります。これだけでは実際に壊れているとは限りません。</li>
               <li>検証前に <strong>Move to Trash</strong> を押さないでください。閉じる場合は <strong>Cancel</strong> を押します。</li>
               <li>右クリック→「開く」でも、新しいmacOSではDMGを開けないことがあります。</li>
-              <li>checksumまたはattestationの検証に失敗した場合は、必ずダウンロードを削除してください。</li>
+              <li>checksumの検証に失敗した場合は、必ずダウンロードを削除してください。</li>
             </ul>
           </div>
         </div>
@@ -54,23 +54,17 @@
 
       <section class="section">
         <div class="container">
-          <h2>1. ダウンロードと検証</h2>
+          <h2>1. ダウンロード</h2>
           <div class="card">
             <ol class="steps">
               <li>
+                <a href="./">トップページ</a>のDownloadボタン、または
                 <a href="https://github.com/T3pp31/DockBridge/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a>
-                から、最新の <code>DockBridge-*-macOS.dmg</code> と対応する
-                <code>.dmg.sha256</code> を同じフォルダ（通常はダウンロード）に保存します。
+                から、最新の <code>DockBridge-*-macOS.dmg</code> をブラウザでダウンロードします。
                 quarantineを正しく引き継ぐため、ブラウザでダウンロードしてください。
               </li>
               <li>
-                <a href="https://cli.github.com/" target="_blank" rel="noopener noreferrer">GitHub CLI</a>
-                をインストールし、必要に応じて一度 <code>gh auth login</code> でGitHubへログインします。その後、ダウンロードしたフォルダで次を実行します。
-                <code>X.Y.Z</code> はダウンロードしたバージョンに置き換えてください。
-                <pre><code>VERSION="X.Y.Z"
-shasum -a 256 -c "DockBridge-${VERSION}-macOS.dmg.sha256" &amp;&amp;
-  gh attestation verify "DockBridge-${VERSION}-macOS.dmg" --repo T3pp31/DockBridge</code></pre>
-                checksumが <code>OK</code> になり、attestation検証も成功するまで先へ進まないでください。
+                checksumファイルは次のインストールコマンドが自動取得します。GitHub CLIや追加ソフトウェアは不要です。
               </li>
             </ol>
           </div>
@@ -82,7 +76,7 @@ shasum -a 256 -c "DockBridge-${VERSION}-macOS.dmg.sha256" &amp;&amp;
           <h2>2. DMGが「damaged」と表示された場合</h2>
           <div class="card">
             <p>
-              macOS 26では、検証済みのDMGでも次の警告が出て開けないことを確認しています。
+              macOS 26では、配布されたDMGを開こうとすると次の警告が出て開けないことを確認しています。
               この場合は <strong>Move to Trash</strong> ではなく <strong>Cancel</strong> を押してください。
             </p>
             <div class="screenshot-grid">
@@ -97,35 +91,68 @@ shasum -a 256 -c "DockBridge-${VERSION}-macOS.dmg.sha256" &amp;&amp;
 
       <section class="section">
         <div class="container">
-          <h2>3. Terminalを一度だけ使ってインストール</h2>
+          <h2>3. コマンド1回で検証とインストール</h2>
           <div class="card">
             <p>
-              新しいmacOSでDMG自体が開けない場合は、次のコマンドをTerminalに貼り付けます。
-              これはquarantineを削除しません。ブラウザが付けたquarantineを引き継いだまま、DMGをマウントしてApplicationsへコピーします。
+              新しいmacOSでDMG自体が開けない場合は、次のコマンド全体をTerminalに1回だけ貼り付けます。
+              checksumの取得と検証、DMGのマウント、Applicationsへのコピーまで自動で行います。
+              これはquarantineを削除しません。ブラウザが付けたquarantineを引き継いだままインストールします。
             </p>
-            <pre><code>cd ~/Downloads
-DMG="$(ls -t DockBridge-*-macOS.dmg 2&gt;/dev/null | head -n 1)"
+            <pre><code>bash &lt;&lt;'EOF'
+set -euo pipefail
+cd "$HOME/Downloads"
+DMG="$(ls -t DockBridge-*-macOS.dmg 2&gt;/dev/null | head -n 1 || true)"
+if [ -z "$DMG" ]; then
+  echo "DockBridge DMGがダウンロードフォルダに見つかりません。"
+  exit 1
+fi
+
 VERSION="${DMG#DockBridge-}"
 VERSION="${VERSION%-macOS.dmg}"
+CHECKSUM="${DMG}.sha256"
+CHECKSUM_URL="https://github.com/T3pp31/DockBridge/releases/download/v${VERSION}/${CHECKSUM}"
 VOL="/Volumes/DockBridge ${VERSION}"
+MOUNTED=""
 
-hdiutil attach -nobrowse -readonly "$DMG"
+cleanup() {
+  if [ -n "$MOUNTED" ]; then
+    hdiutil detach "$MOUNTED" -quiet &gt;/dev/null 2&gt;&amp;1 || true
+  fi
+}
+trap cleanup EXIT
 
-osascript -e 'tell application "DockBridge" to quit' &gt;/dev/null 2&gt;&amp;1 || true
-sleep 1
+echo "checksumファイルを取得しています..."
+curl -fsSL "$CHECKSUM_URL" -o "$CHECKSUM"
+
+echo "checksumを検証しています..."
+shasum -a 256 -c "$CHECKSUM"
+
+echo "DockBridgeをインストールしています..."
+hdiutil attach -nobrowse -readonly "$DMG" &gt;/dev/null
+MOUNTED="$VOL"
+
+if pgrep -x DockBridge &gt;/dev/null 2&gt;&amp;1; then
+  echo "起動中のDockBridgeを終了してから再実行してください。"
+  exit 1
+fi
 
 if [ -d /Applications/DockBridge.app ]; then
   mv /Applications/DockBridge.app "$HOME/.Trash/DockBridge-$(date +%Y%m%d%H%M%S).app"
 fi
 
 ditto "$VOL/DockBridge.app" /Applications/DockBridge.app
-hdiutil detach "$VOL"
-open /Applications/DockBridge.app</code></pre>
+hdiutil detach "$VOL" -quiet
+MOUNTED=""
+
+echo "インストールが完了しました。DockBridgeを起動します。"
+open /Applications/DockBridge.app
+EOF</code></pre>
             <ul>
-              <li>ダウンロード先がダウンロードフォルダではない場合は、最初の <code>cd ~/Downloads</code> をそのフォルダへ変更してください。</li>
+              <li>ダウンロード先がダウンロードフォルダではない場合は、最初の <code>cd "$HOME/Downloads"</code> をそのフォルダへ変更してください。</li>
+              <li>更新する場合は、実行前にDockBridgeを終了してください。起動中ならコマンドは停止します。</li>
               <li>既存のDockBridgeがある場合は、上書きを避けるため一度ゴミ箱へ移動します。アプリの設定は削除されません。必要ならゴミ箱から戻せます。</li>
               <li><code>xattr</code> でquarantineを削除する方法は使わないでください。</li>
-              <li>この手順より前に、必ずchecksumとattestationの両方を成功させてください。</li>
+              <li>checksumが一致しない場合は自動的に停止します。その場合はDMGを削除してダウンロードし直してください。</li>
             </ul>
           </div>
         </div>
@@ -164,12 +191,25 @@ open /Applications/DockBridge.app</code></pre>
 
       <section class="section">
         <div class="container">
+          <h2>技術者向けの追加確認（任意）</h2>
+          <div class="card">
+            <p>
+              GitHub CLIを利用できる場合は、次のattestation検証でビルド provenance も確認できます。
+              一般利用では必須ではありません。
+            </p>
+            <pre><code>gh attestation verify "DockBridge-X.Y.Z-macOS.dmg" --repo T3pp31/DockBridge</code></pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="container">
           <h2>セキュリティ方針</h2>
           <div class="card">
             <ul>
               <li>この手順は、Gatekeeperを無効化したりquarantineを削除したりしません。</li>
               <li>Terminalを使うのは、macOS 26が未署名DMGのGUIオープン自体を拒否するためです。mountとcopyだけを行い、起動許可はmacOSのSystem Settingsで明示的に行います。</li>
-              <li>検証できないDMG、checksumが合わないDMG、attestationが確認できないDMGは開かないでください。</li>
+              <li>検証できないDMG、checksumが合わないDMGは開かないでください。checksumは破損検出と公開値との一致確認であり、単独で開発元を証明するものではありません。attestationは追加の確認手段です。</li>
               <li>警告を根本的に消せるのは、Apple Developer Programへの有料登録、Developer ID署名、notarizationだけです。</li>
             </ul>
           </div>

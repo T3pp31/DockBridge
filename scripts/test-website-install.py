@@ -94,19 +94,17 @@ class WebsiteInstallTests(unittest.TestCase):
             self.assertIn(expected, step)
         self.assertIn("Applications", self.steps[3])
 
-    def test_checksum_and_attestation_are_required_before_mounting(self):
-        github_repo = release_config("github_repo")
+    def test_checksum_is_required_before_mounting_without_github_cli(self):
         for action in [
-            ".dmg.sha256", "same GitHub Release", "gh attestation verify",
-            "shasum -a 256 -c", f"--repo {github_repo}", "must report OK",
-            "must succeed", "delete the download and do not open it",
+            ".dmg.sha256", "same GitHub Release", "shasum -a 256 -c",
+            "must report OK", "delete the download and do not open it",
+            "GitHub CLI is not required", "optionally verify build provenance",
         ]:
             self.assertIn(action, self.instructions)
 
         positions = [
             self.instructions.index("Before opening the DMG"),
             self.instructions.index("shasum -a 256 -c"),
-            self.instructions.index('gh attestation verify "'),
             self.instructions.index("Double-click the verified DMG"),
             self.instructions.index("Open DockBridge from Applications"),
         ]
@@ -125,10 +123,7 @@ class WebsiteInstallTests(unittest.TestCase):
         )
         asset_pattern = expanded_asset.replace("X.Y.Z", "${VERSION}")
         self.assertIn(f'shasum -a 256 -c "{asset_pattern}.sha256"', snippet)
-        github_repo = release_config("github_repo")
-        self.assertIn(
-            f'gh attestation verify "{asset_pattern}" --repo {github_repo}', snippet
-        )
+        self.assertNotIn("gh attestation verify", snippet)
         self.assertIn(asset_pattern.replace("${VERSION}", "*"), self.steps[0])
 
     def test_website_verification_command_matches_readme_canonical_example(self):
@@ -140,7 +135,7 @@ class WebsiteInstallTests(unittest.TestCase):
 
     def test_unsigned_launch_requires_explicit_settings_approval_after_verification(self):
         for required in [
-            "unsigned and not notarized", "Only if both verification checks succeeded",
+            "unsigned and not notarized", "Only if checksum verification succeeded",
             "System Settings → Privacy & Security → Open Anyway",
             "Never use xattr", "remove quarantine attributes", "delete the download instead",
         ]:
@@ -148,7 +143,6 @@ class WebsiteInstallTests(unittest.TestCase):
 
         positions = [
             self.instructions.index("shasum -a 256 -c"),
-            self.instructions.index('gh attestation verify "'),
             self.instructions.index("Open DockBridge from Applications"),
             self.instructions.index("Open Anyway"),
         ]
@@ -156,7 +150,7 @@ class WebsiteInstallTests(unittest.TestCase):
 
         open_anyway_steps = [step for step in self.steps if "Open Anyway" in step]
         self.assertEqual(len(open_anyway_steps), 1)
-        self.assertIn("Only if both verification checks succeeded", open_anyway_steps[0])
+        self.assertIn("Only if checksum verification succeeded", open_anyway_steps[0])
 
         lowered = self.page_text.lower()
         for forbidden in [
@@ -202,14 +196,16 @@ class WebsiteJapaneseGuideTests(unittest.TestCase):
         self.assertNotIn("xattr -", self.guide)
         self.assertNotIn("--no-quarantine", self.guide)
 
-    def test_guide_requires_verification_and_explicit_open_anyway(self):
+    def test_guide_requires_checksum_and_keeps_attestation_optional(self):
         positions = [
             self.guide.index("shasum -a 256 -c"),
-            self.guide.index("gh attestation verify"),
             self.guide.index("hdiutil attach"),
             self.guide.index("Open Anyway"),
         ]
         self.assertEqual(positions, sorted(positions))
+        self.assertIn("GitHub CLIや追加ソフトウェアは不要", self.guide)
+        self.assertIn("一般利用では必須ではありません", self.guide)
+        self.assertIn("gh attestation verify", self.guide)
         self.assertIn("管理者ユーザー名とパスワード", self.guide)
         self.assertIn("Apple Developer Program", self.guide)
 

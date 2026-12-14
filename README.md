@@ -18,19 +18,18 @@ Pre-built macOS releases are available on the [download site](https://t3pp31.git
 
 ### Verify a download
 
-Download the DMG and its matching `.dmg.sha256` file from the **same GitHub Release** into the same directory. In that directory, replace `X.Y.Z` below with the downloaded version (without the leading `v`). Install a [GitHub CLI](https://cli.github.com/) version that supports `gh attestation verify` to check provenance. Run `gh auth login` once first if GitHub CLI is not authenticated:
+Download the DMG and its matching `.dmg.sha256` file from the **same GitHub Release** into the same directory. In that directory, replace `X.Y.Z` below with the downloaded version (without the leading `v`). macOS includes `shasum`, so the basic check does not require GitHub CLI or other additional software:
 
 ```bash
 VERSION="X.Y.Z"
-shasum -a 256 -c "DockBridge-${VERSION}-macOS.dmg.sha256" &&
-  gh attestation verify "DockBridge-${VERSION}-macOS.dmg" --repo T3pp31/DockBridge
+shasum -a 256 -c "DockBridge-${VERSION}-macOS.dmg.sha256"
 ```
 
-The checksum must report `OK`, and attestation verification must succeed before you open the DMG. If either check fails, stop; do not bypass Gatekeeper to work around a verification failure. Older releases may not have attestations; a missing attestation is not a successful verification.
+The checksum must report `OK` before you open the DMG. If the check fails, stop; do not bypass Gatekeeper to work around a verification failure. For higher-assurance provenance verification, technical users can additionally run `gh attestation verify`, but GitHub CLI is not required for the basic installation flow.
 
-If macOS blocks the DMG or first launch after both checks succeed, follow the first-launch approval steps and macOS 26 installation policy in the release security policy. Never use `xattr` or remove quarantine attributes. Terminal may be used only for the documented quarantine-preserving mount and copy commands, never to bypass explicit launch approval.
+If macOS blocks the DMG or first launch after checksum verification succeeds, follow the first-launch approval steps and macOS 26 installation policy in the release security policy. Never use `xattr` or remove quarantine attributes. Terminal may be used only for the documented quarantine-preserving mount and copy commands, never to bypass explicit launch approval.
 
-SHA-256 checks file integrity against the published checksum; GitHub attestation checks build provenance for this repository. See [release security policy](docs/security.md#code-signing-and-distribution) for the complete policy and [supply chain provenance](docs/security.md#supply-chain-provenance-attestation) for CLI and SBOM verification examples.
+SHA-256 checks file integrity against the published checksum. Because the checksum and binary are published together, it does not independently prove publisher identity; optional GitHub attestation checks build provenance for this repository. See [release security policy](docs/security.md#code-signing-and-distribution) for the complete policy and [supply chain provenance](docs/security.md#supply-chain-provenance-attestation) for CLI and SBOM verification examples.
 
 ## Requirements
 
