@@ -189,7 +189,7 @@ class WebsiteJapaneseGuideTests(unittest.TestCase):
         for required in [
             "hdiutil attach -nobrowse -readonly",
             "-mountpoint \"$MOUNTPOINT\"",
-            "DockBridge-*-macOS.dmg DockBridge-*-macOS\\ \\(*\\).dmg",
+            "DockBridge-*-macOS.dmg DockBridge-*-macOS\\ \\(*\\).dmg DockBridge-*-macOS-[0-9]*.dmg",
             "ln -s \"$PWD/$DMG\" \"$VERIFY_DIR/$ASSET\"",
             "TARGET=\"/Applications/DockBridge.app\"",
             "TARGET=\"$HOME/Applications/DockBridge.app\"",
@@ -255,7 +255,7 @@ class WebsiteJapaneseGuideTests(unittest.TestCase):
             home = Path(tmp)
             downloads = home / "Downloads"
             downloads.mkdir()
-            (downloads / "DockBridge-1.2.3-macOS (1).dmg").write_bytes(b"fixture dmg")
+            (downloads / "DockBridge-1.2.3-macOS-1.dmg").write_bytes(b"fixture dmg")
             bin_dir = home / "bin"
             bin_dir.mkdir()
             calls = home / "calls"

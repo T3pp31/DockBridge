@@ -101,7 +101,7 @@
             <pre><code>bash &lt;&lt;'EOF'
 set -euo pipefail
 cd "$HOME/Downloads"
-DMG="$(ls -t DockBridge-*-macOS.dmg DockBridge-*-macOS\ \(*\).dmg 2&gt;/dev/null | head -n 1 || true)"
+DMG="$(ls -t DockBridge-*-macOS.dmg DockBridge-*-macOS\ \(*\).dmg DockBridge-*-macOS-[0-9]*.dmg 2&gt;/dev/null | head -n 1 || true)"
 if [ -z "$DMG" ]; then
   echo "DockBridge DMGがダウンロードフォルダに見つかりません。"
   exit 1
