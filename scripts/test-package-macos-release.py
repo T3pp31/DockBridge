@@ -29,7 +29,15 @@ class PackageMacOSReleaseTests(unittest.TestCase):
         self.dist = self.root / "dist"
         self.app = self.root / "DockBridge.app"
         (self.app / "Contents" / "MacOS").mkdir(parents=True)
-        (self.app / "Contents" / "MacOS" / "DockBridge").write_text("test binary")
+        with (self.app / "Contents" / "Info.plist").open("wb") as plist:
+            plistlib.dump({
+                "CFBundleExecutable": "DockBridge",
+                "CFBundleIdentifier": "com.dockbridge.packaging-test",
+                "CFBundlePackageType": "APPL",
+            }, plist)
+        executable = self.app / "Contents" / "MacOS" / "DockBridge"
+        shutil.copyfile("/bin/sh", executable)
+        executable.chmod(0o755)
 
     def write_config(self, require_signed="false", require_notarized="false"):
         text = RELEASE_CONFIG.read_text(encoding="utf-8")
@@ -210,7 +218,15 @@ chmod +x "${app}/Contents/MacOS/DockBridge"
         )
         self.assertEqual(attach.returncode, 0, attach.stdout + attach.stderr)
         try:
-            self.assertTrue((mount / "DockBridge.app" / "Contents" / "MacOS" / "DockBridge").is_file())
+            packaged_app = mount / "DockBridge.app"
+            self.assertTrue((packaged_app / "Contents" / "MacOS" / "DockBridge").is_file())
+            signature = subprocess.run(
+                ["codesign", "--verify", "--deep", "--strict", str(packaged_app)],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(signature.returncode, 0, signature.stdout + signature.stderr)
         finally:
             detach = subprocess.run(
                 ["hdiutil", "detach", str(mount)],

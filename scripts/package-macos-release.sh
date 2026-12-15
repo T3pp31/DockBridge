@@ -144,6 +144,10 @@ fi
 if [[ "$SIGN_AND_NOTARIZE" == "true" ]]; then
   echo "Signing and notarizing release app bundle..."
   "${ROOT}/scripts/sign-and-notarize-macos.sh" "$APP_PATH"
+else
+  echo "Applying ad-hoc signature for bundle integrity verification..."
+  codesign --force --deep --sign - "$APP_PATH"
+  codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 fi
 
 mkdir -p "$DIST_DIR"

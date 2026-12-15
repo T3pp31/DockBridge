@@ -262,6 +262,12 @@ distribution limitation, not a successful Apple identity verification. macOS may
 still warn or block first launch even after the GitHub verification checks below
 succeed.
 
+The packaging workflow applies a self-contained ad-hoc signature (`codesign --sign -`)
+so users and release automation can validate bundle integrity with
+`codesign --verify --deep --strict`. In this policy, "unsigned" still means no
+Developer ID identity, no Apple secure timestamp, no notarization, and no Gatekeeper
+approval; the ad-hoc signature is not proof of publisher authenticity.
+
 Current release verification policy:
 
 - Verify the published SHA-256 checksum before opening a DMG. The checksum detects corruption and binds the downloaded bytes to the digest published for that release, but it does not independently prove publisher identity when the checksum and binary are served from the same release page.
