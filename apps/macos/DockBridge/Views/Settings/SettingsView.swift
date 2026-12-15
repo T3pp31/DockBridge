@@ -67,15 +67,11 @@ struct SettingsView: View {
                 }
 
                 Toggle(
-                    String(localized: "Strict host key matching (no fingerprint alias)"),
-                    isOn: $config.knownHostsStrictMode
-                )
-                Toggle(
                     String(localized: "Abort connection if OpenSSH known_hosts merge fails"),
                     isOn: $config.failConnectOnOpensshMergeError
                 )
 
-                Text(String(localized: "The sandboxed app cannot read ~/.ssh/known_hosts directly. Select your OpenSSH known_hosts file here to merge trusted keys before connecting. @cert-authority entries are imported but not used for host trust."))
+                Text(String(localized: "The sandboxed app cannot read ~/.ssh/known_hosts directly. Select your OpenSSH known_hosts file here to merge trusted keys before connecting. Host keys are trusted only for exact hosts or confirmed aliases. @cert-authority entries are imported but not used for host trust."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

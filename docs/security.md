@@ -5,7 +5,7 @@
 - First-connection host key fingerprint display (SHA256)
 - User accept/reject for unknown host keys
 - Trusted keys stored in DockBridge `known_hosts.json` (written `0600`; on Unix, load rejects files that are not owner-only `0600`/`0400`, owned by the current user, or accessed through a symlink)
-- Hostname/IP aliases: default strict mode (`known_hosts_strict_mode = true`) trusts matching keys only for exact host/port or stored aliases (including imported OpenSSH comma-separated hosts). Trust across other identifiers based only on the same port and fingerprint requires `known_hosts_strict_mode = false` (see [Host key trust policy](#host-key-trust-policy)).
+- Hostname/IP aliases: matching keys are trusted only for exact host/port or stored aliases (including imported OpenSSH comma-separated hosts). A different hostname is never trusted solely because it presents the same key and port; explicit user acceptance records that host as an alias (see [Host key trust policy](#host-key-trust-policy)).
 - OpenSSH `known_hosts` import/export helpers on `KnownHostsManager`
 - Automatic merge with OpenSSH `known_hosts` on connect (configurable; see macOS Settings)
 - Hashed host entry (`|1|...`) import and matching
@@ -85,7 +85,7 @@ Rust core settings in `config/default.toml` (and UniFFI `AppConfigRecord`):
 
 | Setting | Default | Effect |
 |---------|---------|--------|
-| `known_hosts_strict_mode` | `true` | When `true`, trusts host keys only for exact host/port (or stored alias) matches. Disables fingerprint alias fallback across hostnames. Set to `false` in Settings or config to preserve OpenSSH-style alias behavior. |
+| `known_hosts_strict_mode` | legacy | Accepted for configuration compatibility but ignored. Fingerprint-only alias fallback across hostnames has been removed; trust always requires an exact host/port, stored alias, or matching hashed OpenSSH entry. |
 | `fail_connect_on_openssh_merge_error` | `true` | When `true`, aborts the connection if merging OpenSSH `known_hosts` fails. Set to `false` to log merge failures and continue connecting. |
 
 ## Connection profiles (`profiles.json`)
@@ -193,9 +193,9 @@ On Unix, DockBridge `known_hosts.json` must be owned by the effective user, must
 
 When merging OpenSSH `known_hosts` on connect, the external file must be owned by the effective user, must not be a symbolic link, and must not be writable by group or others (standard `0644` is accepted). Files with group/other write bits (for example `0664` or `0666`) are rejected at import.
 
-### Known hosts strict mode
+### Known hosts exact matching
 
-Set `known_hosts_strict_mode = true` in `config/default.toml` (or pass it via `AppConfigRecord`) to trust host keys only when the connecting host/port matches a stored entry or hashed OpenSSH entry. Fingerprint-only alias trust (same key, different hostname) is disabled in strict mode. Default is `true`; set to `false` to preserve OpenSSH-style alias behavior.
+DockBridge trusts host keys only when the connecting host/port matches a stored entry, a stored alias, or a hashed OpenSSH entry. Fingerprint-only alias trust (same key and port on a different hostname) is not performed: an unknown host must be confirmed by the user even when it presents a key already trusted elsewhere. After explicit acceptance, the host is stored as an alias for future exact matches. The legacy `known_hosts_strict_mode` key remains accepted for configuration compatibility but no longer changes trust decisions.
 
 ### OpenSSH merge failure handling
 

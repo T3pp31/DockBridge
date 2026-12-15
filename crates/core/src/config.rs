@@ -123,7 +123,8 @@ pub struct AppConfig {
     pub openssh_known_hosts_path: PathBuf,
     /// When true, merges [`openssh_known_hosts_path`] into the DockBridge store before connecting.
     pub merge_openssh_known_hosts_on_connect: bool,
-    /// When true, trusts host keys only for exact host/port matches (no fingerprint alias fallback).
+    /// Legacy compatibility key. Fingerprint-only fallback has been removed,
+    /// so trust decisions no longer depend on this value.
     pub known_hosts_strict_mode: bool,
     /// When true, aborts connection if merging OpenSSH `known_hosts` fails.
     pub fail_connect_on_openssh_merge_error: bool,

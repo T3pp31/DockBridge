@@ -40,7 +40,6 @@ struct SshClientHandler {
     known_hosts: Arc<Mutex<KnownHostsManager>>,
     prompt: Arc<dyn HostKeyPrompt>,
     prompt_deadline: Arc<PromptAwareDeadline>,
-    known_hosts_strict_mode: bool,
 }
 
 impl client::Handler for SshClientHandler {
@@ -66,12 +65,7 @@ impl client::Handler for SshClientHandler {
         let fingerprint = fingerprint_sha256(server_public_key);
         let check = {
             let manager = self.known_hosts.lock().await;
-            manager.check_host_key(
-                &self.host,
-                self.port,
-                server_public_key,
-                self.known_hosts_strict_mode,
-            )
+            manager.check_host_key(&self.host, self.port, server_public_key, true)
         };
 
         match check {
@@ -174,7 +168,6 @@ impl SshSession {
             known_hosts,
             prompt,
             prompt_deadline: prompt_deadline.clone(),
-            known_hosts_strict_mode: config.known_hosts_strict_mode,
         };
 
         let connect_future =
@@ -650,7 +643,6 @@ mod tests {
             known_hosts: known_hosts.clone(),
             prompt: Arc::new(DelayedMismatchTrustTestHost),
             prompt_deadline: deadline.clone(),
-            known_hosts_strict_mode: false,
         };
         let server_key = russh::keys::PublicKeyOrCertificate::from(actual_key.clone());
         let check =
@@ -769,7 +761,6 @@ mod tests {
             // unknown keys, so any certificate-to-raw-key fallback would pass.
             prompt: Arc::new(TrustTestHost),
             prompt_deadline: Arc::new(PromptAwareDeadline::from_secs(1)),
-            known_hosts_strict_mode: false,
         };
         let certificate = russh::keys::PublicKeyOrCertificate::Certificate(certificate);
 

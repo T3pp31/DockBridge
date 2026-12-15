@@ -2822,22 +2822,6 @@
         }
       }
     },
-    "Strict host key matching (no fingerprint alias)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Strict host key matching (no fingerprint alias)"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ホストキーを厳密に一致させる（フィンガープリントの別名を使用しない）"
-          }
-        }
-      }
-    },
     "Abort connection if OpenSSH known_hosts merge fails": {
       "localizations": {
         "en": {
@@ -2902,18 +2886,18 @@
         }
       }
     },
-    "The sandboxed app cannot read ~/.ssh/known_hosts directly. Select your OpenSSH known_hosts file here to merge trusted keys before connecting. @cert-authority entries are imported but not used for host trust.": {
+    "The sandboxed app cannot read ~/.ssh/known_hosts directly. Select your OpenSSH known_hosts file here to merge trusted keys before connecting. Host keys are trusted only for exact hosts or confirmed aliases. @cert-authority entries are imported but not used for host trust.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The sandboxed app cannot read ~/.ssh/known_hosts directly. Select your OpenSSH known_hosts file here to merge trusted keys before connecting. @cert-authority entries are imported but not used for host trust."
+            "value": "The sandboxed app cannot read ~/.ssh/known_hosts directly. Select your OpenSSH known_hosts file here to merge trusted keys before connecting. Host keys are trusted only for exact hosts or confirmed aliases. @cert-authority entries are imported but not used for host trust."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "サンドボックス化されたアプリは ~/.ssh/known_hosts を直接読み取れません。接続前に信頼するキーをマージするため、ここで OpenSSH known_hosts ファイルを選択してください。@cert-authority エントリはインポートされますが、ホストの信頼には使用されません。"
+            "value": "サンドボックス化されたアプリは ~/.ssh/known_hosts を直接読み取れません。接続前に信頼するキーをマージするため、ここで OpenSSH known_hosts ファイルを選択してください。ホストキーは完全一致するホストまたは確認済みの別名のみで信頼されます。@cert-authority エントリはインポートされますが、ホストの信頼には使用されません。"
           }
         }
       }

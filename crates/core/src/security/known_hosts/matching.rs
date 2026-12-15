@@ -53,6 +53,60 @@ pub(super) fn entry_matches_host(entry: &KnownHostEntry, host: &str, port: u16) 
             .any(|alias| alias.host.eq_ignore_ascii_case(host) && alias.port == port)
 }
 
+pub(super) fn openssh_host_pattern_matches(pattern: &str, host: &str) -> bool {
+    if !pattern.contains('*') && !pattern.contains('?') {
+        return pattern.eq_ignore_ascii_case(host);
+    }
+
+    let pattern = pattern.as_bytes();
+    let host = host.as_bytes();
+    let mut pattern_index = 0;
+    let mut host_index = 0;
+    let mut star_index = None;
+    let mut star_host_index = 0;
+
+    while host_index < host.len() {
+        if pattern_index < pattern.len()
+            && (pattern[pattern_index] == b'?'
+                || pattern[pattern_index].eq_ignore_ascii_case(&host[host_index]))
+        {
+            pattern_index += 1;
+            host_index += 1;
+        } else if pattern_index < pattern.len() && pattern[pattern_index] == b'*' {
+            star_index = Some(pattern_index);
+            star_host_index = host_index;
+            pattern_index += 1;
+        } else if let Some(star) = star_index {
+            pattern_index = star + 1;
+            star_host_index += 1;
+            host_index = star_host_index;
+        } else {
+            return false;
+        }
+    }
+
+    while pattern_index < pattern.len() && pattern[pattern_index] == b'*' {
+        pattern_index += 1;
+    }
+    pattern_index == pattern.len()
+}
+
+pub(super) fn revoked_entry_matches_host(entry: &KnownHostEntry, host: &str, port: u16) -> bool {
+    if entry
+        .excluded_aliases
+        .iter()
+        .any(|alias| alias.port == port && openssh_host_pattern_matches(&alias.host, host))
+    {
+        return false;
+    }
+
+    entry.port == port && openssh_host_pattern_matches(&entry.host, host)
+        || entry
+            .aliases
+            .iter()
+            .any(|alias| alias.port == port && openssh_host_pattern_matches(&alias.host, host))
+}
+
 pub(super) fn entry_is_excluded_for_host(entry: &KnownHostEntry, host: &str, port: u16) -> bool {
     entry
         .excluded_aliases

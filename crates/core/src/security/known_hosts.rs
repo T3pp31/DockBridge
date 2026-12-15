@@ -17,7 +17,7 @@ mod storage;
 use matching::{
     entry_has_non_trusting_marker, entry_is_excluded_for_host, entry_key, entry_matches_host,
     fingerprint_check, fingerprint_check_hashed, fingerprints_match, hashed_entry_matches_host,
-    merge_excluded_aliases, merge_trusted_alias, normalize_entry_case,
+    merge_excluded_aliases, merge_trusted_alias, normalize_entry_case, revoked_entry_matches_host,
 };
 pub use openssh::fingerprint_sha256;
 use openssh::{
@@ -345,14 +345,16 @@ impl KnownHostsManager {
     /// 2. Exact canonical host/port or stored alias (excluding cert-authority markers)
     /// 3. Hashed entries matching host and fingerprint
     /// 4. Hashed entry host mismatch (issue #566)
-    /// 5. Same port and matching fingerprint (hostname/IP alias normalization; skipped in strict mode)
-    /// 6. Unknown
+    /// 5. Unknown
+    ///
+    /// `_strict_mode` is retained for compatibility with existing callers;
+    /// fingerprint-only cross-host trust has been removed and the value is ignored.
     pub fn check_host_key(
         &self,
         host: &str,
         port: u16,
         key: &PublicKey,
-        strict_mode: bool,
+        _strict_mode: bool,
     ) -> HostKeyCheckResult {
         let actual = fingerprint_sha256(key);
 
@@ -376,14 +378,6 @@ impl KnownHostsManager {
         // a changed key as an unknown host (issue #566).
         if let Some(entry) = self.find_hashed_entry_for_host(host, port) {
             return fingerprint_check_hashed(entry, &actual);
-        }
-
-        if !strict_mode
-            && self
-                .find_trusted_entry_by_fingerprint(host, port, &actual)
-                .is_some()
-        {
-            return HostKeyCheckResult::Trust;
         }
 
         HostKeyCheckResult::Unknown
@@ -712,7 +706,10 @@ impl KnownHostsManager {
                 HostPatterns::Patterns(_) => {
                     let (hosts, excluded_aliases) = openssh_host_patterns(
                         entry.host_patterns(),
-                        marker == Some(KnownHostMarker::CertAuthority),
+                        matches!(
+                            marker,
+                            Some(KnownHostMarker::CertAuthority | KnownHostMarker::Revoked)
+                        ),
                     );
                     if hosts.is_empty() {
                         continue;
@@ -773,12 +770,13 @@ impl KnownHostsManager {
         });
 
         for entry in entries {
-            if entry.marker.is_some() {
-                continue;
-            }
-
             let Some(public_key_openssh) = entry.public_key_openssh.as_deref() else {
                 continue;
+            };
+            let marker = match entry.marker {
+                Some(KnownHostMarker::Revoked) => "@revoked ",
+                Some(KnownHostMarker::CertAuthority) => "@cert-authority ",
+                None => "",
             };
 
             let mut host_patterns = vec![openssh_host_pattern(&entry.host, entry.port)];
@@ -790,7 +788,7 @@ impl KnownHostsManager {
             }
 
             lines.push(format!(
-                "{} {}",
+                "{marker}{} {}",
                 host_patterns.join(","),
                 public_key_openssh
             ));
@@ -851,25 +849,11 @@ impl KnownHostsManager {
         })
     }
 
-    fn find_trusted_entry_by_fingerprint(
-        &self,
-        host: &str,
-        port: u16,
-        fingerprint: &str,
-    ) -> Option<&KnownHostEntry> {
-        self.entries.values().find(|entry| {
-            entry.port == port
-                && fingerprints_match(&entry.fingerprint_sha256, fingerprint)
-                && !entry_has_non_trusting_marker(entry.marker)
-                && !entry_is_excluded_for_host(entry, host, port)
-        })
-    }
-
     fn is_revoked(&self, host: &str, port: u16, fingerprint: &str) -> bool {
         if self.entries.values().any(|entry| {
             entry.marker == Some(KnownHostMarker::Revoked)
                 && fingerprints_match(&entry.fingerprint_sha256, fingerprint)
-                && entry_matches_host(entry, host, port)
+                && revoked_entry_matches_host(entry, host, port)
         }) {
             return true;
         }
