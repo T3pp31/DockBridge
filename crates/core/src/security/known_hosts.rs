@@ -557,10 +557,7 @@ impl KnownHostsManager {
             .iter()
             .any(|alias| !(alias.host.eq_ignore_ascii_case(host) && alias.port == port));
 
-        // With no positive alias to promote, retaining exclusions for the
-        // old key would require two canonical rows for the same host, which
-        // the current on-disk schema cannot represent. Fail closed instead
-        // of silently dropping a negative trust rule.
+        // SECURITY: With no positive alias to promote, fail closed rather than drop exclusions.
         if host_is_canonical && !has_promotable_alias && has_remaining_exclusion {
             return Err(SecurityError::KnownHostsWriteFailed {
                 path: self.path.display().to_string(),
@@ -569,8 +566,7 @@ impl KnownHostsManager {
             });
         }
 
-        // Only the replacement target may trust the new key; other hosts
-        // attached to this entry keep the old key.
+        // SECURITY: Only the replacement target trusts the new key; aliases keep the old key.
         let mut old_entry = self.entries.remove(&canonical_key).ok_or_else(|| {
             SecurityError::KnownHostsWriteFailed {
                 path: self.path.display().to_string(),
