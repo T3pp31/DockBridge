@@ -1457,6 +1457,35 @@ fn revoked_wildcard_entry_honors_negated_patterns_and_ports() {
 }
 
 #[test]
+fn revoked_same_scope_supports_multiple_fingerprints() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("known_hosts.json");
+    let key_a = test_public_key();
+    let key_b = test_other_public_key();
+    let openssh_path = dir.path().join("known_hosts");
+    write_test_file_mode_0600(
+        &openssh_path,
+        format!(
+            "@revoked example.com {}\n@revoked example.com {}\n",
+            key_a.to_openssh().unwrap(),
+            key_b.to_openssh().unwrap()
+        ),
+    );
+
+    let mut manager = KnownHostsManager::load(&path).unwrap();
+    let summary = manager.import_openssh(&openssh_path).unwrap();
+    assert_eq!(summary.merged, 2);
+    assert_eq!(
+        manager.check_host_key("example.com", 22, &key_a, false),
+        HostKeyCheckResult::Reject
+    );
+    assert_eq!(
+        manager.check_host_key("example.com", 22, &key_b, false),
+        HostKeyCheckResult::Reject
+    );
+}
+
+#[test]
 fn revoked_unqualified_suffix_wildcard_does_not_apply_to_nonstandard_ports() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("known_hosts.json");
