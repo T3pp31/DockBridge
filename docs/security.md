@@ -197,6 +197,8 @@ When merging OpenSSH `known_hosts` on connect, the external file must be owned b
 
 DockBridge trusts host keys only when the connecting host/port matches a stored entry, a stored alias, or a hashed OpenSSH entry. Fingerprint-only alias trust (same key and port on a different hostname) is not performed: an unknown host must be confirmed by the user even when it presents a key already trusted elsewhere. After explicit acceptance, the host is stored as an alias for future exact matches. The legacy `known_hosts_strict_mode` key remains accepted for configuration compatibility but no longer changes trust decisions.
 
+When an imported plain line replaces a revoked key, DockBridge applies that replacement only for a line naming exactly that one host. Comma-separated replacement lines are left unchanged so automatic import never changes trust for their aliases.
+
 Imported `@revoked` rows retain their original positive and negated wildcard patterns as independent OpenSSH lines. An exception on one row never cancels a broader revocation row for the same key. Matching follows OpenSSH's lookup form: unqualified patterns are compared with `host` on the default port and with `[host]:port` on non-default ports, so `@revoked *` also covers non-standard ports while domain suffix patterns remain subject to OpenSSH's port syntax.
 
 ### OpenSSH merge failure handling

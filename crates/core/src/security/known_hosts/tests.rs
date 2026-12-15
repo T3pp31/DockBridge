@@ -777,7 +777,7 @@ fn replacement_import_does_not_depend_on_cross_host_exclusion_state() {
 }
 
 #[test]
-fn replacement_import_ignores_alias_already_trusted_with_same_key() {
+fn replacement_import_with_alias_using_same_key_is_skipped_conservatively() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("known_hosts.json");
     let source = dir.path().join("known_hosts");
@@ -796,10 +796,10 @@ fn replacement_import_ignores_alias_already_trusted_with_same_key() {
 
     let mut manager = KnownHostsManager::load(&path).unwrap();
     manager.import_openssh(&source).unwrap();
-    assert_eq!(
+    assert!(matches!(
         manager.check_host_key("example.com", 22, &new_key, true),
-        HostKeyCheckResult::Trust
-    );
+        HostKeyCheckResult::Mismatch { .. }
+    ));
     assert_eq!(
         manager.check_host_key("other.example.com", 22, &new_key, true),
         HostKeyCheckResult::Trust
@@ -807,7 +807,7 @@ fn replacement_import_ignores_alias_already_trusted_with_same_key() {
 }
 
 #[test]
-fn replacement_import_omits_already_registered_alias() {
+fn replacement_import_with_already_registered_alias_is_skipped() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("known_hosts.json");
     let source = dir.path().join("known_hosts");
@@ -827,20 +827,48 @@ fn replacement_import_omits_already_registered_alias() {
 
     let mut manager = KnownHostsManager::load(&path).unwrap();
     manager.import_openssh(&source).unwrap();
-    assert_eq!(
+    assert!(matches!(
         manager.check_host_key("example.com", 22, &new_key, true),
-        HostKeyCheckResult::Trust
-    );
+        HostKeyCheckResult::Mismatch { .. }
+    ));
     assert_eq!(
         manager.check_host_key("other.example.com", 22, &other_key, true),
         HostKeyCheckResult::Trust
     );
+    manager.import_openssh(&source).unwrap();
     let matching_entries = manager
         .entries()
         .iter()
         .filter(|entry| entry_matches_host(entry, "other.example.com", 22))
         .count();
     assert_eq!(matching_entries, 1);
+}
+
+#[test]
+fn skipped_replacement_alias_does_not_block_later_host_line() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("known_hosts.json");
+    let source = dir.path().join("known_hosts");
+    let old_key = test_public_key();
+    let other_key = test_other_public_key();
+    let replacement_key = test_public_key();
+    write_test_file_mode_0600(
+        &source,
+        format!(
+            "@revoked example.com {}\nexample.com {}\nexample.com,other.example.com {}\nother.example.com {}\n",
+            old_key.to_openssh().unwrap(),
+            old_key.to_openssh().unwrap(),
+            replacement_key.to_openssh().unwrap(),
+            other_key.to_openssh().unwrap()
+        ),
+    );
+
+    let mut manager = KnownHostsManager::load(&path).unwrap();
+    manager.import_openssh(&source).unwrap();
+    assert_eq!(
+        manager.check_host_key("other.example.com", 22, &other_key, true),
+        HostKeyCheckResult::Trust
+    );
 }
 
 #[test]
