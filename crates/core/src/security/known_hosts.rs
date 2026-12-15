@@ -1035,10 +1035,36 @@ impl KnownHostsManager {
                 && existing_port == port
                 && !existing_has_aliases
                 && !existing_has_exclusions;
-            if !covers_only_target || !self.is_revoked(&host, port, &existing_fingerprint) {
+            let target_is_excluded = excluded_aliases
+                .iter()
+                .any(|alias| alias.host.eq_ignore_ascii_case(&host) && alias.port == port);
+            if !covers_only_target
+                || !aliases.is_empty()
+                || target_is_excluded
+                || !self.is_revoked(&host, port, &existing_fingerprint)
+            {
                 return Ok(MergeOutcome::default());
             }
+
             self.entries.remove(&canonical_key);
+            self.entries.insert(
+                entry_key(&host, port),
+                KnownHostEntry {
+                    host,
+                    port,
+                    fingerprint_sha256,
+                    algorithm,
+                    aliases,
+                    excluded_aliases,
+                    public_key_openssh,
+                    marker: None,
+                    openssh_host_patterns: None,
+                },
+            );
+            return Ok(MergeOutcome {
+                added: true,
+                changed: false,
+            });
         }
 
         if let Some(canonical_key) =
