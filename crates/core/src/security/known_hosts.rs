@@ -18,12 +18,10 @@ use matching::{
     entry_has_non_trusting_marker, entry_is_excluded_for_host, entry_key, entry_matches_host,
     fingerprint_check, fingerprint_check_hashed, fingerprints_match, hashed_entry_matches_host,
     merge_excluded_aliases, merge_trusted_alias, normalize_entry_case, revoked_entry_matches_host,
+    synthesize_openssh_host_patterns,
 };
 pub use openssh::fingerprint_sha256;
-use openssh::{
-    openssh_host_pattern, openssh_host_patterns, openssh_marker_to_known_host_marker,
-    openssh_negated_host_pattern,
-};
+use openssh::{openssh_host_pattern, openssh_host_patterns, openssh_marker_to_known_host_marker};
 use secure_io::{read_secure_known_hosts_file, write_file_mode_0600, KnownHostsReadPolicy};
 use storage::{
     acquire_store_lock, backup_store_if_present, load_store_contents, repair_store_permissions,
@@ -798,16 +796,10 @@ impl KnownHostsManager {
                 None => "",
             };
 
-            let host_patterns = entry.openssh_host_patterns.clone().unwrap_or_else(|| {
-                let mut patterns = vec![openssh_host_pattern(&entry.host, entry.port)];
-                for alias in &entry.aliases {
-                    patterns.push(openssh_host_pattern(&alias.host, alias.port));
-                }
-                for excluded in &entry.excluded_aliases {
-                    patterns.push(openssh_negated_host_pattern(&excluded.host, excluded.port));
-                }
-                patterns
-            });
+            let host_patterns = entry
+                .openssh_host_patterns
+                .clone()
+                .unwrap_or_else(|| synthesize_openssh_host_patterns(entry));
 
             lines.push(format!(
                 "{marker}{} {}",

@@ -187,16 +187,20 @@ pub(super) fn normalize_entry_case(mut entry: KnownHostEntry) -> KnownHostEntry 
         alias.host = alias.host.to_ascii_lowercase();
     }
     if entry.marker.is_some() && entry.openssh_host_patterns.is_none() {
-        let mut patterns = vec![openssh_host_pattern(&entry.host, entry.port)];
-        for alias in &entry.aliases {
-            patterns.push(openssh_host_pattern(&alias.host, alias.port));
-        }
-        for excluded in &entry.excluded_aliases {
-            patterns.push(openssh_negated_host_pattern(&excluded.host, excluded.port));
-        }
-        entry.openssh_host_patterns = Some(patterns);
+        entry.openssh_host_patterns = Some(synthesize_openssh_host_patterns(&entry));
     }
     entry
+}
+
+pub(super) fn synthesize_openssh_host_patterns(entry: &KnownHostEntry) -> Vec<String> {
+    let mut patterns = vec![openssh_host_pattern(&entry.host, entry.port)];
+    for alias in &entry.aliases {
+        patterns.push(openssh_host_pattern(&alias.host, alias.port));
+    }
+    for excluded in &entry.excluded_aliases {
+        patterns.push(openssh_negated_host_pattern(&excluded.host, excluded.port));
+    }
+    patterns
 }
 
 /// Returns `true` when the entry's marker means the key must NOT be trusted

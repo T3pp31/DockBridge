@@ -1457,6 +1457,57 @@ fn revoked_wildcard_entry_honors_negated_patterns_and_ports() {
 }
 
 #[test]
+fn revoked_unqualified_suffix_wildcard_does_not_apply_to_nonstandard_ports() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("known_hosts.json");
+    let key = test_public_key();
+    let openssh_key = key.to_openssh().unwrap();
+    let openssh_path = dir.path().join("known_hosts");
+    write_test_file_mode_0600(
+        &openssh_path,
+        format!("@revoked *.Example.COM {openssh_key}\n"),
+    );
+
+    let mut manager = KnownHostsManager::load(&path).unwrap();
+    manager.import_openssh(&openssh_path).unwrap();
+
+    assert_eq!(
+        manager.check_host_key("host.example.com", 22, &key, false),
+        HostKeyCheckResult::Reject
+    );
+    assert_eq!(
+        manager.check_host_key("host.example.com", 2222, &key, false),
+        HostKeyCheckResult::Unknown
+    );
+}
+
+#[test]
+fn remove_canonical_revoked_host_keeps_remaining_alias_scope() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("known_hosts.json");
+    let key = test_public_key();
+    let openssh_key = key.to_openssh().unwrap();
+    let openssh_path = dir.path().join("known_hosts");
+    write_test_file_mode_0600(
+        &openssh_path,
+        format!("@revoked example.com,alias.example.com {openssh_key}\n"),
+    );
+
+    let mut manager = KnownHostsManager::load(&path).unwrap();
+    manager.import_openssh(&openssh_path).unwrap();
+    assert!(manager.remove("example.com", 22).unwrap());
+
+    assert_eq!(
+        manager.check_host_key("example.com", 22, &key, false),
+        HostKeyCheckResult::Unknown
+    );
+    assert_eq!(
+        manager.check_host_key("alias.example.com", 22, &key, false),
+        HostKeyCheckResult::Reject
+    );
+}
+
+#[test]
 fn revoked_unqualified_wildcard_applies_to_nonstandard_ports() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("known_hosts.json");
