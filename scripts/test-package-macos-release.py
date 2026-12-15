@@ -180,6 +180,23 @@ chmod +x "${app}/Contents/MacOS/DockBridge"
         with zipfile.ZipFile(archive) as zipped:
             self.assertIn("DockBridge.app/Contents/MacOS/DockBridge", zipped.namelist())
 
+    @unittest.skipUnless(
+        platform.system() == "Darwin" and shutil.which("hdiutil") and shutil.which("ditto"),
+        "requires macOS packaging tools",
+    )
+    def test_full_packaging_restores_source_info_plist(self):
+        bin_dir = self.prepare_app_only_build_stubs()
+        info_plist = self.root / "apps" / "macos" / "DockBridge" / "Resources" / "Info.plist"
+        original_info_plist = info_plist.read_bytes()
+
+        result = self.run_packaging(
+            PREBUILT_APP_PATH="",
+            PATH=f"{bin_dir}:{os.environ.get('PATH', '')}",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(info_plist.read_bytes(), original_info_plist)
+
     @unittest.skipUnless(platform.system() == "Darwin", "requires macOS codesign")
     def test_packaging_preserves_existing_valid_signature(self):
         presign = subprocess.run(
