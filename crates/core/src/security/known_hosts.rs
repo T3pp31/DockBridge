@@ -1039,12 +1039,16 @@ impl KnownHostsManager {
                 .iter()
                 .any(|alias| alias.host.eq_ignore_ascii_case(&host) && alias.port == port);
             if !covers_only_target
-                || !aliases.is_empty()
                 || target_is_excluded
                 || !self.is_revoked(&host, port, &existing_fingerprint)
             {
                 return Ok(MergeOutcome::default());
             }
+
+            let replacement_aliases = aliases
+                .into_iter()
+                .filter(|alias| self.find_trusted_entry(&alias.host, alias.port).is_none())
+                .collect();
 
             self.entries.remove(&canonical_key);
             self.entries.insert(
@@ -1054,7 +1058,7 @@ impl KnownHostsManager {
                     port,
                     fingerprint_sha256,
                     algorithm,
-                    aliases,
+                    aliases: replacement_aliases,
                     excluded_aliases,
                     public_key_openssh,
                     marker: None,
