@@ -476,124 +476,18 @@ impl KnownHostsManager {
         }
 
         if let Some(existing) = self.find_trusted_entry(host, port) {
-            let canonical_key = entry_key(&existing.host, existing.port);
-
             // The presented key is already trusted for this exact (host, port).
             if fingerprints_match(&existing.fingerprint_sha256, &fingerprint) {
                 return Ok(false);
             }
 
-            let host_is_canonical =
-                existing.host.eq_ignore_ascii_case(host) && existing.port == port;
-            let has_promotable_alias = existing.aliases.iter().any(|alias| {
-                let is_detached = alias.host.eq_ignore_ascii_case(host) && alias.port == port;
-                let is_excluded = entry_is_excluded_for_host(existing, &alias.host, alias.port);
-                !(is_detached || is_excluded)
-            });
-            let has_remaining_exclusion = existing
-                .excluded_aliases
-                .iter()
-                .any(|alias| !(alias.host.eq_ignore_ascii_case(host) && alias.port == port));
-
-            // With no positive alias to promote, retaining exclusions for the
-            // old key would require two canonical rows for the same host, which
-            // the current on-disk schema cannot represent. Fail closed instead
-            // of silently dropping a negative trust rule.
-            if host_is_canonical && !has_promotable_alias && has_remaining_exclusion {
-                return Err(SecurityError::KnownHostsWriteFailed {
-                    path: self.path.display().to_string(),
-                    message: "cannot replace this host key without losing excluded host patterns"
-                        .to_string(),
-                });
-            }
-
-            // The user accepted a CHANGED key for (host, port). Only that
-            // (host, port) may trust the new key; the other hosts attached to
-            // this entry (aliases) keep the old key. Detach (host, port) into a
-            // dedicated entry with the new key instead of rewriting the shared
-            // fingerprint for every alias.
-            let mut old_entry = self.entries.remove(&canonical_key).ok_or_else(|| {
-                SecurityError::KnownHostsWriteFailed {
-                    path: self.path.display().to_string(),
-                    message: "internal known hosts index inconsistency".to_string(),
-                }
-            })?;
-
-            let mut remaining_aliases: Vec<HostAlias> = old_entry
-                .aliases
-                .drain(..)
-                .filter(|alias| !(alias.host.eq_ignore_ascii_case(host) && alias.port == port))
-                .collect();
-
-            // The detached (host, port) is now explicitly trusted with the new
-            // key, so drop any exclusion that previously carved it out of this
-            // entry. Every other exclusion keeps applying to the hosts that
-            // still trust the old key.
-            let remaining_excluded: Vec<HostAlias> = old_entry
-                .excluded_aliases
-                .drain(..)
-                .filter(|alias| !(alias.host.eq_ignore_ascii_case(host) && alias.port == port))
-                .collect();
-
-            if host_is_canonical {
-                // Promote the first remaining alias to canonical so the old key
-                // stays trusted for the other hosts of this entry. When no
-                // aliases remain the old entry covered only (host, port) and is
-                // dropped entirely.
-                if !remaining_aliases.is_empty() {
-                    let Some(promoted_index) = remaining_aliases.iter().position(|alias| {
-                        !entry_is_excluded_for_host(&old_entry, &alias.host, alias.port)
-                    }) else {
-                        return Err(SecurityError::KnownHostsWriteFailed {
-                            path: self.path.display().to_string(),
-                            message:
-                                "cannot replace this host key without losing excluded host patterns"
-                                    .to_string(),
-                        });
-                    };
-                    let promoted = remaining_aliases.remove(promoted_index);
-                    old_entry.host = promoted.host;
-                    old_entry.port = promoted.port;
-                    old_entry.aliases = remaining_aliases;
-                    old_entry.excluded_aliases = remaining_excluded;
-                    old_entry.excluded_aliases.retain(|excluded| {
-                        !(excluded.host.eq_ignore_ascii_case(&old_entry.host)
-                            && excluded.port == old_entry.port)
-                    });
-                    self.entries
-                        .insert(entry_key(&old_entry.host, old_entry.port), old_entry);
-                }
-            } else {
-                // The detached host is an alias of the old entry, so the old
-                // entry keeps its original canonical host/port unchanged; the
-                // re-insertion key and the stored host/port therefore stay
-                // consistent (host_is_canonical was false above).
-                old_entry.aliases = remaining_aliases;
-                old_entry.excluded_aliases = remaining_excluded;
-                self.entries.insert(canonical_key, old_entry);
-            }
-
-            let normalized_host = host.to_ascii_lowercase();
-            let entry = KnownHostEntry {
-                host: normalized_host.clone(),
+            return self.replace_trusted_host_key(
+                host,
                 port,
-                fingerprint_sha256: fingerprint,
-                algorithm: format!("{:?}", key.algorithm()),
-                aliases: Vec::new(),
-                excluded_aliases: Vec::new(),
-                // The new key is a different key than the old entry's; keeping
-                // the old entry's OpenSSH representation here would pair the
-                // wrong key bytes with the new fingerprint, so when the new key
-                // cannot be serialized we store None (such entries are omitted
-                // from OpenSSH export but still trusted in the JSON store).
+                fingerprint,
+                format!("{:?}", key.algorithm()),
                 public_key_openssh,
-                marker: None,
-                openssh_host_patterns: None,
-            };
-            self.entries
-                .insert(entry_key(&normalized_host, port), entry);
-
-            return Ok(true);
+            );
         }
 
         if let Some(canonical_key) = self.find_canonical_key_by_fingerprint(port, &fingerprint) {
@@ -631,6 +525,116 @@ impl KnownHostsManager {
         };
 
         self.entries.insert(entry_key(host, port), entry);
+        Ok(true)
+    }
+
+    /// Replaces the key trusted for one host while keeping the old key attached
+    /// to any other aliases of the existing entry.
+    fn replace_trusted_host_key(
+        &mut self,
+        host: &str,
+        port: u16,
+        new_fingerprint_sha256: String,
+        algorithm: String,
+        public_key_openssh: Option<String>,
+    ) -> Result<bool, SecurityError> {
+        let Some(existing) = self.find_trusted_entry(host, port) else {
+            return Ok(false);
+        };
+        if fingerprints_match(&existing.fingerprint_sha256, &new_fingerprint_sha256) {
+            return Ok(false);
+        }
+
+        let canonical_key = entry_key(&existing.host, existing.port);
+        let host_is_canonical = existing.host.eq_ignore_ascii_case(host) && existing.port == port;
+        let has_promotable_alias = existing.aliases.iter().any(|alias| {
+            let is_detached = alias.host.eq_ignore_ascii_case(host) && alias.port == port;
+            let is_excluded = entry_is_excluded_for_host(existing, &alias.host, alias.port);
+            !(is_detached || is_excluded)
+        });
+        let has_remaining_exclusion = existing
+            .excluded_aliases
+            .iter()
+            .any(|alias| !(alias.host.eq_ignore_ascii_case(host) && alias.port == port));
+
+        // With no positive alias to promote, retaining exclusions for the
+        // old key would require two canonical rows for the same host, which
+        // the current on-disk schema cannot represent. Fail closed instead
+        // of silently dropping a negative trust rule.
+        if host_is_canonical && !has_promotable_alias && has_remaining_exclusion {
+            return Err(SecurityError::KnownHostsWriteFailed {
+                path: self.path.display().to_string(),
+                message: "cannot replace this host key without losing excluded host patterns"
+                    .to_string(),
+            });
+        }
+
+        // Only the replacement target may trust the new key; other hosts
+        // attached to this entry keep the old key.
+        let mut old_entry = self.entries.remove(&canonical_key).ok_or_else(|| {
+            SecurityError::KnownHostsWriteFailed {
+                path: self.path.display().to_string(),
+                message: "internal known hosts index inconsistency".to_string(),
+            }
+        })?;
+
+        let mut remaining_aliases: Vec<HostAlias> = old_entry
+            .aliases
+            .drain(..)
+            .filter(|alias| !(alias.host.eq_ignore_ascii_case(host) && alias.port == port))
+            .collect();
+
+        let remaining_excluded: Vec<HostAlias> = old_entry
+            .excluded_aliases
+            .drain(..)
+            .filter(|alias| !(alias.host.eq_ignore_ascii_case(host) && alias.port == port))
+            .collect();
+
+        if host_is_canonical {
+            if !remaining_aliases.is_empty() {
+                let Some(promoted_index) = remaining_aliases.iter().position(|alias| {
+                    !entry_is_excluded_for_host(&old_entry, &alias.host, alias.port)
+                }) else {
+                    return Err(SecurityError::KnownHostsWriteFailed {
+                        path: self.path.display().to_string(),
+                        message:
+                            "cannot replace this host key without losing excluded host patterns"
+                                .to_string(),
+                    });
+                };
+                let promoted = remaining_aliases.remove(promoted_index);
+                old_entry.host = promoted.host;
+                old_entry.port = promoted.port;
+                old_entry.aliases = remaining_aliases;
+                old_entry.excluded_aliases = remaining_excluded;
+                old_entry.excluded_aliases.retain(|excluded| {
+                    !(excluded.host.eq_ignore_ascii_case(&old_entry.host)
+                        && excluded.port == old_entry.port)
+                });
+                self.entries
+                    .insert(entry_key(&old_entry.host, old_entry.port), old_entry);
+            }
+        } else {
+            old_entry.aliases = remaining_aliases;
+            old_entry.excluded_aliases = remaining_excluded;
+            self.entries.insert(canonical_key, old_entry);
+        }
+
+        let normalized_host = host.to_ascii_lowercase();
+        let entry = KnownHostEntry {
+            host: normalized_host.clone(),
+            port,
+            fingerprint_sha256: new_fingerprint_sha256,
+            algorithm,
+            aliases: Vec::new(),
+            excluded_aliases: Vec::new(),
+            public_key_openssh,
+            marker: None,
+            openssh_host_patterns: None,
+        };
+        self.entries
+            .insert(entry_key(&normalized_host, port), entry);
+
         Ok(true)
     }
 
@@ -1021,8 +1025,33 @@ impl KnownHostsManager {
             });
         }
 
-        if let Some(existing) = self.find_trusted_entry(&host, port) {
-            let canonical_key = storage_key(existing);
+        if let Some((existing_host, existing_port, existing_fingerprint)) =
+            self.find_trusted_entry(&host, port).map(|entry| {
+                (
+                    entry.host.clone(),
+                    entry.port,
+                    entry.fingerprint_sha256.clone(),
+                )
+            })
+        {
+            if !fingerprints_match(&existing_fingerprint, &fingerprint_sha256) {
+                if self.is_revoked(&host, port, &existing_fingerprint) {
+                    let replaced = self.replace_trusted_host_key(
+                        &host,
+                        port,
+                        fingerprint_sha256,
+                        algorithm,
+                        public_key_openssh,
+                    )?;
+                    return Ok(MergeOutcome {
+                        added: replaced,
+                        changed: false,
+                    });
+                }
+                return Ok(MergeOutcome::default());
+            }
+
+            let canonical_key = entry_key(&existing_host, existing_port);
             let entry = self.entries.get_mut(&canonical_key).ok_or_else(|| {
                 SecurityError::KnownHostsWriteFailed {
                     path: self.path.display().to_string(),
@@ -1031,10 +1060,6 @@ impl KnownHostsManager {
                     ),
                 }
             })?;
-
-            if !fingerprints_match(&entry.fingerprint_sha256, &fingerprint_sha256) {
-                return Ok(MergeOutcome::default());
-            }
 
             let mut changed = false;
             for alias in aliases {

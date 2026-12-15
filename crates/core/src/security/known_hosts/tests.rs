@@ -674,6 +674,74 @@ fn accept_changed_trusted_key_preserves_coexisting_markers() {
 }
 
 #[test]
+fn revoked_plain_key_does_not_block_replacement_key_import() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("known_hosts.json");
+    let source = dir.path().join("known_hosts");
+    let old_key = test_public_key();
+    let new_key = test_other_public_key();
+    write_test_file_mode_0600(
+        &source,
+        format!(
+            "@revoked example.com {}\nexample.com {}\nexample.com {}\n",
+            old_key.to_openssh().unwrap(),
+            old_key.to_openssh().unwrap(),
+            new_key.to_openssh().unwrap()
+        ),
+    );
+
+    let mut manager = KnownHostsManager::load(&path).unwrap();
+    assert_eq!(manager.import_openssh(&source).unwrap().merged, 3);
+    assert_eq!(
+        manager.check_host_key("example.com", 22, &old_key, true),
+        HostKeyCheckResult::Reject
+    );
+    assert_eq!(
+        manager.check_host_key("example.com", 22, &new_key, true),
+        HostKeyCheckResult::Trust
+    );
+
+    let reloaded = KnownHostsManager::load(&path).unwrap();
+    assert_eq!(
+        reloaded.check_host_key("example.com", 22, &new_key, true),
+        HostKeyCheckResult::Trust
+    );
+}
+
+#[test]
+fn replacement_import_after_revocation_preserves_old_key_aliases() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("known_hosts.json");
+    let source = dir.path().join("known_hosts");
+    let old_key = test_public_key();
+    let new_key = test_other_public_key();
+    write_test_file_mode_0600(
+        &source,
+        format!(
+            "@revoked canonical.example.com {}\ncanonical.example.com,alias.example.com {}\ncanonical.example.com {}\n",
+            old_key.to_openssh().unwrap(),
+            old_key.to_openssh().unwrap(),
+            new_key.to_openssh().unwrap()
+        ),
+    );
+
+    let mut manager = KnownHostsManager::load(&path).unwrap();
+    assert_eq!(manager.import_openssh(&source).unwrap().merged, 3);
+    assert_eq!(
+        manager.check_host_key("canonical.example.com", 22, &new_key, true),
+        HostKeyCheckResult::Trust
+    );
+    assert_eq!(
+        manager.check_host_key("alias.example.com", 22, &old_key, true),
+        HostKeyCheckResult::Trust
+    );
+    assert!(matches!(
+        manager.check_host_key("alias.example.com", 22, &new_key, true),
+        HostKeyCheckResult::Mismatch { .. }
+    ));
+}
+
+#[test]
 fn importing_revoked_key_as_trusted_preserves_revocation_scope() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("known_hosts.json");
