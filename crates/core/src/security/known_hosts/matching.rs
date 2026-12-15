@@ -1,4 +1,4 @@
-use super::openssh::openssh_hostname_hash;
+use super::openssh::{openssh_host_pattern, openssh_hostname_hash, openssh_negated_host_pattern};
 use subtle::ConstantTimeEq;
 
 use super::{HashedHostEntry, HostAlias, HostKeyCheckResult, KnownHostEntry, KnownHostMarker};
@@ -92,6 +92,23 @@ pub(super) fn openssh_host_pattern_matches(pattern: &str, host: &str) -> bool {
 }
 
 pub(super) fn revoked_entry_matches_host(entry: &KnownHostEntry, host: &str, port: u16) -> bool {
+    if let Some(patterns) = &entry.openssh_host_patterns {
+        let lookup = openssh_host_pattern(host, port);
+        let mut matched = false;
+        for raw_pattern in patterns {
+            let (negated, pattern) = raw_pattern
+                .strip_prefix('!')
+                .map_or((false, raw_pattern.as_str()), |pattern| (true, pattern));
+            if openssh_host_pattern_matches(pattern, &lookup) {
+                if negated {
+                    return false;
+                }
+                matched = true;
+            }
+        }
+        return matched;
+    }
+
     if entry
         .excluded_aliases
         .iter()
@@ -168,6 +185,16 @@ pub(super) fn normalize_entry_case(mut entry: KnownHostEntry) -> KnownHostEntry 
     }
     for alias in &mut entry.excluded_aliases {
         alias.host = alias.host.to_ascii_lowercase();
+    }
+    if entry.marker.is_some() && entry.openssh_host_patterns.is_none() {
+        let mut patterns = vec![openssh_host_pattern(&entry.host, entry.port)];
+        for alias in &entry.aliases {
+            patterns.push(openssh_host_pattern(&alias.host, alias.port));
+        }
+        for excluded in &entry.excluded_aliases {
+            patterns.push(openssh_negated_host_pattern(&excluded.host, excluded.port));
+        }
+        entry.openssh_host_patterns = Some(patterns);
     }
     entry
 }

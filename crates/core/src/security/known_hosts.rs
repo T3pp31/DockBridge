@@ -26,8 +26,8 @@ use openssh::{
 };
 use secure_io::{read_secure_known_hosts_file, write_file_mode_0600, KnownHostsReadPolicy};
 use storage::{
-    acquire_store_lock, backup_store_if_present, load_store_contents, marked_entry_key,
-    repair_store_permissions, storage_key,
+    acquire_store_lock, backup_store_if_present, load_store_contents, repair_store_permissions,
+    storage_key,
 };
 
 /// Result of importing an OpenSSH `known_hosts` file.
@@ -114,6 +114,7 @@ struct ImportedPlainEntry {
     aliases: Vec<HostAlias>,
     excluded_aliases: Vec<HostAlias>,
     marker: Option<KnownHostMarker>,
+    openssh_host_patterns: Option<Vec<String>>,
 }
 
 /// A hashed OpenSSH known_hosts entry (`|1|salt|hash`).
@@ -158,6 +159,11 @@ pub struct KnownHostEntry {
     pub public_key_openssh: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marker: Option<KnownHostMarker>,
+    /// Original OpenSSH host patterns for marker entries. Keeping the line's
+    /// positive and negated patterns together preserves OpenSSH line-scoped
+    /// revocation semantics when several rows cover overlapping hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openssh_host_patterns: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -254,6 +260,12 @@ impl KnownHostsManager {
                 continue;
             };
             let host_is_canonical = entry.host.eq_ignore_ascii_case(host) && entry.port == port;
+            if let Some(patterns) = &mut entry.openssh_host_patterns {
+                let target_pattern = openssh_host_pattern(host, port);
+                patterns.retain(|pattern| {
+                    pattern.starts_with('!') || !pattern.eq_ignore_ascii_case(&target_pattern)
+                });
+            }
             let mut remaining: Vec<HostAlias> = entry
                 .aliases
                 .drain(..)
@@ -447,15 +459,19 @@ impl KnownHostsManager {
         // no-op and leaves the marker intact.
         if let Some(existing) = self.find_entry(host, port) {
             if let Some(marker) = existing.marker {
-                if fingerprints_match(&existing.fingerprint_sha256, &fingerprint) {
-                    return Ok(false);
+                let revocation_applies = marker == KnownHostMarker::Revoked
+                    && revoked_entry_matches_host(existing, host, port);
+                if marker == KnownHostMarker::CertAuthority || revocation_applies {
+                    if fingerprints_match(&existing.fingerprint_sha256, &fingerprint) {
+                        return Ok(false);
+                    }
+                    return Err(SecurityError::KnownHostsWriteFailed {
+                        path: self.path.display().to_string(),
+                        message: format!(
+                            "cannot replace a {marker:?} known-hosts entry through host-key acceptance"
+                        ),
+                    });
                 }
-                return Err(SecurityError::KnownHostsWriteFailed {
-                    path: self.path.display().to_string(),
-                    message: format!(
-                        "cannot replace a {marker:?} known-hosts entry through host-key acceptance"
-                    ),
-                });
             }
         }
 
@@ -572,6 +588,7 @@ impl KnownHostsManager {
                 // from OpenSSH export but still trusted in the JSON store).
                 public_key_openssh,
                 marker: None,
+                openssh_host_patterns: None,
             };
             self.entries
                 .insert(entry_key(&normalized_host, port), entry);
@@ -610,6 +627,7 @@ impl KnownHostsManager {
             excluded_aliases: Vec::new(),
             public_key_openssh,
             marker: None,
+            openssh_host_patterns: None,
         };
 
         self.entries.insert(entry_key(host, port), entry);
@@ -704,7 +722,7 @@ impl KnownHostsManager {
                     }
                 }
                 HostPatterns::Patterns(_) => {
-                    let (hosts, excluded_aliases) = openssh_host_patterns(
+                    let (hosts, excluded_aliases, valid_patterns) = openssh_host_patterns(
                         entry.host_patterns(),
                         matches!(
                             marker,
@@ -733,6 +751,7 @@ impl KnownHostsManager {
                         aliases,
                         excluded_aliases,
                         marker,
+                        openssh_host_patterns: marker.is_some().then_some(valid_patterns),
                     })?;
                     if outcome.added {
                         merged += 1;
@@ -779,13 +798,16 @@ impl KnownHostsManager {
                 None => "",
             };
 
-            let mut host_patterns = vec![openssh_host_pattern(&entry.host, entry.port)];
-            for alias in &entry.aliases {
-                host_patterns.push(openssh_host_pattern(&alias.host, alias.port));
-            }
-            for excluded in &entry.excluded_aliases {
-                host_patterns.push(openssh_negated_host_pattern(&excluded.host, excluded.port));
-            }
+            let host_patterns = entry.openssh_host_patterns.clone().unwrap_or_else(|| {
+                let mut patterns = vec![openssh_host_pattern(&entry.host, entry.port)];
+                for alias in &entry.aliases {
+                    patterns.push(openssh_host_pattern(&alias.host, alias.port));
+                }
+                for excluded in &entry.excluded_aliases {
+                    patterns.push(openssh_negated_host_pattern(&excluded.host, excluded.port));
+                }
+                patterns
+            });
 
             lines.push(format!(
                 "{marker}{} {}",
@@ -928,23 +950,27 @@ impl KnownHostsManager {
             aliases,
             excluded_aliases,
             marker,
+            openssh_host_patterns,
         } = imported;
 
         if entry_has_non_trusting_marker(marker) {
-            if let Some(entry) = self.entries.values_mut().find(|entry| {
-                entry.marker == marker
-                    && entry_matches_host(entry, &host, port)
-                    && fingerprints_match(&entry.fingerprint_sha256, &fingerprint_sha256)
-            }) {
-                // A duplicate marked key may still extend the source file's
-                // scope. Merge it just as for a plain import into a marked row.
+            let entry = KnownHostEntry {
+                host,
+                port,
+                fingerprint_sha256,
+                algorithm,
+                aliases,
+                excluded_aliases,
+                public_key_openssh,
+                marker,
+                openssh_host_patterns,
+            };
+            let insert_key = storage_key(&entry);
+
+            if let Some(existing) = self.entries.get_mut(&insert_key) {
                 let mut changed = false;
-                for alias in aliases {
-                    changed |= merge_trusted_alias(entry, &alias.host, alias.port);
-                }
-                changed |= merge_excluded_aliases(entry, &excluded_aliases);
-                if entry.public_key_openssh.is_none() && public_key_openssh.is_some() {
-                    entry.public_key_openssh = public_key_openssh;
+                if existing.public_key_openssh.is_none() && entry.public_key_openssh.is_some() {
+                    existing.public_key_openssh = entry.public_key_openssh.clone();
                     changed = true;
                 }
                 return Ok(MergeOutcome {
@@ -953,21 +979,7 @@ impl KnownHostsManager {
                 });
             }
 
-            let insert_key = marked_entry_key(&host, port, marker, &fingerprint_sha256);
-
-            self.entries.insert(
-                insert_key,
-                KnownHostEntry {
-                    host,
-                    port,
-                    fingerprint_sha256,
-                    algorithm,
-                    aliases,
-                    excluded_aliases,
-                    public_key_openssh,
-                    marker,
-                },
-            );
+            self.entries.insert(insert_key, entry);
             return Ok(MergeOutcome {
                 added: true,
                 changed: false,
@@ -1009,13 +1021,7 @@ impl KnownHostsManager {
             });
         }
 
-        if let Some(existing) = self.find_trusted_entry(&host, port).or_else(|| {
-            self.entries.values().find(|entry| {
-                entry.marker == Some(KnownHostMarker::Revoked)
-                    && entry_matches_host(entry, &host, port)
-                    && fingerprints_match(&entry.fingerprint_sha256, &fingerprint_sha256)
-            })
-        }) {
+        if let Some(existing) = self.find_trusted_entry(&host, port) {
             let canonical_key = storage_key(existing);
             let entry = self.entries.get_mut(&canonical_key).ok_or_else(|| {
                 SecurityError::KnownHostsWriteFailed {
@@ -1028,25 +1034,6 @@ impl KnownHostsManager {
 
             if !fingerprints_match(&entry.fingerprint_sha256, &fingerprint_sha256) {
                 return Ok(MergeOutcome::default());
-            }
-
-            // Only revoked entries can be marked merge targets here: preserve
-            // revocation and merge its scope. CA records must remain separate
-            // so importing ordinary host trust never changes the CA's scope.
-            if entry_has_non_trusting_marker(entry.marker) {
-                let mut changed = false;
-                for alias in aliases {
-                    changed |= merge_trusted_alias(entry, &alias.host, alias.port);
-                }
-                changed |= merge_excluded_aliases(entry, &excluded_aliases);
-                if entry.public_key_openssh.is_none() {
-                    entry.public_key_openssh = public_key_openssh;
-                    changed = true;
-                }
-                return Ok(MergeOutcome {
-                    added: false,
-                    changed,
-                });
             }
 
             let mut changed = false;
@@ -1079,6 +1066,7 @@ impl KnownHostsManager {
                 excluded_aliases,
                 public_key_openssh,
                 marker: None,
+                openssh_host_patterns: None,
             },
         );
 
