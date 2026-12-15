@@ -66,8 +66,9 @@ impl TransferManager {
                     return Err(TransferError::CleanupFailed { message });
                 }
                 Err(err) => {
+                    let non_retryable = is_non_retryable_error(&err);
                     last_error = Some(err);
-                    if is_non_retryable_error(last_error.as_ref().unwrap()) {
+                    if non_retryable {
                         break;
                     }
                     if current < attempts {
@@ -171,8 +172,9 @@ impl TransferManager {
                     return Err(TransferError::CleanupFailed { message });
                 }
                 Err(err) => {
+                    let non_retryable = is_non_retryable_error(&err);
                     last_error = Some(err);
-                    if is_non_retryable_error(last_error.as_ref().unwrap()) {
+                    if non_retryable {
                         break;
                     }
                     if current < attempts {
