@@ -266,7 +266,11 @@ The packaging workflow applies a self-contained ad-hoc signature (`codesign --si
 so users and release automation can validate bundle integrity with
 `codesign --verify --deep --strict`. In this policy, "unsigned" still means no
 Developer ID identity, no Apple secure timestamp, no notarization, and no Gatekeeper
-approval; the ad-hoc signature is not proof of publisher authenticity.
+approval; the ad-hoc signature is not proof of publisher authenticity. The
+intermediate `PACKAGE_APP_ONLY` archive remains unsigned because it is repackaged by
+the clean release runner; the final DMG app bundle is the artifact that receives the
+ad-hoc signature. If a prebuilt app already has a valid signature, packaging preserves
+it instead of replacing it.
 
 Current release verification policy:
 

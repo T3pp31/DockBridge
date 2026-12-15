@@ -180,6 +180,28 @@ chmod +x "${app}/Contents/MacOS/DockBridge"
         with zipfile.ZipFile(archive) as zipped:
             self.assertIn("DockBridge.app/Contents/MacOS/DockBridge", zipped.namelist())
 
+    @unittest.skipUnless(platform.system() == "Darwin", "requires macOS codesign")
+    def test_packaging_preserves_existing_valid_signature(self):
+        presign = subprocess.run(
+            ["codesign", "--force", "--sign", "-", str(self.app)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(presign.returncode, 0, presign.stdout + presign.stderr)
+
+        result = self.run_packaging()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Preserving existing valid code signature", result.stdout)
+
+    @unittest.skipUnless(platform.system() == "Darwin", "requires macOS codesign")
+    def test_packaging_stops_without_dmg_when_bundle_cannot_be_signed(self):
+        (self.app / "Contents" / "Info.plist").write_bytes(b"not a plist")
+
+        result = self.run_packaging()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.dist.exists())
+
     @unittest.skipUnless(
         platform.system() == "Darwin" and shutil.which("hdiutil") and shutil.which("ditto"),
         "requires macOS packaging tools",
@@ -227,6 +249,17 @@ chmod +x "${app}/Contents/MacOS/DockBridge"
                 timeout=10,
             )
             self.assertEqual(signature.returncode, 0, signature.stdout + signature.stderr)
+            details = subprocess.run(
+                ["codesign", "-d", "--verbose=4", str(packaged_app)],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(details.returncode, 0, details.stdout + details.stderr)
+            detail_output = details.stdout + details.stderr
+            self.assertIn("Signature=adhoc", detail_output)
+            self.assertNotIn("Authority=", detail_output)
+            self.assertNotIn("Timestamp=", detail_output)
         finally:
             detach = subprocess.run(
                 ["hdiutil", "detach", str(mount)],
