@@ -89,6 +89,12 @@ class PackageEguiReleaseTests(unittest.TestCase):
             self.assertTrue((info.external_attr >> 16) & stat.S_IXUSR)
             plist = plistlib.loads(archive.read(plist_name))
         self.assertEqual(plist["CFBundleExecutable"], "dockbridge-gui")
+        self.assertEqual(plist["CFBundlePackageType"], "APPL")
+        self.assertEqual(plist["CFBundleIdentifier"], "com.dockbridge.egui")
+        self.assertEqual(plist["CFBundleShortVersionString"], "1.2.3")
+        self.assertEqual(plist["CFBundleVersion"], "1.2.3")
+        self.assertEqual(plist["LSMinimumSystemVersion"], "15.0")
+        self.assertEqual(plist["CFBundleURLTypes"][0]["CFBundleURLName"], "SFTP URL")
         self.assertEqual(plist["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["sftp"])
 
     def test_rejects_missing_binary_and_path_separator_in_asset_name(self):
@@ -100,10 +106,25 @@ class PackageEguiReleaseTests(unittest.TestCase):
             "nested/DockBridge-1.2.3-Linux.tar.gz",
             "nested\\DockBridge-1.2.3-Linux.tar.gz",
             "",
+            ".",
+            "..",
         ):
             with self.subTest(asset_name=asset_name):
                 result = self.package("linux", asset_name)
                 self.assertNotEqual(result.returncode, 0)
+
+    def test_rejects_platform_asset_extension_mismatch_without_artifacts(self):
+        for platform, asset_name in (
+            ("linux", "DockBridge-1.2.3-Linux.zip"),
+            ("windows", "DockBridge-1.2.3-Windows.tar.gz"),
+            ("macos", "DockBridge-1.2.3-egui-macOS.tar.gz"),
+        ):
+            with self.subTest(platform=platform):
+                result = self.package(platform, asset_name)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("asset name must end with", result.stderr)
+                self.assertFalse((self.out / asset_name).exists())
+                self.assertFalse((self.out / (asset_name + ".sha256")).exists())
 
     def test_release_templates_match_gui_update_checker_asset_names(self):
         config = (ROOT / "config" / "release.toml").read_text()

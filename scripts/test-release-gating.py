@@ -265,6 +265,18 @@ class ReleaseGatingTests(unittest.TestCase):
                 with self.subTest(job=job, output=output):
                     self.assertIn(f'echo "{output}=dist/', self.release[job])
 
+    def test_gui_build_jobs_use_matching_template_key_and_platform(self):
+        for job, platform, output in (
+            ("build-gui-linux", "linux", "gui_linux"),
+            ("build-gui-windows", "windows", "gui_windows"),
+            ("build-gui-macos", "macos", "gui_macos"),
+        ):
+            with self.subTest(job=job):
+                job_text = self.release[job]
+                self.assertIn(f"gui_{platform}_asset_name_template", job_text)
+                self.assertIn(f"--platform {platform}", job_text)
+                self.assertIn(f'echo "{output}=dist/', job_text)
+
     def test_build_job_isolates_cargo_and_xcode_from_release_secrets(self):
         # Issue #1227: Rust/Cargo/Xcode builds must run on a separate runner
         # without release credentials, and the packaging/publishing jobs must
