@@ -205,15 +205,45 @@ pub fn register_sftp_url_handler() -> Result<String, String> {
 pub fn open_remote_edit_path(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        Command::new("notepad.exe")
+        return Command::new("notepad.exe")
             .arg(path)
             .spawn()
             .map(|_| ())
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string());
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     {
-        open_path(path)
+        return Command::new("open")
+            .args(["-a", "TextEdit"])
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| error.to_string());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        for editor in [
+            "gnome-text-editor",
+            "gedit",
+            "kwrite",
+            "kate",
+            "mousepad",
+            "xed",
+            "leafpad",
+            "code",
+        ] {
+            if Command::new(editor).arg(path).spawn().is_ok() {
+                return Ok(());
+            }
+        }
+        return Err(
+            "GUI text editorが見つかりません。gedit、KWrite、VS Codeなどをinstallしてください"
+                .to_string(),
+        );
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        return Err("このplatformでは外部編集を開けません".to_string());
     }
 }
 
