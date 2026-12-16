@@ -3519,6 +3519,15 @@ impl DockBridgeApp {
                         "merge失敗時は接続しない",
                     );
                     ui.separator();
+                    ui.heading("OS integration");
+                    if ui.button("sftp:// URL handlerとして登録").clicked() {
+                        match platform::register_sftp_url_handler() {
+                            Ok(message) => self.action_message = Some(message),
+                            Err(error) => self.action_error = Some(error),
+                        }
+                    }
+                    ui.small("外部applicationからsftp:// URLを開けるようにOSへ登録します。");
+                    ui.separator();
                     ui.heading("directory walk limits");
                     ui.horizontal(|ui| {
                         ui.label("max files");

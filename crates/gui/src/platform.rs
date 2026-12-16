@@ -1,6 +1,5 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 use std::process::Command;
 use std::sync::mpsc::Sender;
 use std::thread;
@@ -108,6 +107,93 @@ pub fn spawn_local_operation(
             result,
         });
     });
+}
+
+#[cfg(target_os = "linux")]
+fn desktop_exec_quote(path: &Path) -> String {
+    let raw = path.as_os_str().to_string_lossy();
+    let mut quoted = String::from("\"");
+    for character in raw.chars() {
+        match character {
+            '\\' | '"' | '`' | '$' => {
+                quoted.push('\\');
+                quoted.push(character);
+            }
+            '%' => quoted.push_str("%%"),
+            _ => quoted.push(character),
+        }
+    }
+    quoted.push('\"');
+    quoted
+}
+
+#[cfg(target_os = "linux")]
+pub fn register_sftp_url_handler() -> Result<String, String> {
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let data_dir =
+        dirs::data_dir().ok_or_else(|| "XDG data directoryを決定できません".to_string())?;
+    let applications = data_dir.join("applications");
+    fs::create_dir_all(&applications).map_err(|error| error.to_string())?;
+    let desktop_path = applications.join("dockbridge.desktop");
+    let contents = format!(
+        "[Desktop Entry]\nType=Application\nName=DockBridge\nComment=SFTP client\nExec={} %u\nTerminal=false\nCategories=Network;FileTransfer;\nMimeType=x-scheme-handler/sftp;\n",
+        desktop_exec_quote(&executable)
+    );
+    fs::write(&desktop_path, contents).map_err(|error| error.to_string())?;
+    let _ = Command::new("update-desktop-database")
+        .arg(&applications)
+        .status();
+    let status = Command::new("xdg-mime")
+        .args(["default", "dockbridge.desktop", "x-scheme-handler/sftp"])
+        .status()
+        .map_err(|error| error.to_string())?;
+    if !status.success() {
+        return Err(format!(
+            "desktop fileを{}へ作成しましたが、xdg-mime登録が{status}で失敗しました",
+            desktop_path.display()
+        ));
+    }
+    Ok(format!(
+        "sftp:// URL handlerを登録しました: {}",
+        desktop_path.display()
+    ))
+}
+
+#[cfg(target_os = "windows")]
+pub fn register_sftp_url_handler() -> Result<String, String> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let (protocol, _) = hkcu
+        .create_subkey("Software\\Classes\\sftp")
+        .map_err(|error| error.to_string())?;
+    protocol
+        .set_value("", &"URL:SFTP Protocol")
+        .map_err(|error| error.to_string())?;
+    protocol
+        .set_value("URL Protocol", &"")
+        .map_err(|error| error.to_string())?;
+    let (command, _) = hkcu
+        .create_subkey("Software\\Classes\\sftp\\shell\\open\\command")
+        .map_err(|error| error.to_string())?;
+    command
+        .set_value("", &format!("\"{}\" \"%1\"", executable.display()))
+        .map_err(|error| error.to_string())?;
+    Ok("sftp:// URL handlerを現在のユーザーのWindows registryへ登録しました".to_string())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub fn register_sftp_url_handler() -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    {
+        Err("macOSではapp bundleのInfo.plistでsftp URL schemeを登録する必要があります".to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("このplatformではsftp URL handler登録をサポートしていません".to_string())
+    }
 }
 
 pub fn open_path(path: &Path) -> Result<(), String> {
@@ -253,5 +339,14 @@ mod tests {
         fs::create_dir(temp.path().join("a-dir")).expect("dir");
         let entries = list_local_directory(temp.path()).expect("list");
         assert!(entries[0].is_directory);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn desktop_exec_quote_escapes_desktop_entry_metacharacters() {
+        assert_eq!(
+            desktop_exec_quote(Path::new("/opt/a b/100%/dock\"bridge")),
+            "\"/opt/a b/100%%/dock\\\"bridge\""
+        );
     }
 }

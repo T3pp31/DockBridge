@@ -22,13 +22,14 @@ The binary is `target/release/dockbridge-gui`.
 |---|---|---|
 | Windows | Windows Credential Manager | Build or run the standard Windows executable. |
 | Linux | Secret Service (GNOME Keyring, KWallet, or compatible) | A running graphical session and Secret Service daemon are required. Install a CJK-capable font such as Noto Sans CJK if Japanese text is not covered by system fonts. |
-| macOS | Keychain | Build with Cargo; use macOS CI for compile validation in this repository. |
+| macOS | Keychain | Build with Cargo; use macOS CI for compile validation in this repository. Registering an `sftp://` URL handler requires packaging the binary as an app bundle with an Info.plist URL-scheme declaration. |
 
 Profile settings are encrypted before being written to disk. The encryption master key is stored in the operating-system credential store. Passwords and private-key passphrases are stored separately in that credential store and are not written to the profile file.
 
 ## Implemented GUI capabilities
 
 - Connection profile creation, editing, deletion, and OpenSSH `~/.ssh/config` import
+- Confirmation before saving or connecting to external `sftp://` URLs; Linux and Windows can register the GUI as an `sftp://` URL handler from Settings
 - Password and private-key authentication, including encrypted-key passphrases
 - Host-key confirmation and known-hosts management
 - Multiple simultaneous SFTP sessions
