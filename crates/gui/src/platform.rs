@@ -499,6 +499,25 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn desktop_file_editor_category_is_required() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let editor = temp.path().join("editor.desktop");
+        fs::write(
+            &editor,
+            "[Desktop Entry]\nType=Application\nCategories=Utility;TextEditor;\n",
+        )
+        .expect("editor desktop file");
+        assert!(desktop_file_is_text_editor(&editor));
+        fs::write(
+            &editor,
+            "[Desktop Entry]\nType=Application\nCategories=Utility;Viewer;\n",
+        )
+        .expect("viewer desktop file");
+        assert!(!desktop_file_is_text_editor(&editor));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn desktop_exec_quote_escapes_desktop_entry_metacharacters() {
         assert_eq!(
             desktop_exec_quote(Path::new("/opt/a b/100%/dock\"bridge")),
