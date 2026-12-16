@@ -96,8 +96,14 @@ class PackageEguiReleaseTests(unittest.TestCase):
         result = self.package("linux", "DockBridge-1.2.3-Linux.tar.gz")
         self.assertNotEqual(result.returncode, 0)
         self.binary.write_bytes(b"fixture executable\n")
-        result = self.package("linux", "nested/DockBridge-1.2.3-Linux.tar.gz")
-        self.assertNotEqual(result.returncode, 0)
+        for asset_name in (
+            "nested/DockBridge-1.2.3-Linux.tar.gz",
+            "nested\\DockBridge-1.2.3-Linux.tar.gz",
+            "",
+        ):
+            with self.subTest(asset_name=asset_name):
+                result = self.package("linux", asset_name)
+                self.assertNotEqual(result.returncode, 0)
 
     def test_release_templates_match_gui_update_checker_asset_names(self):
         config = (ROOT / "config" / "release.toml").read_text()

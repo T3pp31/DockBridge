@@ -2,7 +2,6 @@
 """Package the cross-platform egui executable as a release asset."""
 import argparse
 import hashlib
-import os
 import plistlib
 import stat
 import tarfile
@@ -81,8 +80,13 @@ def main() -> int:
 
     if not args.binary.is_file():
         parser.error(f"binary does not exist: {args.binary}")
-    if os.sep in args.asset_name or (os.altsep and os.altsep in args.asset_name):
-        parser.error("asset name must not contain a path separator")
+    if (
+        not args.asset_name
+        or "/" in args.asset_name
+        or "\\" in args.asset_name
+        or args.asset_name in {".", ".."}
+    ):
+        parser.error("asset name must be a non-empty file name")
 
     args.out.mkdir(parents=True, exist_ok=True)
     asset = args.out / args.asset_name
