@@ -105,6 +105,108 @@ enum SessionConnectionStatus {
     Failed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileSortColumn {
+    Name,
+    Size,
+    Modified,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileSortState {
+    column: FileSortColumn,
+    ascending: bool,
+}
+
+impl Default for FileSortState {
+    fn default() -> Self {
+        Self {
+            column: FileSortColumn::Name,
+            ascending: true,
+        }
+    }
+}
+
+impl FileSortState {
+    fn click(&mut self, column: FileSortColumn) {
+        if self.column == column {
+            self.ascending = !self.ascending;
+        } else {
+            self.column = column;
+            self.ascending = true;
+        }
+    }
+
+    fn label(self, column: FileSortColumn) -> &'static str {
+        if self.column != column {
+            return match column {
+                FileSortColumn::Name => "Name",
+                FileSortColumn::Size => "Size",
+                FileSortColumn::Modified => "Modified",
+            };
+        }
+        match (column, self.ascending) {
+            (FileSortColumn::Name, true) => "Name ↑",
+            (FileSortColumn::Name, false) => "Name ↓",
+            (FileSortColumn::Size, true) => "Size ↑",
+            (FileSortColumn::Size, false) => "Size ↓",
+            (FileSortColumn::Modified, true) => "Modified ↑",
+            (FileSortColumn::Modified, false) => "Modified ↓",
+        }
+    }
+}
+
+fn sort_direction(ascending: bool, ordering: std::cmp::Ordering) -> std::cmp::Ordering {
+    if ascending {
+        ordering
+    } else {
+        ordering.reverse()
+    }
+}
+
+fn sort_local_entries(entries: &mut [LocalFileItem], sort: FileSortState) {
+    entries.sort_by(|left, right| {
+        right.is_directory.cmp(&left.is_directory).then_with(|| {
+            let ordering = match sort.column {
+                FileSortColumn::Name => left.name.to_lowercase().cmp(&right.name.to_lowercase()),
+                FileSortColumn::Size => left.size.cmp(&right.size),
+                FileSortColumn::Modified => left.modified_at_secs.cmp(&right.modified_at_secs),
+            };
+            sort_direction(sort.ascending, ordering)
+                .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+        })
+    });
+}
+
+fn sort_remote_entries(entries: &mut [RemoteFileItem], sort: FileSortState) {
+    entries.sort_by(|left, right| {
+        right.is_directory.cmp(&left.is_directory).then_with(|| {
+            let ordering = match sort.column {
+                FileSortColumn::Name => left.name.to_lowercase().cmp(&right.name.to_lowercase()),
+                FileSortColumn::Size => left.size.cmp(&right.size),
+                FileSortColumn::Modified => left.modified_at_secs.cmp(&right.modified_at_secs),
+            };
+            sort_direction(sort.ascending, ordering)
+                .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+        })
+    });
+}
+
+fn draw_file_sort_header(ui: &mut Ui, sort: &mut FileSortState) {
+    ui.horizontal(|ui| {
+        for (column, width) in [
+            (FileSortColumn::Name, 260.0),
+            (FileSortColumn::Size, 90.0),
+            (FileSortColumn::Modified, 130.0),
+        ] {
+            let button = egui::Button::new(sort.label(column)).frame(false);
+            if ui.add_sized([width, 20.0], button).clicked() {
+                sort.click(column);
+            }
+        }
+    });
+}
+
 struct GuiSession {
     ui_id: Uuid,
     rust_id: Option<u64>,
@@ -120,6 +222,7 @@ struct GuiSession {
     remote_history: NavigationHistory,
     remote_loading: bool,
     show_hidden: bool,
+    remote_sort: FileSortState,
 }
 
 impl GuiSession {
@@ -139,6 +242,7 @@ impl GuiSession {
             remote_history: NavigationHistory::default(),
             remote_loading: false,
             show_hidden: false,
+            remote_sort: FileSortState::default(),
         }
     }
 
@@ -156,6 +260,7 @@ struct LocalPaneState {
     history: NavigationHistory,
     loading: bool,
     error: Option<String>,
+    sort: FileSortState,
 }
 
 impl LocalPaneState {
@@ -169,6 +274,7 @@ impl LocalPaneState {
             history: NavigationHistory::default(),
             loading: false,
             error: None,
+            sort: FileSortState::default(),
         }
     }
 }
@@ -3055,7 +3161,9 @@ impl DockBridgeApp {
                 ui.colored_label(Color32::LIGHT_RED, error);
             }
 
-            let entries = self.local.entries.clone();
+            draw_file_sort_header(ui, &mut self.local.sort);
+            let mut entries = self.local.entries.clone();
+            sort_local_entries(&mut entries, self.local.sort);
             let selected_local_paths = self.local.selected.clone();
             let filter = self.local.filter.to_lowercase();
             let show_hidden = self.settings.show_hidden_files;
@@ -3149,6 +3257,10 @@ impl DockBridgeApp {
                                     }
                                 }
                                 response.context_menu(|ui| {
+                                    if ui.button("Copy Path").clicked() {
+                                        ui.ctx().copy_text(item.path.clone());
+                                        ui.close();
+                                    }
                                     if ui.button("開く").clicked() {
                                         open_item = Some(item.path.clone());
                                         ui.close();
@@ -3334,8 +3446,11 @@ impl DockBridgeApp {
                 }
             });
             self.draw_bookmark_menu(ui, BookmarkPane::Remote);
+            if let Some(session) = self.active_session_mut() {
+                draw_file_sort_header(ui, &mut session.remote_sort);
+            }
 
-            let (entries, filter, show_hidden, remote_path, selected_paths, session_id) = self
+            let (mut entries, filter, show_hidden, remote_path, selected_paths, session_id, remote_sort) = self
                 .active_session()
                 .map(|session| {
                     (
@@ -3345,9 +3460,11 @@ impl DockBridgeApp {
                         session.remote_path.clone(),
                         session.selected_remote.clone(),
                         Some(session.ui_id),
+                        session.remote_sort,
                     )
                 })
                 .unwrap_or_default();
+            sort_remote_entries(&mut entries, remote_sort);
             let mut navigate_to = None;
             let mut download_item = None;
             let mut edit_item = None;
@@ -3438,6 +3555,10 @@ impl DockBridgeApp {
                         }
                     }
                     response.context_menu(|ui| {
+                        if ui.button("Copy Path").clicked() {
+                            ui.ctx().copy_text(item.path.clone());
+                            ui.close();
+                        }
                         if ui.button("Download").clicked() {
                             download_item = Some(item.path.clone());
                             ui.close();
@@ -4796,7 +4917,92 @@ impl DockBridgeApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{main_text_input_focused, validate_local_move, DockBridgeApp, MoveValidation};
+    use super::{
+        main_text_input_focused, sort_local_entries, sort_remote_entries, validate_local_move,
+        DockBridgeApp, FileSortColumn, FileSortState, LocalFileItem, MoveValidation,
+        RemoteFileItem,
+    };
+
+    fn local_item(
+        name: &str,
+        is_directory: bool,
+        size: u64,
+        modified: Option<u64>,
+    ) -> LocalFileItem {
+        LocalFileItem {
+            name: name.to_string(),
+            path: format!("/local/{name}"),
+            is_directory,
+            is_symlink: false,
+            size,
+            modified_at_secs: modified,
+            permissions: None,
+        }
+    }
+
+    fn remote_item(
+        name: &str,
+        is_directory: bool,
+        size: u64,
+        modified: Option<u64>,
+    ) -> RemoteFileItem {
+        RemoteFileItem {
+            name: name.to_string(),
+            path: format!("/remote/{name}"),
+            is_directory,
+            is_symlink: false,
+            size,
+            modified_at_secs: modified,
+            permissions: None,
+            uid: None,
+            gid: None,
+            symlink_target: None,
+            symlink_target_is_dir: None,
+        }
+    }
+
+    #[test]
+    fn file_sort_preserves_folder_first_ordering() {
+        let mut entries = vec![
+            local_item("z-file", false, 1, Some(1)),
+            local_item("a-dir", true, 0, Some(1)),
+            local_item("b-file", false, 999, Some(1)),
+        ];
+        let sort = FileSortState {
+            column: FileSortColumn::Size,
+            ascending: false,
+        };
+        sort_local_entries(&mut entries, sort);
+        let names = entries
+            .iter()
+            .map(|item| item.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, vec!["a-dir", "b-file", "z-file"]);
+    }
+
+    #[test]
+    fn remote_file_sort_toggles_name_direction() {
+        let mut entries = vec![
+            remote_item("alpha", false, 1, Some(1)),
+            remote_item("charlie", false, 1, Some(1)),
+            remote_item("bravo", false, 1, Some(1)),
+        ];
+        let mut sort = FileSortState::default();
+        sort_remote_entries(&mut entries, sort);
+        let names = entries
+            .iter()
+            .map(|item| item.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, vec!["alpha", "bravo", "charlie"]);
+
+        sort.click(FileSortColumn::Name);
+        sort_remote_entries(&mut entries, sort);
+        let names = entries
+            .iter()
+            .map(|item| item.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, vec!["charlie", "bravo", "alpha"]);
+    }
 
     #[test]
     fn local_move_validation_rejects_self_and_descendant_targets() {

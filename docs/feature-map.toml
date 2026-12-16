@@ -220,6 +220,7 @@ test_ids = [
   "testConnectionRestoreReusesSavedRemoteListing",
   "testConnectionRestoreFallsBackWhenSavedRemotePathIsMissing",
   "testRemoteFileTableCachePreservesFolderFirstOrderingAndSkipsUnrelatedChanges",
+  "remote_file_sort_toggles_name_direction",
 ]
 
 [[feature]]
@@ -246,6 +247,7 @@ test_ids = [
   "testJumpToSecurityScopedLocalBookmarkSchedulesSingleLocalReload",
   "testConnectionRestoreSchedulesSingleLocalReload",
   "testLocalFileTableCachePreservesFolderFirstOrderingAndSkipsUnrelatedChanges",
+  "file_sort_preserves_folder_first_ordering",
 ]
 
 [[feature]]
