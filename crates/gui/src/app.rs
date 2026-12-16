@@ -724,10 +724,7 @@ impl DockBridgeApp {
         self.persist_profiles();
     }
 
-    fn delete_selected_profile(&mut self) {
-        let Some(id) = self.selected_profile_id else {
-            return;
-        };
+    fn delete_profile(&mut self, id: Uuid) {
         self.profiles.retain(|profile| profile.id != id);
         if let Err(error) = delete_profile_secrets(id) {
             self.action_error = Some(format!("認証情報を削除できません: {error}"));
@@ -2132,7 +2129,7 @@ impl DockBridgeApp {
 
                 let mut select_profile = None;
                 let mut edit_profile = None;
-                let mut delete_profile = false;
+                let mut delete_profile = None;
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     if self.profiles.is_empty() {
                         ui.label("保存された接続はありません");
@@ -2162,7 +2159,7 @@ impl DockBridgeApp {
                                 ui.close();
                             }
                             if ui.button("Delete").clicked() {
-                                delete_profile = true;
+                                delete_profile = Some(profile.id);
                                 ui.close();
                             }
                         });
@@ -2175,8 +2172,8 @@ impl DockBridgeApp {
                 if let Some(profile) = edit_profile {
                     self.profile_form = Some(ProfileFormState::from_profile(&profile));
                 }
-                if delete_profile {
-                    self.delete_selected_profile();
+                if let Some(id) = delete_profile {
+                    self.delete_profile(id);
                 }
 
                 ui.separator();
