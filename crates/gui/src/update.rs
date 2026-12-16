@@ -91,7 +91,7 @@ fn validate_download_url(url: &str) -> Option<String> {
 
 fn expected_asset_name(version: &str) -> String {
     #[cfg(target_os = "macos")]
-    return format!("DockBridge-{version}-macOS.dmg");
+    return format!("DockBridge-{version}-egui-macOS.zip");
     #[cfg(target_os = "windows")]
     return format!("DockBridge-{version}-Windows.zip");
     #[cfg(all(unix, not(target_os = "macos")))]
