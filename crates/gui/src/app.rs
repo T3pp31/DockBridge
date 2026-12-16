@@ -113,6 +113,7 @@ struct GuiSession {
     status: SessionConnectionStatus,
     error: Option<String>,
     remote_path: String,
+    remote_path_edit: String,
     remote_entries: Vec<RemoteFileItem>,
     selected_remote: HashSet<String>,
     remote_filter: String,
@@ -131,6 +132,7 @@ impl GuiSession {
             status: SessionConnectionStatus::Connecting,
             error: None,
             remote_path: "/".to_string(),
+            remote_path_edit: "/".to_string(),
             remote_entries: Vec::new(),
             selected_remote: HashSet::new(),
             remote_filter: String::new(),
@@ -147,6 +149,7 @@ impl GuiSession {
 
 struct LocalPaneState {
     current_path: String,
+    path_edit: String,
     entries: Vec<LocalFileItem>,
     selected: HashSet<String>,
     filter: String,
@@ -158,7 +161,8 @@ struct LocalPaneState {
 impl LocalPaneState {
     fn new(initial_path: String) -> Self {
         Self {
-            current_path: initial_path,
+            current_path: initial_path.clone(),
+            path_edit: initial_path,
             entries: Vec::new(),
             selected: HashSet::new(),
             filter: String::new(),
@@ -2756,13 +2760,21 @@ impl DockBridgeApp {
                     });
                 }
             });
-            let mut path_edit = self.local.current_path.clone();
-            let response = ui.add_sized(
-                [ui.available_width(), 22.0],
-                TextEdit::singleline(&mut path_edit),
-            );
-            if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                self.navigate_local(path_edit);
+            let mut navigate_path = None;
+            {
+                let response = ui.add_sized(
+                    [ui.available_width(), 22.0],
+                    TextEdit::singleline(&mut self.local.path_edit),
+                );
+                if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                    navigate_path = Some(self.local.path_edit.clone());
+                }
+                if !response.has_focus() {
+                    self.local.path_edit = self.local.current_path.clone();
+                }
+            }
+            if let Some(path) = navigate_path {
+                self.navigate_local(path);
             }
             ui.horizontal(|ui| {
                 ui.label("Filter");
@@ -3033,16 +3045,21 @@ impl DockBridgeApp {
                 }
             });
 
-            let mut path_edit = self
-                .active_session()
-                .map(|session| session.remote_path.clone())
-                .unwrap_or_else(|| "/".to_string());
-            let response = ui.add_sized(
-                [ui.available_width(), 22.0],
-                TextEdit::singleline(&mut path_edit),
-            );
-            if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                self.navigate_remote(path_edit);
+            let mut navigate_path = None;
+            if let Some(session) = self.active_session_mut() {
+                let response = ui.add_sized(
+                    [ui.available_width(), 22.0],
+                    TextEdit::singleline(&mut session.remote_path_edit),
+                );
+                if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                    navigate_path = Some(session.remote_path_edit.clone());
+                }
+                if !response.has_focus() {
+                    session.remote_path_edit = session.remote_path.clone();
+                }
+            }
+            if let Some(path) = navigate_path {
+                self.navigate_remote(path);
             }
             ui.horizontal(|ui| {
                 ui.label("Filter");
