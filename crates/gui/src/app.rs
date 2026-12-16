@@ -3106,7 +3106,7 @@ impl DockBridgeApp {
                     ui.spinner();
                 }
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.button("←").clicked() {
                     self.navigate_back_local();
                 }
@@ -3378,7 +3378,7 @@ impl DockBridgeApp {
                 ui.label("接続するとリモートファイルを表示できます。");
                 return;
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.button("←").clicked() {
                     self.navigate_back_remote();
                 }
