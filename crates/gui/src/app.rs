@@ -375,7 +375,7 @@ pub struct DockBridgeApp {
     info_item: Option<String>,
     local_delete_target: Option<String>,
     remote_delete_target: Option<RemoteDeleteTarget>,
-    external_sftp_request: Option<ExternalSftpRequest>,
+    external_sftp_requests: VecDeque<ExternalSftpRequest>,
     update_info: Option<UpdateInfo>,
     update_message: Option<String>,
     remote_edits: HashMap<Uuid, RemoteEditState>,
@@ -439,10 +439,12 @@ impl DockBridgeApp {
 
         #[cfg(target_os = "macos")]
         platform::install_macos_url_handler();
-        let external_sftp_request = std::env::args()
+        let external_sftp_requests = std::env::args()
             .nth(1)
             .filter(|arg| arg.starts_with("sftp://"))
-            .and_then(|arg| parse_sftp_url(&arg).ok());
+            .and_then(|arg| parse_sftp_url(&arg).ok())
+            .into_iter()
+            .collect();
 
         if let Ok((removed, preserved)) = data::cleanup_remote_edit_leftovers() {
             if removed > 0 || preserved > 0 {
@@ -503,7 +505,7 @@ impl DockBridgeApp {
             info_item: None,
             local_delete_target: None,
             remote_delete_target: None,
-            external_sftp_request,
+            external_sftp_requests,
             update_info: None,
             update_message: None,
             remote_edits: HashMap::new(),
@@ -2166,7 +2168,7 @@ impl DockBridgeApp {
             || self.info_item.is_some()
             || self.local_delete_target.is_some()
             || self.remote_delete_target.is_some()
-            || self.external_sftp_request.is_some()
+            || !self.external_sftp_requests.is_empty()
             || self.update_message.is_some();
         if dialog_open || ctx.wants_keyboard_input() {
             return;
@@ -3466,11 +3468,13 @@ impl DockBridgeApp {
 impl eframe::App for DockBridgeApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         #[cfg(target_os = "macos")]
-        if self.external_sftp_request.is_none() {
-            self.external_sftp_request = platform::take_macos_open_urls()
-                .into_iter()
-                .filter_map(|url| parse_sftp_url(&url).ok())
-                .next();
+        {
+            platform::install_macos_url_handler();
+            self.external_sftp_requests.extend(
+                platform::take_macos_open_urls()
+                    .into_iter()
+                    .filter_map(|url| parse_sftp_url(&url).ok()),
+            );
         }
         self.process_events(ctx);
         self.update_focused_pane(ctx);
@@ -4408,7 +4412,7 @@ impl DockBridgeApp {
     }
 
     fn draw_external_sftp_window(&mut self, ctx: &egui::Context) {
-        let Some(request) = self.external_sftp_request.take() else {
+        let Some(request) = self.external_sftp_requests.pop_front() else {
             return;
         };
         let mut open = true;
@@ -4451,7 +4455,7 @@ impl DockBridgeApp {
                 self.prepare_connect(profile);
             }
         } else if open {
-            self.external_sftp_request = Some(request);
+            self.external_sftp_requests.push_front(request);
         }
     }
 
