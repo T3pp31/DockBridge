@@ -56,6 +56,23 @@ def strip_raw_string(source: str, start: int) -> int | None:
     return len(source) if end == -1 else end + len(terminator)
 
 
+def strip_char_literal(source: str, start: int) -> int | None:
+    end = start + 1
+    escaped = False
+    while end < len(source) and end - start <= 16:
+        char = source[end]
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == "'":
+            return end + 1
+        elif char == "\n":
+            return None
+        end += 1
+    return None
+
+
 def normalize_block(segment: str) -> str:
     body = segment[2:-2] if segment.endswith("*/") else segment[2:]
     lines = []
@@ -123,6 +140,12 @@ def extract_comments(source: str, path: str) -> list[Comment]:
         if source[index] == '"':
             index = strip_string_literal(source, index)
             continue
+
+        if source[index] == "'":
+            char_end = strip_char_literal(source, index)
+            if char_end is not None:
+                index = char_end
+                continue
 
         index += 1
     return comments
