@@ -1937,6 +1937,11 @@ fn local_info_text(item: &LocalFileItem) -> String {
     )
 }
 
+fn file_item_visible(name: &str, show_hidden: bool, filter: &str) -> bool {
+    (show_hidden || !name.starts_with('.'))
+        && (filter.is_empty() || name.to_lowercase().contains(filter))
+}
+
 fn remote_info_text(item: &RemoteFileItem) -> String {
     format!(
         "path: {}\nsize: {}\nmodified: {}\npermissions: {}\nuid/gid: {}/{}\nsymlink: {}",
@@ -2060,8 +2065,19 @@ impl DockBridgeApp {
     fn request_delete_focused(&mut self) {
         match self.focused_pane {
             PaneFocus::Local => {
-                if self.local.selected.len() == 1 {
-                    self.local_delete_target = self.local.selected.iter().next().cloned();
+                if self.local.selected.len() != 1 {
+                    return;
+                }
+                let Some(path) = self.local.selected.iter().next() else {
+                    return;
+                };
+                let filter = self.local.filter.to_lowercase();
+                let visible = self.local.entries.iter().any(|item| {
+                    item.path == *path
+                        && file_item_visible(&item.name, self.settings.show_hidden_files, &filter)
+                });
+                if visible {
+                    self.local_delete_target = Some(path.clone());
                 }
             }
             PaneFocus::Remote => {
@@ -2078,6 +2094,10 @@ impl DockBridgeApp {
                 else {
                     return;
                 };
+                let filter = session.remote_filter.to_lowercase();
+                if !file_item_visible(&item.name, session.show_hidden, &filter) {
+                    return;
+                }
                 self.remote_delete_target = session.rust_id.map(|session_id| RemoteDeleteTarget {
                     path,
                     recursive: item.is_directory,
@@ -2096,7 +2116,11 @@ impl DockBridgeApp {
                 let Some(path) = self.local.selected.iter().next() else {
                     return;
                 };
-                if let Some(item) = self.local.entries.iter().find(|item| item.path == *path) {
+                let filter = self.local.filter.to_lowercase();
+                if let Some(item) = self.local.entries.iter().find(|item| {
+                    item.path == *path
+                        && file_item_visible(&item.name, self.settings.show_hidden_files, &filter)
+                }) {
                     self.info_item = Some(local_info_text(item));
                 }
             }
@@ -2110,11 +2134,11 @@ impl DockBridgeApp {
                 let Some(path) = session.selected_remote.iter().next() else {
                     return;
                 };
-                if let Some(item) = session
-                    .remote_entries
-                    .iter()
-                    .find(|item| item.path == *path)
-                {
+                let filter = session.remote_filter.to_lowercase();
+                if let Some(item) = session.remote_entries.iter().find(|item| {
+                    item.path == *path
+                        && file_item_visible(&item.name, session.show_hidden, &filter)
+                }) {
                     self.info_item = Some(remote_info_text(item));
                 }
             }
