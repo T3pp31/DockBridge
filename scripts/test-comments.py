@@ -104,6 +104,22 @@ class CommentRatchetTests(unittest.TestCase):
             result = self.run_check(root)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_lifetime_then_apostrophe_string_does_not_hide_comment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            write_source(
+                root,
+                "crates/core/src/lib.rs",
+                "fn f(value: &'static str) {\n"
+                "    let text = \"don't\";\n"
+                "}\n"
+                "// unapproved explanation\n",
+            )
+            write_baseline(root, [])
+            result = self.run_check(root)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("lib.rs:4", result.stdout)
+
     def test_raw_strings_are_not_scanned_as_comments(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)

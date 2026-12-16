@@ -57,19 +57,44 @@ def strip_raw_string(source: str, start: int) -> int | None:
 
 
 def strip_char_literal(source: str, start: int) -> int | None:
-    end = start + 1
-    escaped = False
-    while end < len(source) and end - start <= 16:
-        char = source[end]
-        if escaped:
-            escaped = False
-        elif char == "\\":
-            escaped = True
-        elif char == "'":
-            return end + 1
-        elif char == "\n":
+    if start + 1 >= len(source):
+        return None
+    if source[start + 1] == "\\":
+        escape_start = start + 2
+        if escape_start >= len(source):
             return None
-        end += 1
+        escape = source[escape_start]
+        simple_escapes = "\"'nrt0"
+        if escape in simple_escapes:
+            end = escape_start + 1
+        elif escape == "x":
+            end = escape_start + 3
+            if end > len(source) or not source[escape_start + 1 : end].isascii():
+                return None
+            if not all(char in "0123456789abcdefABCDEF" for char in source[escape_start + 1 : end]):
+                return None
+        elif escape == "u" and escape_start + 1 < len(source) and source[escape_start + 1] == "{":
+            close = source.find("}", escape_start + 2, escape_start + 10)
+            if close == -1:
+                return None
+            digits = source[escape_start + 2 : close]
+            if not digits or len(digits) > 6 or not all(
+                char in "0123456789abcdefABCDEF" for char in digits
+            ):
+                return None
+            end = close + 1
+        else:
+            return None
+        if end < len(source) and source[end] == "'":
+            return end + 1
+        return None
+
+    first_char = source[start + 1]
+    if first_char in "\n\r\t":
+        return None
+    end = start + 1 + len(first_char.encode("utf-8"))
+    if end < len(source) and source[end] == "'":
+        return end + 1
     return None
 
 
