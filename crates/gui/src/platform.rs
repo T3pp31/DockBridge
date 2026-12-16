@@ -12,68 +12,72 @@ use crate::backend::{LocalFileItem, LocalOperation, RemoteEditWatchEvent, UiEven
 
 #[cfg(target_os = "macos")]
 mod macos_url_handler {
+    use std::ffi::CString;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Mutex, OnceLock};
 
-    use objc2::rc::Retained;
-    use objc2::runtime::ProtocolObject;
-    use objc2::{declare_class, msg_send_id, mutability, ClassType, DeclaredClass};
-    use objc2_app_kit::{NSApplication, NSApplicationDelegate};
-    use objc2_foundation::{MainThreadMarker, NSArray, NSObject, NSObjectProtocol, NSURL};
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{ffi, sel};
+    use objc2_app_kit::NSApplication;
+    use objc2_foundation::{NSArray, NSURL};
 
     static OPEN_URLS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
     static INSTALLED: AtomicBool = AtomicBool::new(false);
 
-    declare_class!(
-        struct DockBridgeUrlDelegate;
-
-        unsafe impl ClassType for DockBridgeUrlDelegate {
-            type Super = NSObject;
-            type Mutability = mutability::MainThreadOnly;
-            const NAME: &'static str = "DockBridgeEguiUrlDelegate";
-        }
-
-        impl DeclaredClass for DockBridgeUrlDelegate {}
-
-        unsafe impl NSObjectProtocol for DockBridgeUrlDelegate {}
-
-        unsafe impl NSApplicationDelegate for DockBridgeUrlDelegate {
-            #[method(application:openURLs:)]
-            fn application_open_urls(&self, _application: &NSApplication, urls: &NSArray<NSURL>) {
-                for index in 0..urls.count() {
-                    // SAFETY: `index` is bounded by `urls.count()` for this AppKit callback.
-                    unsafe {
-                        let url = urls.objectAtIndex(index);
-                        if let Some(text) = url.absoluteString() {
-                            if let Some(queue) = OPEN_URLS.get() {
-                                queue.lock().expect("open URL queue").push(text.to_string());
-                            }
-                        }
+    extern "C" fn application_open_urls(
+        _this: &AnyObject,
+        _cmd: Sel,
+        _application: &NSApplication,
+        urls: &NSArray<NSURL>,
+    ) {
+        for index in 0..urls.count() {
+            // SAFETY: `index` is bounded by `urls.count()` for this AppKit callback.
+            unsafe {
+                let url = urls.objectAtIndex(index);
+                if let Some(text) = url.absoluteString() {
+                    if let Some(queue) = OPEN_URLS.get() {
+                        queue.lock().expect("open URL queue").push(text.to_string());
                     }
                 }
             }
-        }
-    );
-
-    impl DockBridgeUrlDelegate {
-        fn new(mtm: MainThreadMarker) -> Retained<Self> {
-            // SAFETY: `init` initializes the zero-sized delegate on the main thread.
-            unsafe { msg_send_id![super(mtm.alloc().set_ivars(())), init] }
         }
     }
 
     pub fn install() {
         OPEN_URLS.get_or_init(|| Mutex::new(Vec::new()));
-        if INSTALLED.swap(true, Ordering::SeqCst) {
+        if INSTALLED.load(Ordering::SeqCst) {
             return;
         }
-        let Some(mtm) = MainThreadMarker::new() else {
+        let selector = sel!(application:openURLs:);
+        let Some(class) = AnyClass::get("WinitApplicationDelegate") else {
             return;
         };
-        let delegate = DockBridgeUrlDelegate::new(mtm);
-        let app = NSApplication::sharedApplication(mtm);
-        app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        std::mem::forget(delegate);
+        if class.instance_method(selector).is_some() {
+            INSTALLED.store(true, Ordering::SeqCst);
+            return;
+        }
+        let types = CString::new("v@:@@").expect("method encoding");
+        // SAFETY: The function implements `application:openURLs:` with the encoding in `types`.
+        let imp: Imp = unsafe {
+            std::mem::transmute::<
+                extern "C" fn(&AnyObject, Sel, &NSApplication, &NSArray<NSURL>),
+                Imp,
+            >(application_open_urls)
+        };
+        // SAFETY: The method is absent from winit's delegate class and `imp` matches `types`.
+        let added = unsafe {
+            ffi::class_addMethod(
+                class as *const AnyClass as *mut ffi::objc_class,
+                selector.as_ptr(),
+                Some(imp),
+                types.as_ptr(),
+            )
+        };
+        if added == ffi::YES {
+            INSTALLED.store(true, Ordering::SeqCst);
+        } else {
+            tracing::error!("failed to register macOS sftp URL handler");
+        }
     }
 
     pub fn take_open_urls() -> Vec<String> {
