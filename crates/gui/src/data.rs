@@ -798,7 +798,8 @@ pub struct RemoteEditMetadata {
     pub sha256: String,
 }
 
-pub const REMOTE_EDIT_METADATA_FILE: &str = ".dockbridge-remote-edit.json";
+pub const REMOTE_EDIT_METADATA_DIR: &str = ".dockbridge-meta";
+pub const REMOTE_EDIT_METADATA_FILE: &str = "remote-edit.json";
 
 pub fn write_remote_edit_metadata(
     directory: &Path,
@@ -811,11 +812,16 @@ pub fn write_remote_edit_metadata(
     }
     let bytes = serde_json::to_vec_pretty(metadata)
         .map_err(|error| DataError::InvalidData(error.to_string()))?;
-    atomic_write_secure(&directory.join(REMOTE_EDIT_METADATA_FILE), &bytes)
+    let metadata_directory = directory.join(REMOTE_EDIT_METADATA_DIR);
+    fs::create_dir_all(&metadata_directory)
+        .map_err(|error| io_error(&metadata_directory, error))?;
+    atomic_write_secure(&metadata_directory.join(REMOTE_EDIT_METADATA_FILE), &bytes)
 }
 
 pub fn read_remote_edit_metadata(directory: &Path) -> Result<RemoteEditMetadata, DataError> {
-    let path = directory.join(REMOTE_EDIT_METADATA_FILE);
+    let path = directory
+        .join(REMOTE_EDIT_METADATA_DIR)
+        .join(REMOTE_EDIT_METADATA_FILE);
     let bytes = fs::read(&path).map_err(|error| io_error(&path, error))?;
     serde_json::from_slice(&bytes).map_err(|error| DataError::InvalidData(error.to_string()))
 }
