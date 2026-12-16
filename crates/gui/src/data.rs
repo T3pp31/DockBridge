@@ -119,9 +119,9 @@ pub fn save_secret(account: &str, secret: &str) -> Result<(), DataError> {
         .map_err(|error| DataError::CredentialStore(error.to_string()))
 }
 
-pub fn load_secret(account: &str) -> Result<Option<String>, DataError> {
+pub fn load_secret(account: &str) -> Result<Option<Zeroizing<String>>, DataError> {
     match keyring_entry(account)?.get_password() {
-        Ok(secret) => Ok(Some(secret)),
+        Ok(secret) => Ok(Some(Zeroizing::new(secret))),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(error) => Err(DataError::CredentialStore(error.to_string())),
     }
@@ -153,11 +153,13 @@ fn random_bytes<const N: usize>() -> Result<[u8; N], DataError> {
 fn load_or_create_master_key() -> Result<Zeroizing<[u8; 32]>, DataError> {
     if let Some(encoded) = load_secret(PROFILE_MASTER_KEY_ACCOUNT)? {
         let decoded = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
+            .decode(encoded.as_bytes())
             .map_err(|error| {
                 DataError::Encryption(format!("invalid master key encoding: {error}"))
             })?;
+        let decoded = Zeroizing::new(decoded);
         let bytes: [u8; 32] = decoded
+            .as_slice()
             .try_into()
             .map_err(|_| DataError::Encryption("master key must be 32 bytes".to_string()))?;
         return Ok(Zeroizing::new(bytes));

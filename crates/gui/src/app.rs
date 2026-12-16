@@ -9,6 +9,7 @@ use dockbridge_uniffi::{
 };
 use egui::{Align, Color32, Layout, RichText, TextEdit, Ui};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::backend::{
     spawn_backend, BackendCommand, BackendHandle, KnownHostEntryItem, LocalFileItem,
@@ -168,7 +169,6 @@ impl LocalPaneState {
     }
 }
 
-#[derive(Clone)]
 struct ProfileFormState {
     editing_id: Option<Uuid>,
     name: String,
@@ -177,8 +177,8 @@ struct ProfileFormState {
     username: String,
     auth_kind: AuthKind,
     private_key_path: String,
-    password: String,
-    passphrase: String,
+    password: Zeroizing<String>,
+    passphrase: Zeroizing<String>,
     save_secrets: bool,
     initial_remote_path: String,
     initial_local_path: String,
@@ -197,8 +197,8 @@ impl Default for ProfileFormState {
                 .unwrap_or_default(),
             auth_kind: AuthKind::Password,
             private_key_path: String::new(),
-            password: String::new(),
-            passphrase: String::new(),
+            password: Zeroizing::default(),
+            passphrase: Zeroizing::default(),
             save_secrets: true,
             initial_remote_path: String::new(),
             initial_local_path: String::new(),
@@ -217,8 +217,8 @@ impl ProfileFormState {
             username: profile.username.clone(),
             auth_kind: profile.auth_kind,
             private_key_path: profile.private_key_path.clone().unwrap_or_default(),
-            password: String::new(),
-            passphrase: String::new(),
+            password: Zeroizing::default(),
+            passphrase: Zeroizing::default(),
             save_secrets: true,
             initial_remote_path: profile.initial_remote_path.clone().unwrap_or_default(),
             initial_local_path: profile.initial_local_path.clone().unwrap_or_default(),
@@ -248,8 +248,8 @@ struct RemoteDragPayload {
 
 struct PendingConnect {
     profile: ConnectionProfileData,
-    password: Option<String>,
-    passphrase: Option<String>,
+    password: Option<Zeroizing<String>>,
+    passphrase: Option<Zeroizing<String>>,
     gate: ConnectGate,
     root_accepted: bool,
     rsa_accepted: bool,
@@ -267,7 +267,7 @@ struct KbdPromptState {
     name: String,
     instructions: String,
     prompts: Vec<(String, bool)>,
-    answers: Vec<String>,
+    answers: Vec<Zeroizing<String>>,
     responder: Option<tokio::sync::oneshot::Sender<Vec<Option<String>>>>,
 }
 
@@ -373,6 +373,10 @@ pub struct DockBridgeApp {
     filter_transfer_session_only: bool,
     local_pane_rect: Option<egui::Rect>,
     remote_pane_rect: Option<egui::Rect>,
+}
+
+fn zeroizing_into_string(mut value: Zeroizing<String>) -> String {
+    std::mem::take(&mut *value)
 }
 
 impl DockBridgeApp {
@@ -768,14 +772,14 @@ impl DockBridgeApp {
         let passphrase_account = passphrase_account(id);
         if form.save_secrets {
             if form.auth_kind == AuthKind::Password && !form.password.is_empty() {
-                if let Err(error) = save_secret(&password_account, &form.password) {
+                if let Err(error) = save_secret(&password_account, form.password.as_str()) {
                     self.action_error = Some(format!(
                         "パスワードをOS credential storeへ保存できません: {error}"
                     ));
                 }
             }
             if form.auth_kind == AuthKind::PrivateKey && !form.passphrase.is_empty() {
-                if let Err(error) = save_secret(&passphrase_account, &form.passphrase) {
+                if let Err(error) = save_secret(&passphrase_account, form.passphrase.as_str()) {
                     self.action_error = Some(format!("秘密鍵passphraseを保存できません: {error}"));
                 }
             }
@@ -900,9 +904,10 @@ impl DockBridgeApp {
         }
         if pending.profile.auth_kind == AuthKind::PrivateKey && !pending.rsa_accepted {
             if let Some(path) = &pending.profile.private_key_path {
-                if let Ok(PrivateKeyAlgorithm::Rsa) =
-                    inspect_private_key_algorithm(Path::new(path), pending.passphrase.as_deref())
-                {
+                if let Ok(PrivateKeyAlgorithm::Rsa) = inspect_private_key_algorithm(
+                    Path::new(path),
+                    pending.passphrase.as_ref().map(|value| value.as_str()),
+                ) {
                     return Some(ConnectGate::RsaKeyWarning);
                 }
             }
@@ -961,11 +966,21 @@ impl DockBridgeApp {
         }
         let auth_type = match pending.profile.auth_kind {
             AuthKind::Password => AuthTypeRecord::Password {
-                password: SecretCredential::new(pending.password.take().unwrap_or_default()),
+                password: SecretCredential::new(
+                    pending
+                        .password
+                        .take()
+                        .map(zeroizing_into_string)
+                        .unwrap_or_default(),
+                ),
             },
             AuthKind::PrivateKey => AuthTypeRecord::PrivateKey {
                 key_path: pending.profile.private_key_path.clone().unwrap_or_default(),
-                passphrase: pending.passphrase.take().map(SecretCredential::new),
+                passphrase: pending
+                    .passphrase
+                    .take()
+                    .map(zeroizing_into_string)
+                    .map(SecretCredential::new),
             },
         };
         let record = ConnectionProfileRecord {
@@ -1224,7 +1239,7 @@ impl DockBridgeApp {
                     .into_iter()
                     .map(|prompt| (prompt.text, prompt.echo))
                     .collect();
-                let answers = vec![String::new(); prompts.len()];
+                let answers = vec![Zeroizing::default(); prompts.len()];
                 self.kbd_prompt = Some(KbdPromptState {
                     name: request.name,
                     instructions: request.instructions,
@@ -3257,7 +3272,7 @@ impl DockBridgeApp {
                     if form.auth_kind == AuthKind::Password {
                         ui.label("Password");
                         ui.add(
-                            TextEdit::singleline(&mut form.password)
+                            TextEdit::singleline(&mut *form.password)
                                 .password(true)
                                 .desired_width(240.0),
                         );
@@ -3275,7 +3290,7 @@ impl DockBridgeApp {
                         ui.end_row();
                         ui.label("Passphrase");
                         ui.add(
-                            TextEdit::singleline(&mut form.passphrase)
+                            TextEdit::singleline(&mut *form.passphrase)
                                 .password(true)
                                 .desired_width(240.0),
                         );
@@ -3406,40 +3421,25 @@ impl DockBridgeApp {
                     .collapsible(false)
                     .show(ctx, |ui| {
                         ui.label(pending.profile.endpoint_label());
-                        if pending.profile.auth_kind == AuthKind::Password {
+                        let value = if pending.profile.auth_kind == AuthKind::Password {
                             ui.label("Password");
-                            let mut value = pending.password.clone().unwrap_or_default();
-                            if ui
-                                .add(
-                                    TextEdit::singleline(&mut value)
-                                        .password(true)
-                                        .desired_width(260.0),
-                                )
-                                .changed()
-                            {
-                                pending.password = Some(value);
-                            }
+                            pending.password.get_or_insert_with(Zeroizing::default)
                         } else {
                             ui.label("秘密鍵passphrase");
-                            let mut value = pending.passphrase.clone().unwrap_or_default();
-                            if ui
-                                .add(
-                                    TextEdit::singleline(&mut value)
-                                        .password(true)
-                                        .desired_width(260.0),
-                                )
-                                .changed()
-                            {
-                                pending.passphrase = Some(value);
-                            }
-                        }
+                            pending.passphrase.get_or_insert_with(Zeroizing::default)
+                        };
+                        ui.add(
+                            TextEdit::singleline(&mut **value)
+                                .password(true)
+                                .desired_width(260.0),
+                        );
                         ui.horizontal(|ui| {
                             let filled = match pending.profile.auth_kind {
                                 AuthKind::Password => pending
                                     .password
                                     .as_ref()
                                     .is_some_and(|value| !value.is_empty()),
-                                AuthKind::PrivateKey => pending.passphrase.is_some(),
+                                AuthKind::PrivateKey => true,
                             };
                             if ui
                                 .add_enabled(filled, egui::Button::new("Connect"))
@@ -3521,9 +3521,9 @@ impl DockBridgeApp {
                     ui.label(text);
                     let answer_edit = &mut prompt.answers[index];
                     if *echo {
-                        ui.text_edit_singleline(answer_edit);
+                        ui.text_edit_singleline(&mut **answer_edit);
                     } else {
-                        ui.add(TextEdit::singleline(answer_edit).password(true));
+                        ui.add(TextEdit::singleline(&mut **answer_edit).password(true));
                     }
                 }
                 ui.horizontal(|ui| {
@@ -3531,8 +3531,9 @@ impl DockBridgeApp {
                         answer = Some(
                             prompt
                                 .answers
-                                .iter()
-                                .map(|answer| Some(answer.clone()))
+                                .drain(..)
+                                .map(zeroizing_into_string)
+                                .map(Some)
                                 .collect::<Vec<_>>(),
                         );
                     }
