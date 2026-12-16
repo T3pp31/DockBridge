@@ -250,6 +250,46 @@ struct RemoteDragPayload {
     paths: Vec<String>,
 }
 
+#[derive(Clone, Debug)]
+enum FileDropPayload {
+    Local(LocalDragPayload),
+    Remote(RemoteDragPayload),
+}
+
+fn release_file_drop_payload(response: &egui::Response) -> Option<std::sync::Arc<FileDropPayload>> {
+    response.dnd_release_payload()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MoveValidation {
+    Valid,
+    NoOp,
+    Invalid,
+}
+
+fn canonical_or_original(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn validate_local_move(source: &str, target_directory: &str) -> MoveValidation {
+    let source_path = Path::new(source);
+    let Some(file_name) = source_path.file_name() else {
+        return MoveValidation::Invalid;
+    };
+    let parent = source_path.parent().unwrap_or_else(|| Path::new("/"));
+    let canonical_parent = canonical_or_original(parent);
+    let normalized_source = canonical_parent.join(file_name);
+    let normalized_target = canonical_or_original(Path::new(target_directory));
+
+    if canonical_parent == normalized_target {
+        return MoveValidation::NoOp;
+    }
+    if normalized_source == normalized_target || normalized_target.starts_with(&normalized_source) {
+        return MoveValidation::Invalid;
+    }
+    MoveValidation::Valid
+}
+
 struct PendingConnect {
     profile: ConnectionProfileData,
     password: Option<Zeroizing<String>>,
@@ -383,6 +423,7 @@ pub struct DockBridgeApp {
     filter_transfer_session_only: bool,
     local_pane_rect: Option<egui::Rect>,
     remote_pane_rect: Option<egui::Rect>,
+    remote_directory_drop_targets: Vec<(egui::Rect, String)>,
     focused_pane: PaneFocus,
 }
 
@@ -513,6 +554,7 @@ impl DockBridgeApp {
             filter_transfer_session_only: false,
             local_pane_rect: None,
             remote_pane_rect: None,
+            remote_directory_drop_targets: Vec::new(),
             focused_pane: PaneFocus::Local,
         }
     }
@@ -653,6 +695,142 @@ impl DockBridgeApp {
             .next()
             .unwrap_or(path)
             .to_string()
+    }
+
+    fn validate_remote_move(source: &str, target_directory: &str) -> MoveValidation {
+        let normalized_source = source.trim_end_matches('/');
+        if normalized_source.is_empty() || normalized_source == "/" {
+            return MoveValidation::Invalid;
+        }
+        let target_trimmed = target_directory.trim_end_matches('/');
+        let normalized_target = if target_trimmed.is_empty() {
+            "/"
+        } else {
+            target_trimmed
+        };
+        if normalized_source == normalized_target {
+            return MoveValidation::Invalid;
+        }
+        if Self::remote_parent(normalized_source).as_deref() == Some(normalized_target) {
+            return MoveValidation::NoOp;
+        }
+        if normalized_target != "/"
+            && normalized_target.starts_with(&format!("{normalized_source}/"))
+        {
+            return MoveValidation::Invalid;
+        }
+        MoveValidation::Valid
+    }
+
+    fn move_local_paths(&mut self, paths: &[String], target_directory: &str) {
+        let mut has_invalid_move = false;
+        for source in paths {
+            match validate_local_move(source, target_directory) {
+                MoveValidation::NoOp => {}
+                MoveValidation::Invalid => has_invalid_move = true,
+                MoveValidation::Valid => {
+                    if let Some(name) = Path::new(source).file_name() {
+                        platform::spawn_local_operation(
+                            LocalOperation::Rename,
+                            PathBuf::from(source),
+                            Some(Path::new(target_directory).join(name)),
+                            self.event_sender.clone(),
+                        );
+                    }
+                }
+            }
+        }
+        if has_invalid_move {
+            self.action_error = Some("移動先がsource自身またはsourceの配下です".to_string());
+        }
+    }
+
+    fn move_remote_paths(&mut self, paths: &[String], target_directory: &str, rust_id: u64) {
+        let mut has_invalid_move = false;
+        for source in paths {
+            match Self::validate_remote_move(source, target_directory) {
+                MoveValidation::NoOp => {}
+                MoveValidation::Invalid => has_invalid_move = true,
+                MoveValidation::Valid => {
+                    let name = Self::remote_basename(source);
+                    self.backend.send(BackendCommand::RenameNoOverwrite {
+                        session_id: rust_id,
+                        from: source.clone(),
+                        to: Self::join_remote(target_directory, &name),
+                    });
+                }
+            }
+        }
+        if has_invalid_move {
+            self.action_error = Some("移動先がsource自身またはsourceの配下です".to_string());
+        }
+    }
+
+    fn handle_local_drop_payload(&mut self, payload: &FileDropPayload, target_directory: &str) {
+        match payload {
+            FileDropPayload::Local(payload) => {
+                self.move_local_paths(&payload.paths, target_directory);
+            }
+            FileDropPayload::Remote(payload) => {
+                let active_id = self.active_session().map(|session| session.ui_id);
+                if active_id != Some(payload.session_id) {
+                    self.action_error =
+                        Some("ドラッグ元のセッションがアクティブではありません".to_string());
+                    return;
+                }
+                let Some(rust_id) = self.active_session().and_then(|session| session.rust_id)
+                else {
+                    return;
+                };
+                for remote_path in payload.paths.iter() {
+                    let name = Self::remote_basename(remote_path);
+                    self.request_transfer(PendingOverwrite {
+                        session_id: rust_id,
+                        direction: TransferDirectionItem::Download,
+                        source_path: remote_path.to_string(),
+                        destination_directory: target_directory.to_string(),
+                        destination_label: Path::new(target_directory)
+                            .join(name)
+                            .display()
+                            .to_string(),
+                    });
+                }
+            }
+        }
+    }
+
+    fn handle_remote_drop_payload(&mut self, payload: &FileDropPayload, target_directory: &str) {
+        let Some((active_ui_id, rust_id)) = self
+            .active_session()
+            .and_then(|session| session.rust_id.map(|rust_id| (session.ui_id, rust_id)))
+        else {
+            return;
+        };
+        match payload {
+            FileDropPayload::Local(payload) => {
+                for local_path in payload.paths.iter() {
+                    let name = Path::new(local_path)
+                        .file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "item".to_string());
+                    self.request_transfer(PendingOverwrite {
+                        session_id: rust_id,
+                        direction: TransferDirectionItem::Upload,
+                        source_path: local_path.clone(),
+                        destination_directory: target_directory.to_string(),
+                        destination_label: Self::join_remote(target_directory, &name),
+                    });
+                }
+            }
+            FileDropPayload::Remote(payload) => {
+                if active_ui_id != payload.session_id {
+                    self.action_error =
+                        Some("ドラッグ元のセッションがアクティブではありません".to_string());
+                    return;
+                }
+                self.move_remote_paths(&payload.paths, target_directory, rust_id);
+            }
+        }
     }
 
     fn navigate_remote(&mut self, path: String) {
@@ -2366,7 +2544,15 @@ impl DockBridgeApp {
         let Some(rust_id) = session.rust_id else {
             return;
         };
-        let remote_dir = session.remote_path.clone();
+        let current_remote_dir = session.remote_path.clone();
+        let remote_dir = pointer
+            .and_then(|pos| {
+                self.remote_directory_drop_targets
+                    .iter()
+                    .find(|(rect, _)| rect.contains(pos))
+                    .map(|(_, path)| path.clone())
+            })
+            .unwrap_or(current_remote_dir);
         for file in dropped {
             let Some(path) = file.path else {
                 continue;
@@ -2827,50 +3013,52 @@ impl DockBridgeApp {
             let mut delete_item = None;
             let mut upload_item = None;
             let mut local_info_item = None;
-            let (local_drop_response, dropped_remote_payload): (
-                _,
-                Option<std::sync::Arc<RemoteDragPayload>>,
-            ) = ui.dnd_drop_zone(egui::Frame::default(), |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("local-file-list")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        if let Some(parent) = self.local_parent() {
-                            if ui
-                                .selectable_label(false, "[..] 親ディレクトリ")
-                                .double_clicked()
-                            {
-                                navigate_to = Some(parent);
+            let mut local_row_drops = Vec::new();
+            let (local_drop_response, dropped_payload) =
+                ui.dnd_drop_zone(egui::Frame::default(), |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("local-file-list")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            if let Some(parent) = self.local_parent() {
+                                let response = ui.selectable_label(false, "[..] 親ディレクトリ");
+                                if response.double_clicked() {
+                                    navigate_to = Some(parent.clone());
+                                }
+                                if let Some(payload) = release_file_drop_payload(&response) {
+                                    local_row_drops.push((parent, payload));
+                                }
                             }
-                        }
-                        for item in entries.iter().filter(|item| {
-                            (show_hidden || !item.name.starts_with('.'))
-                                && (filter.is_empty() || item.name.to_lowercase().contains(&filter))
-                        }) {
-                            let selected = self.local.selected.contains(&item.path);
-                            let kind = if item.is_directory {
-                                "dir"
-                            } else if item.is_symlink {
-                                "link"
-                            } else {
-                                "file"
-                            };
-                            let label = format!(
-                                "{kind:4} {:42} {:>10} {}",
-                                item.name,
-                                format_bytes(item.size),
-                                format_time(item.modified_at_secs)
-                            );
-                            let response = ui.add(
-                                egui::Button::selectable(
-                                    selected,
-                                    RichText::new(label).monospace(),
-                                )
-                                .sense(egui::Sense::click_and_drag()),
-                            );
-                            let drag_paths =
-                                if selected && selected_local_paths.contains(&item.path) {
+                            for item in entries.iter().filter(|item| {
+                                (show_hidden || !item.name.starts_with('.'))
+                                    && (filter.is_empty()
+                                        || item.name.to_lowercase().contains(&filter))
+                            }) {
+                                let selected = self.local.selected.contains(&item.path);
+                                let kind = if item.is_directory {
+                                    "dir"
+                                } else if item.is_symlink {
+                                    "link"
+                                } else {
+                                    "file"
+                                };
+                                let label = format!(
+                                    "{kind:4} {:42} {:>10} {}",
+                                    item.name,
+                                    format_bytes(item.size),
+                                    format_time(item.modified_at_secs)
+                                );
+                                let response = ui.add(
+                                    egui::Button::selectable(
+                                        selected,
+                                        RichText::new(label).monospace(),
+                                    )
+                                    .sense(egui::Sense::click_and_drag()),
+                                );
+                                let drag_paths = if selected
+                                    && selected_local_paths.contains(&item.path)
+                                {
                                     let mut paths =
                                         selected_local_paths.iter().cloned().collect::<Vec<_>>();
                                     paths.sort();
@@ -2878,52 +3066,61 @@ impl DockBridgeApp {
                                 } else {
                                     vec![item.path.clone()]
                                 };
-                            response.dnd_set_drag_payload(LocalDragPayload { paths: drag_paths });
-                            if response.clicked() {
-                                Self::clear_keyboard_focus(ui.ctx());
-                                let multi = ui
-                                    .input(|input| input.modifiers.ctrl || input.modifiers.mac_cmd);
-                                if multi {
-                                    if self.local.selected.contains(&item.path) {
-                                        self.local.selected.remove(&item.path);
+                                response.dnd_set_drag_payload(FileDropPayload::Local(
+                                    LocalDragPayload { paths: drag_paths },
+                                ));
+                                if item.is_directory {
+                                    if let Some(payload) = release_file_drop_payload(&response) {
+                                        local_row_drops.push((item.path.clone(), payload));
+                                    }
+                                }
+                                if response.clicked() {
+                                    Self::clear_keyboard_focus(ui.ctx());
+                                    let multi = ui.input(|input| {
+                                        input.modifiers.ctrl || input.modifiers.mac_cmd
+                                    });
+                                    if multi {
+                                        if self.local.selected.contains(&item.path) {
+                                            self.local.selected.remove(&item.path);
+                                        } else {
+                                            self.local.selected.insert(item.path.clone());
+                                        }
                                     } else {
+                                        self.local.selected.clear();
                                         self.local.selected.insert(item.path.clone());
                                     }
-                                } else {
-                                    self.local.selected.clear();
-                                    self.local.selected.insert(item.path.clone());
                                 }
-                            }
-                            if response.double_clicked() {
-                                if item.is_directory {
-                                    navigate_to = Some(item.path.clone());
-                                } else {
-                                    open_item = Some(item.path.clone());
+                                if response.double_clicked() {
+                                    if item.is_directory {
+                                        navigate_to = Some(item.path.clone());
+                                    } else {
+                                        open_item = Some(item.path.clone());
+                                    }
                                 }
-                            }
-                            response.context_menu(|ui| {
-                                if ui.button("開く").clicked() {
-                                    open_item = Some(item.path.clone());
-                                    ui.close();
-                                }
-                                if ui.button("ファイルマネージャーで表示").clicked() {
-                                    reveal_item = Some(item.path.clone());
-                                    ui.close();
-                                }
-                                if ui.button("Upload").clicked() {
-                                    upload_item = Some(item.path.clone());
-                                    ui.close();
-                                }
-                                if ui.button("Rename").clicked() {
-                                    rename_item = Some((item.path.clone(), item.name.clone()));
-                                    ui.close();
-                                }
-                                if ui.button("Delete").clicked() {
-                                    delete_item = Some(item.path.clone());
-                                    ui.close();
-                                }
-                                if ui.button("Info").clicked() {
-                                    local_info_item = Some(format!(
+                                response.context_menu(|ui| {
+                                    if ui.button("開く").clicked() {
+                                        open_item = Some(item.path.clone());
+                                        ui.close();
+                                    }
+                                    if ui.button("ファイルマネージャーで表示").clicked()
+                                    {
+                                        reveal_item = Some(item.path.clone());
+                                        ui.close();
+                                    }
+                                    if ui.button("Upload").clicked() {
+                                        upload_item = Some(item.path.clone());
+                                        ui.close();
+                                    }
+                                    if ui.button("Rename").clicked() {
+                                        rename_item = Some((item.path.clone(), item.name.clone()));
+                                        ui.close();
+                                    }
+                                    if ui.button("Delete").clicked() {
+                                        delete_item = Some(item.path.clone());
+                                        ui.close();
+                                    }
+                                    if ui.button("Info").clicked() {
+                                        local_info_item = Some(format!(
                                 "path: {}\nsize: {}\nmodified: {}\npermissions: {}\nsymlink: {}",
                                 item.path,
                                 format_bytes(item.size),
@@ -2933,39 +3130,20 @@ impl DockBridgeApp {
                                     .unwrap_or_else(|| "-".to_string()),
                                 item.is_symlink
                             ));
-                                    ui.close();
-                                }
-                            });
-                        }
-                    });
-            });
+                                        ui.close();
+                                    }
+                                });
+                            }
+                        });
+                });
             self.local_pane_rect = Some(local_drop_response.response.rect);
 
-            if let Some(payload) = dropped_remote_payload {
-                let active_id = self.active_session().map(|session| session.ui_id);
-                if active_id == Some(payload.session_id) {
-                    let rust_id = self.active_session().and_then(|session| session.rust_id);
-                    let Some(rust_id) = rust_id else {
-                        return;
-                    };
-                    let local_dir = self.local.current_path.clone();
-                    for remote_path in payload.paths.iter() {
-                        let name = Self::remote_basename(remote_path);
-                        self.request_transfer(PendingOverwrite {
-                            session_id: rust_id,
-                            direction: TransferDirectionItem::Download,
-                            source_path: remote_path.to_string(),
-                            destination_directory: local_dir.clone(),
-                            destination_label: Path::new(&local_dir)
-                                .join(name)
-                                .display()
-                                .to_string(),
-                        });
-                    }
-                } else {
-                    self.action_error =
-                        Some("ドラッグ元のセッションがアクティブではありません".to_string());
-                }
+            for (target_directory, payload) in local_row_drops {
+                self.handle_local_drop_payload(&payload, &target_directory);
+            }
+            if let Some(payload) = dropped_payload {
+                let target_directory = self.local.current_path.clone();
+                self.handle_local_drop_payload(&payload, &target_directory);
             }
 
             if let Some(path) = navigate_to {
@@ -3019,6 +3197,7 @@ impl DockBridgeApp {
     }
 
     fn draw_remote_pane(&mut self, ui: &mut Ui) {
+        self.remote_directory_drop_targets.clear();
         let pane_response = ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 ui.heading("Remote");
@@ -3125,7 +3304,8 @@ impl DockBridgeApp {
             let mut delete_item = None;
             let mut chmod_item = None;
             let mut info_item = None;
-            let (remote_drop_response, dropped_local_payload): (_, Option<std::sync::Arc<LocalDragPayload>>) =
+            let mut remote_row_drops = Vec::new();
+            let (remote_drop_response, dropped_payload) =
                 ui.dnd_drop_zone(egui::Frame::default(), |ui| {
                     egui::ScrollArea::vertical()
                     .id_salt("remote-file-list")
@@ -3133,8 +3313,14 @@ impl DockBridgeApp {
                     .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 if let Some(parent) = Self::remote_parent(&remote_path) {
-                    if ui.selectable_label(false, "[..] 親ディレクトリ").double_clicked() {
-                        navigate_to = Some(parent);
+                    let response = ui.selectable_label(false, "[..] 親ディレクトリ");
+                    if response.double_clicked() {
+                        navigate_to = Some(parent.clone());
+                    }
+                    self.remote_directory_drop_targets
+                        .push((response.rect, parent.clone()));
+                    if let Some(payload) = release_file_drop_payload(&response) {
+                        remote_row_drops.push((parent, payload));
                     }
                 }
                 for item in entries.iter().filter(|item| {
@@ -3161,10 +3347,19 @@ impl DockBridgeApp {
                         vec![item.path.clone()]
                     };
                     if let Some(session_id) = session_id {
-                        response.dnd_set_drag_payload(RemoteDragPayload {
-                            session_id,
-                            paths: drag_paths,
-                        });
+                        response.dnd_set_drag_payload(FileDropPayload::Remote(
+                            RemoteDragPayload {
+                                session_id,
+                                paths: drag_paths,
+                            },
+                        ));
+                    }
+                    if item.is_directory {
+                        self.remote_directory_drop_targets
+                            .push((response.rect, item.path.clone()));
+                        if let Some(payload) = release_file_drop_payload(&response) {
+                            remote_row_drops.push((item.path.clone(), payload));
+                        }
                     }
                     if response.clicked() {
                         Self::clear_keyboard_focus(ui.ctx());
@@ -3232,25 +3427,15 @@ impl DockBridgeApp {
                 });
             self.remote_pane_rect = Some(remote_drop_response.response.rect);
 
-            if let Some(payload) = dropped_local_payload {
-                if let Some((session, rust_id)) = self
+            for (target_directory, payload) in remote_row_drops {
+                self.handle_remote_drop_payload(&payload, &target_directory);
+            }
+            if let Some(payload) = dropped_payload {
+                if let Some(target_directory) = self
                     .active_session()
-                    .and_then(|session| session.rust_id.map(|rust_id| (session, rust_id)))
+                    .map(|session| session.remote_path.clone())
                 {
-                    let remote_dir = session.remote_path.clone();
-                    for local_path in payload.paths.iter() {
-                        let name = Path::new(local_path)
-                            .file_name()
-                            .map(|name| name.to_string_lossy().to_string())
-                            .unwrap_or_else(|| "item".to_string());
-                        self.request_transfer(PendingOverwrite {
-                            session_id: rust_id,
-                            direction: TransferDirectionItem::Upload,
-                            source_path: local_path.clone(),
-                            destination_directory: remote_dir.clone(),
-                            destination_label: Self::join_remote(&remote_dir, &name),
-                        });
-                    }
+                    self.handle_remote_drop_payload(&payload, &target_directory);
                 }
             }
 
@@ -3510,11 +3695,11 @@ impl eframe::App for DockBridgeApp {
         self.process_events(ctx);
         self.update_focused_pane(ctx);
         self.handle_keyboard_shortcuts(ctx);
-        self.handle_dropped_files(ctx);
         self.draw_top_panel(ctx);
         self.draw_sidebar(ctx);
         self.draw_transfer_panel(ctx);
         self.draw_main_panel(ctx);
+        self.handle_dropped_files(ctx);
         self.draw_windows(ctx);
     }
 }
@@ -4558,7 +4743,68 @@ impl DockBridgeApp {
 
 #[cfg(test)]
 mod tests {
-    use super::main_text_input_focused;
+    use super::{main_text_input_focused, validate_local_move, DockBridgeApp, MoveValidation};
+
+    #[test]
+    fn local_move_validation_rejects_self_and_descendant_targets() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let source_dir = temp.path().join("source");
+        let nested = source_dir.join("nested");
+        let sibling = temp.path().join("sibling");
+        std::fs::create_dir_all(&nested).expect("nested");
+        std::fs::create_dir_all(&sibling).expect("sibling");
+        let file = temp.path().join("file.txt");
+        std::fs::write(&file, "fixture").expect("file");
+
+        assert_eq!(
+            validate_local_move(
+                file.to_str().expect("utf8"),
+                sibling.to_str().expect("utf8")
+            ),
+            MoveValidation::Valid
+        );
+        assert_eq!(
+            validate_local_move(
+                file.to_str().expect("utf8"),
+                temp.path().to_str().expect("utf8")
+            ),
+            MoveValidation::NoOp
+        );
+        assert_eq!(
+            validate_local_move(
+                source_dir.to_str().expect("utf8"),
+                nested.to_str().expect("utf8")
+            ),
+            MoveValidation::Invalid
+        );
+        assert_eq!(
+            validate_local_move(
+                source_dir.to_str().expect("utf8"),
+                source_dir.to_str().expect("utf8")
+            ),
+            MoveValidation::Invalid
+        );
+    }
+
+    #[test]
+    fn remote_move_validation_rejects_self_and_descendant_targets() {
+        assert_eq!(
+            DockBridgeApp::validate_remote_move("/upload/file.txt", "/archive"),
+            MoveValidation::Valid
+        );
+        assert_eq!(
+            DockBridgeApp::validate_remote_move("/upload/file.txt", "/upload"),
+            MoveValidation::NoOp
+        );
+        assert_eq!(
+            DockBridgeApp::validate_remote_move("/upload", "/upload/nested"),
+            MoveValidation::Invalid
+        );
+        assert_eq!(
+            DockBridgeApp::validate_remote_move("/upload", "/upload"),
+            MoveValidation::Invalid
+        );
+    }
 
     #[test]
     fn main_text_input_focused_ignores_non_text_widget_focus() {
