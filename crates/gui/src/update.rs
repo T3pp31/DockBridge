@@ -224,8 +224,7 @@ async fn download_verified_update(info: UpdateInfo) -> Result<String, String> {
         .ok_or_else(|| "download directoryを決定できません".to_string())?;
     let destination = download_dir.join(&asset_name);
     if destination.exists() || std::fs::symlink_metadata(&destination).is_ok() {
-        let existing = std::fs::read(&destination).map_err(|error| error.to_string())?;
-        let actual = hex::encode(Sha256::digest(&existing));
+        let actual = crate::platform::sha256_file(&destination)?;
         if actual == expected_checksum {
             return Ok(destination.display().to_string());
         }
@@ -291,5 +290,44 @@ mod tests {
             Some("a".repeat(64))
         );
         assert_eq!(checksum_from_text("bad"), None);
+    }
+
+    #[test]
+    fn release_and_download_url_validation() {
+        assert!(
+            validate_release_url("https://github.com/T3pp31/DockBridge/releases/tag/v1.3.0")
+                .is_some()
+        );
+        assert!(
+            validate_release_url("http://github.com/T3pp31/DockBridge/releases/tag/v1.3.0")
+                .is_none()
+        );
+        assert!(validate_release_url(
+            "https://github.com.evil.example/T3pp31/DockBridge/releases/tag/v1.3.0"
+        )
+        .is_none());
+        assert!(validate_download_url(
+            "https://github.com/T3pp31/DockBridge/releases/download/v1.3.0/a.zip"
+        )
+        .is_some());
+        assert!(validate_download_url("https://objects.githubusercontent.com/asset").is_some());
+        assert!(validate_download_url("http://github.com/a.zip").is_none());
+        assert!(validate_download_url("https://evil.example/a.zip").is_none());
+    }
+
+    #[test]
+    fn expected_asset_name_matches_platform_archive() {
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            expected_asset_name("1.3.0"),
+            "DockBridge-1.3.0-egui-macOS.zip"
+        );
+        #[cfg(target_os = "windows")]
+        assert_eq!(expected_asset_name("1.3.0"), "DockBridge-1.3.0-Windows.zip");
+        #[cfg(all(unix, not(target_os = "macos")))]
+        assert_eq!(
+            expected_asset_name("1.3.0"),
+            "DockBridge-1.3.0-Linux.tar.gz"
+        );
     }
 }

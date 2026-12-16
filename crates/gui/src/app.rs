@@ -168,12 +168,12 @@ fn sort_local_entries(entries: &mut [LocalFileItem], sort: FileSortState) {
     entries.sort_by(|left, right| {
         right.is_directory.cmp(&left.is_directory).then_with(|| {
             let ordering = match sort.column {
-                FileSortColumn::Name => left.name.to_lowercase().cmp(&right.name.to_lowercase()),
+                FileSortColumn::Name => platform::compare_case_insensitive(&left.name, &right.name),
                 FileSortColumn::Size => left.size.cmp(&right.size),
                 FileSortColumn::Modified => left.modified_at_secs.cmp(&right.modified_at_secs),
             };
             sort_direction(sort.ascending, ordering)
-                .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+                .then_with(|| platform::compare_case_insensitive(&left.name, &right.name))
         })
     });
 }
@@ -182,12 +182,12 @@ fn sort_remote_entries(entries: &mut [RemoteFileItem], sort: FileSortState) {
     entries.sort_by(|left, right| {
         right.is_directory.cmp(&left.is_directory).then_with(|| {
             let ordering = match sort.column {
-                FileSortColumn::Name => left.name.to_lowercase().cmp(&right.name.to_lowercase()),
+                FileSortColumn::Name => platform::compare_case_insensitive(&left.name, &right.name),
                 FileSortColumn::Size => left.size.cmp(&right.size),
                 FileSortColumn::Modified => left.modified_at_secs.cmp(&right.modified_at_secs),
             };
             sort_direction(sort.ascending, ordering)
-                .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+                .then_with(|| platform::compare_case_insensitive(&left.name, &right.name))
         })
     });
 }
@@ -1879,7 +1879,7 @@ impl DockBridgeApp {
                         Ok(mut entries) => {
                             entries.sort_by(|left, right| {
                                 right.is_directory.cmp(&left.is_directory).then_with(|| {
-                                    left.name.to_lowercase().cmp(&right.name.to_lowercase())
+                                    platform::compare_case_insensitive(&left.name, &right.name)
                                 })
                             });
                             session.remote_path = path;

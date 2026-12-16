@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::Sender;
@@ -9,6 +10,12 @@ use notify::{EventKind, RecursiveMode, Watcher as _};
 use sha2::{Digest, Sha256};
 
 use crate::backend::{LocalFileItem, LocalOperation, RemoteEditWatchEvent, UiEvent};
+
+pub(crate) fn compare_case_insensitive(left: &str, right: &str) -> std::cmp::Ordering {
+    left.chars()
+        .flat_map(char::to_lowercase)
+        .cmp(right.chars().flat_map(char::to_lowercase))
+}
 
 #[cfg(target_os = "macos")]
 mod macos_url_handler {
@@ -186,7 +193,11 @@ pub fn list_local_directory(path: &Path) -> std::io::Result<Vec<LocalFileItem>> 
     for entry in fs::read_dir(path)? {
         let entry = entry?;
         let symlink_metadata = fs::symlink_metadata(entry.path())?;
-        let metadata = fs::metadata(entry.path()).unwrap_or_else(|_| symlink_metadata.clone());
+        let metadata = if symlink_metadata.file_type().is_symlink() {
+            fs::metadata(entry.path()).unwrap_or_else(|_| symlink_metadata.clone())
+        } else {
+            symlink_metadata.clone()
+        };
         let modified = metadata
             .modified()
             .ok()
@@ -223,7 +234,7 @@ pub fn list_local_directory(path: &Path) -> std::io::Result<Vec<LocalFileItem>> 
         right
             .is_directory
             .cmp(&left.is_directory)
-            .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+            .then_with(|| compare_case_insensitive(&left.name, &right.name))
     });
     Ok(items)
 }
@@ -727,8 +738,20 @@ pub fn notify_transfer_finished(count: usize, failed: usize, play_sound: bool) {
 }
 
 pub fn sha256_file(path: &Path) -> Result<String, String> {
-    let bytes = fs::read(path).map_err(|error| error.to_string())?;
-    Ok(hex::encode(Sha256::digest(bytes)))
+    let file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut reader = std::io::BufReader::new(file);
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = reader
+            .read(&mut buffer)
+            .map_err(|error| error.to_string())?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hex::encode(hasher.finalize()))
 }
 
 pub struct RemoteEditWatcher {
