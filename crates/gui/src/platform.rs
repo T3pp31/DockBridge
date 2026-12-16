@@ -509,12 +509,16 @@ mod tests {
 
         let temp = tempfile::tempdir().expect("tempdir");
         fs::write(temp.path().join("visible"), b"").expect("utf8 file");
-        fs::write(
+        let nonutf8_result = fs::write(
             temp.path()
                 .join(std::ffi::OsStr::from_bytes(b"invalid-\xff")),
             b"",
-        )
-        .expect("nonutf8 file");
+        );
+        #[cfg(target_os = "macos")]
+        if nonutf8_result.is_err() {
+            return;
+        }
+        nonutf8_result.expect("nonutf8 file");
         let entries = list_local_directory(temp.path()).expect("list");
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "visible");
