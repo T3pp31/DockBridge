@@ -1551,7 +1551,7 @@ impl DockBridgeApp {
                         && task.local_path == edit.local_path.display().to_string()
                         && edit
                             .upload_min_task_id
-                            .map_or(true, |minimum| task.id >= minimum)
+                            .is_none_or(|minimum| task.id >= minimum)
                         && matches!(
                             task.status,
                             TransferStatusItem::Completed
