@@ -29,7 +29,15 @@ class PackageMacOSReleaseTests(unittest.TestCase):
         self.dist = self.root / "dist"
         self.app = self.root / "DockBridge.app"
         (self.app / "Contents" / "MacOS").mkdir(parents=True)
-        (self.app / "Contents" / "MacOS" / "DockBridge").write_text("test binary")
+        with (self.app / "Contents" / "Info.plist").open("wb") as plist:
+            plistlib.dump({
+                "CFBundleExecutable": "DockBridge",
+                "CFBundleIdentifier": "com.dockbridge.packaging-test",
+                "CFBundlePackageType": "APPL",
+            }, plist)
+        executable = self.app / "Contents" / "MacOS" / "DockBridge"
+        shutil.copyfile("/bin/sh", executable)
+        executable.chmod(0o755)
 
     def write_config(self, require_signed="false", require_notarized="false"):
         text = RELEASE_CONFIG.read_text(encoding="utf-8")
@@ -176,6 +184,45 @@ chmod +x "${app}/Contents/MacOS/DockBridge"
         platform.system() == "Darwin" and shutil.which("hdiutil") and shutil.which("ditto"),
         "requires macOS packaging tools",
     )
+    def test_full_packaging_restores_source_info_plist(self):
+        bin_dir = self.prepare_app_only_build_stubs()
+        info_plist = self.root / "apps" / "macos" / "DockBridge" / "Resources" / "Info.plist"
+        original_info_plist = info_plist.read_bytes()
+
+        result = self.run_packaging(
+            PREBUILT_APP_PATH="",
+            PATH=f"{bin_dir}:{os.environ.get('PATH', '')}",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(info_plist.read_bytes(), original_info_plist)
+
+    @unittest.skipUnless(platform.system() == "Darwin", "requires macOS codesign")
+    def test_packaging_preserves_existing_valid_signature(self):
+        presign = subprocess.run(
+            ["codesign", "--force", "--sign", "-", str(self.app)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(presign.returncode, 0, presign.stdout + presign.stderr)
+
+        result = self.run_packaging()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Preserving existing valid code signature", result.stdout)
+
+    @unittest.skipUnless(platform.system() == "Darwin", "requires macOS codesign")
+    def test_packaging_stops_without_dmg_when_bundle_cannot_be_signed(self):
+        (self.app / "Contents" / "Info.plist").write_bytes(b"not a plist")
+
+        result = self.run_packaging()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.dist.exists())
+
+    @unittest.skipUnless(
+        platform.system() == "Darwin" and shutil.which("hdiutil") and shutil.which("ditto"),
+        "requires macOS packaging tools",
+    )
     def test_unsigned_packaging_creates_dmg_and_verifiable_checksum(self):
         result = self.run_packaging()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -210,7 +257,26 @@ chmod +x "${app}/Contents/MacOS/DockBridge"
         )
         self.assertEqual(attach.returncode, 0, attach.stdout + attach.stderr)
         try:
-            self.assertTrue((mount / "DockBridge.app" / "Contents" / "MacOS" / "DockBridge").is_file())
+            packaged_app = mount / "DockBridge.app"
+            self.assertTrue((packaged_app / "Contents" / "MacOS" / "DockBridge").is_file())
+            signature = subprocess.run(
+                ["codesign", "--verify", "--deep", "--strict", str(packaged_app)],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(signature.returncode, 0, signature.stdout + signature.stderr)
+            details = subprocess.run(
+                ["codesign", "-d", "--verbose=4", str(packaged_app)],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(details.returncode, 0, details.stdout + details.stderr)
+            detail_output = details.stdout + details.stderr
+            self.assertIn("Signature=adhoc", detail_output)
+            self.assertNotIn("Authority=", detail_output)
+            self.assertNotIn("Timestamp=", detail_output)
         finally:
             detach = subprocess.run(
                 ["hdiutil", "detach", str(mount)],
