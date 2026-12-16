@@ -33,7 +33,7 @@ Profile settings are encrypted before being written to disk. The encryption mast
 - Password and private-key authentication, including encrypted-key passphrases
 - Host-key confirmation and known-hosts management
 - Multiple simultaneous SFTP sessions
-- Local and remote two-pane browsing with sortable name/size/modified columns, keyboard-open and Ctrl/Shift multi-selection, hidden-file filtering, and bookmarks
+- Local and remote two-pane browsing with sortable name/size/modified columns, keyboard-open and Ctrl/Shift multi-selection, hidden-file filtering, bookmarks, and macOS Quick Look
 - Upload and download buttons, recursive transfers, internal pane-to-pane drag-and-drop with target feedback, and drops from the operating-system file manager
 - Transfer queue progress, cancellation, retry, overwrite policy, and completion notification
 - Remote file operations: rename, delete, create folder, permissions, and file information

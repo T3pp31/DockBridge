@@ -664,6 +664,11 @@ pub fn open_path(path: &Path) -> Result<(), String> {
     open::that(path).map_err(|error| error.to_string())
 }
 
+#[cfg(target_os = "macos")]
+pub fn quick_look_path(path: &Path) -> Result<(), String> {
+    spawn_reaped(Command::new("qlmanage").arg("-p").arg(path))
+}
+
 pub fn reveal_path(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {

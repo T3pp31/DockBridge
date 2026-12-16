@@ -3328,6 +3328,8 @@ impl DockBridgeApp {
             let show_hidden = self.settings.show_hidden_files;
             let mut navigate_to = None;
             let mut open_item = None;
+            #[cfg(target_os = "macos")]
+            let mut quick_look_item = None;
             let mut reveal_item = None;
             let mut rename_item = None;
             let mut delete_item = None;
@@ -3433,6 +3435,11 @@ impl DockBridgeApp {
                                         open_item = Some(item.path.clone());
                                         ui.close();
                                     }
+                                    #[cfg(target_os = "macos")]
+                                    if !item.is_directory && ui.button("Quick Look").clicked() {
+                                        quick_look_item = Some(item.path.clone());
+                                        ui.close();
+                                    }
                                     if ui.button("ファイルマネージャーで表示").clicked()
                                     {
                                         reveal_item = Some(item.path.clone());
@@ -3499,6 +3506,12 @@ impl DockBridgeApp {
             }
             if let Some(path) = open_item {
                 if let Err(error) = platform::open_path(Path::new(&path)) {
+                    self.action_error = Some(error);
+                }
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(path) = quick_look_item {
+                if let Err(error) = platform::quick_look_path(Path::new(&path)) {
                     self.action_error = Some(error);
                 }
             }
