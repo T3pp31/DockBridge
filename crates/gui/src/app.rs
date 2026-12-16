@@ -552,21 +552,24 @@ impl DockBridgeApp {
     }
 
     fn session_origin_label(&self, rust_id: u64) -> String {
-        let Some(session) = self
+        let Some((index, session)) = self
             .sessions
             .iter()
-            .find(|session| session.rust_id == Some(rust_id))
+            .enumerate()
+            .find(|(_, session)| session.rust_id == Some(rust_id))
         else {
             return format!("session #{rust_id}");
         };
-        if let Some(endpoint) = &session.endpoint {
-            return format!("{}@{}:{}", endpoint.username, endpoint.host, endpoint.port);
-        }
-        self.profiles
-            .iter()
-            .find(|profile| profile.id == session.profile_id)
-            .map(ConnectionProfileData::endpoint_label)
-            .unwrap_or_else(|| format!("session #{rust_id}"))
+        let endpoint = if let Some(endpoint) = &session.endpoint {
+            format!("{}@{}:{}", endpoint.username, endpoint.host, endpoint.port)
+        } else {
+            self.profiles
+                .iter()
+                .find(|profile| profile.id == session.profile_id)
+                .map(ConnectionProfileData::endpoint_label)
+                .unwrap_or_else(|| format!("session #{rust_id}"))
+        };
+        format!("#{} {endpoint}", index + 1)
     }
 
     fn connected_session_for_endpoint(
@@ -1987,6 +1990,21 @@ fn error_recovery_label(error: &str) -> Option<&'static str> {
     }
 }
 
+fn main_text_input_focused(ctx: &egui::Context) -> bool {
+    const TEXT_INPUT_IDS: &[&str] = &[
+        "local-path-edit",
+        "local-filter-edit",
+        "remote-path-edit",
+        "remote-filter-edit",
+    ];
+    ctx.memory(|memory| memory.focused())
+        .is_some_and(|focused| {
+            TEXT_INPUT_IDS
+                .iter()
+                .any(|id| focused == egui::Id::new(*id))
+        })
+}
+
 impl DockBridgeApp {
     fn clear_keyboard_focus(ctx: &egui::Context) {
         if let Some(id) = ctx.memory(|memory| memory.focused()) {
@@ -2170,7 +2188,7 @@ impl DockBridgeApp {
             || self.remote_delete_target.is_some()
             || !self.external_sftp_requests.is_empty()
             || self.update_message.is_some();
-        if dialog_open || ctx.wants_keyboard_input() {
+        if dialog_open || main_text_input_focused(ctx) {
             return;
         }
         let (
@@ -2683,11 +2701,14 @@ impl DockBridgeApp {
                     .collect();
                 let mut activate_session = None;
                 let mut disconnect_session = None;
+                let delete_confirmation_open =
+                    self.local_delete_target.is_some() || self.remote_delete_target.is_some();
                 for (ui_id, label, can_disconnect) in session_rows {
                     ui.horizontal(|ui| {
-                        if ui
-                            .selectable_label(self.active_session_ui_id == Some(ui_id), label)
-                            .clicked()
+                        if !delete_confirmation_open
+                            && ui
+                                .selectable_label(self.active_session_ui_id == Some(ui_id), label)
+                                .clicked()
                         {
                             activate_session = Some(ui_id);
                         }
@@ -2768,7 +2789,8 @@ impl DockBridgeApp {
             {
                 let response = ui.add_sized(
                     [ui.available_width(), 22.0],
-                    TextEdit::singleline(&mut self.local.path_edit),
+                    TextEdit::singleline(&mut self.local.path_edit)
+                        .id(egui::Id::new("local-path-edit")),
                 );
                 if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
                     navigate_path = Some(self.local.path_edit.clone());
@@ -2782,7 +2804,11 @@ impl DockBridgeApp {
             }
             ui.horizontal(|ui| {
                 ui.label("Filter");
-                ui.add(TextEdit::singleline(&mut self.local.filter).desired_width(180.0));
+                ui.add(
+                    TextEdit::singleline(&mut self.local.filter)
+                        .id(egui::Id::new("local-filter-edit"))
+                        .desired_width(180.0),
+                );
                 ui.checkbox(&mut self.settings.show_hidden_files, "hidden files");
             });
             self.draw_bookmark_menu(ui, BookmarkPane::Local);
@@ -3053,7 +3079,8 @@ impl DockBridgeApp {
             if let Some(session) = self.active_session_mut() {
                 let response = ui.add_sized(
                     [ui.available_width(), 22.0],
-                    TextEdit::singleline(&mut session.remote_path_edit),
+                    TextEdit::singleline(&mut session.remote_path_edit)
+                        .id(egui::Id::new("remote-path-edit")),
                 );
                 if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
                     navigate_path = Some(session.remote_path_edit.clone());
@@ -3068,7 +3095,11 @@ impl DockBridgeApp {
             ui.horizontal(|ui| {
                 ui.label("Filter");
                 if let Some(session) = self.active_session_mut() {
-                    ui.add(TextEdit::singleline(&mut session.remote_filter).desired_width(180.0));
+                    ui.add(
+                        TextEdit::singleline(&mut session.remote_filter)
+                            .id(egui::Id::new("remote-filter-edit"))
+                            .desired_width(180.0),
+                    );
                     ui.checkbox(&mut session.show_hidden, "hidden files");
                 }
             });
@@ -4522,5 +4553,22 @@ impl DockBridgeApp {
                 self.update_message = None;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::main_text_input_focused;
+
+    #[test]
+    fn main_text_input_focused_ignores_non_text_widget_focus() {
+        let ctx = egui::Context::default();
+        assert!(!main_text_input_focused(&ctx));
+
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("file-row-button")));
+        assert!(!main_text_input_focused(&ctx));
+
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("local-path-edit")));
+        assert!(main_text_input_focused(&ctx));
     }
 }

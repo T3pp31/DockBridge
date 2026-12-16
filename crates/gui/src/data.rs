@@ -13,7 +13,10 @@ use thiserror::Error;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+#[cfg(target_os = "macos")]
 pub const SERVICE_NAME: &str = "com.dockbridge.egui";
+#[cfg(not(target_os = "macos"))]
+pub const SERVICE_NAME: &str = "com.dockbridge";
 const PROFILE_MASTER_KEY_ACCOUNT: &str = "encryption-key.profiles.master-key";
 const PROFILE_STORE_VERSION: u32 = 1;
 const AES_NONCE_BYTES: usize = 12;
