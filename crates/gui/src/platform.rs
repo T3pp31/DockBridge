@@ -132,7 +132,11 @@ pub fn list_local_directory(path: &Path) -> std::io::Result<Vec<LocalFileItem>> 
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn move_local_to_trash(path: &Path) -> std::io::Result<()> {
-    let output = Command::new("gio").arg("trash").arg(path).output()?;
+    let output = Command::new("gio")
+        .arg("trash")
+        .arg("--")
+        .arg(path)
+        .output()?;
     if output.status.success() {
         return Ok(());
     }
