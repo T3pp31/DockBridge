@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Developer ID署名なしのrelease DMGでもapp bundleへad-hoc署名を付与し、`codesign --verify --deep --strict`でbundle integrityを検証できるよう修正 (#1642)。
 - sandbox付きbuildでダウンロード先がユーザー選択済みフォルダのsecurity scope内にない場合、初回転送前にフォルダ選択を求めるよう修正。選択済みフォルダではmacOS sandboxのuser-selected権限でquarantineを付けずに書き込み、アプリコンテナへdamaged判定されるファイルを残さないようにした (#1637)。
 - sandbox付きbuildでの外部編集用一時ファイルを、ユーザー選択済みフォルダ内の非表示 `.DockBridge-open` へ保存するよう修正。アプリコンテナでhard quarantineが付くことを避け、外部エディタがdamaged判定で開けない問題を防止。一時ルートがsymbolic linkの場合は利用せず、外部編集用security scopeもセッション終了時に解放するようにした (#1639)。
 

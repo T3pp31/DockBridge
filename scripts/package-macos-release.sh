@@ -36,6 +36,19 @@ PACKAGE_APP_ONLY="${PACKAGE_APP_ONLY:-false}"
 PREBUILT_APP_PATH="${PREBUILT_APP_PATH:-}"
 APP_ARCHIVE_PATH="${APP_ARCHIVE_PATH:-}"
 
+INFO_PLIST_BACKUP=""
+STAGING_DIR=""
+cleanup_on_exit() {
+  if [[ -n "$INFO_PLIST_BACKUP" ]]; then
+    cp "$INFO_PLIST_BACKUP" "$INFO_PLIST"
+    rm -f "$INFO_PLIST_BACKUP"
+  fi
+  if [[ -n "$STAGING_DIR" ]]; then
+    rm -rf "$STAGING_DIR"
+  fi
+}
+trap cleanup_on_exit EXIT
+
 require_signed_updates="$(read_release_value --bool require_signed_updates)"
 require_notarized_updates="$(read_release_value --bool require_notarized_updates)"
 
@@ -73,13 +86,9 @@ else
 
   # Restore the source Info.plist no matter how the packaging exits so the
   # working tree is never left with release version stamps (issue #677).
-  INFO_PLIST_BACKUP="$(mktemp)"
-  cp "$INFO_PLIST" "$INFO_PLIST_BACKUP"
-  restore_info_plist() {
-    cp "$INFO_PLIST_BACKUP" "$INFO_PLIST"
-    rm -f "$INFO_PLIST_BACKUP"
-  }
-  trap restore_info_plist EXIT
+  info_plist_backup="$(mktemp)"
+  cp "$INFO_PLIST" "$info_plist_backup"
+  INFO_PLIST_BACKUP="$info_plist_backup"
 
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "$INFO_PLIST"
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NUMBER}" "$INFO_PLIST"
@@ -144,6 +153,14 @@ fi
 if [[ "$SIGN_AND_NOTARIZE" == "true" ]]; then
   echo "Signing and notarizing release app bundle..."
   "${ROOT}/scripts/sign-and-notarize-macos.sh" "$APP_PATH"
+else
+  if codesign --verify --strict "$APP_PATH" >/dev/null 2>&1; then
+    echo "Preserving existing valid code signature..."
+  else
+    echo "Applying ad-hoc signature for bundle integrity verification..."
+    codesign --force --sign - "$APP_PATH"
+  fi
+  codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 fi
 
 mkdir -p "$DIST_DIR"
@@ -157,7 +174,6 @@ cleanup_on_error() {
   rm -f "$DMG_PATH" "$SHA256_PATH"
 }
 trap cleanup_on_error ERR
-trap 'rm -rf "$STAGING_DIR"' EXIT
 
 echo "Preparing DMG staging directory..."
 # --norsrc --noextattr keep developer-machine xattrs (quarantine, provenance)
