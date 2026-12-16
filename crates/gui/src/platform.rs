@@ -35,6 +35,20 @@ fn xdg_applications_dirs() -> Vec<PathBuf> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
+fn desktop_file_is_text_editor(path: &Path) -> bool {
+    let Ok(contents) = fs::read_to_string(path) else {
+        return false;
+    };
+    contents.lines().any(|line| {
+        line.strip_prefix("Categories=").is_some_and(|categories| {
+            categories
+                .split(';')
+                .any(|category| category == "TextEditor")
+        })
+    })
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 fn default_text_editor_desktop_file() -> Option<PathBuf> {
     let output = Command::new("xdg-mime")
         .args(["query", "default", "text/plain"])
@@ -281,7 +295,9 @@ pub fn open_remote_edit_path(path: &Path) -> Result<(), String> {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        if let Some(desktop_file) = default_text_editor_desktop_file() {
+        if let Some(desktop_file) = default_text_editor_desktop_file()
+            .filter(|desktop_file| desktop_file_is_text_editor(desktop_file))
+        {
             if Command::new("gio")
                 .arg("launch")
                 .arg(&desktop_file)
