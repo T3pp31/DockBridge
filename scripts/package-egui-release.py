@@ -26,6 +26,7 @@ def package_linux(binary: Path, asset: Path) -> None:
 
 def zip_add_file(archive: zipfile.ZipFile, source: Path, arcname: str) -> None:
     info = zipfile.ZipInfo.from_file(source, arcname)
+    info.compress_type = zipfile.ZIP_DEFLATED
     with source.open("rb") as file, archive.open(info, "w") as zipped:
         shutil.copyfileobj(file, zipped, length=1024 * 1024)
 

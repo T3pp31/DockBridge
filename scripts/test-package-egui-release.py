@@ -73,6 +73,10 @@ class PackageEguiReleaseTests(unittest.TestCase):
         self.assert_checksum(asset)
         with zipfile.ZipFile(asset) as archive:
             self.assertEqual(archive.namelist(), ["dockbridge-gui.exe"])
+            self.assertEqual(
+                archive.getinfo("dockbridge-gui.exe").compress_type,
+                zipfile.ZIP_DEFLATED,
+            )
             self.assertEqual(archive.read("dockbridge-gui.exe"), b"fixture executable\n")
 
     def test_macos_zip_contains_bundle_executable_info_plist_and_sftp_scheme(self):
@@ -86,6 +90,7 @@ class PackageEguiReleaseTests(unittest.TestCase):
         with zipfile.ZipFile(asset) as archive:
             self.assertEqual(archive.namelist(), [executable_name, plist_name])
             info = archive.getinfo(executable_name)
+            self.assertEqual(info.compress_type, zipfile.ZIP_DEFLATED)
             self.assertTrue((info.external_attr >> 16) & stat.S_IXUSR)
             plist = plistlib.loads(archive.read(plist_name))
         self.assertEqual(plist["CFBundleExecutable"], "dockbridge-gui")
