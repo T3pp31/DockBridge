@@ -26,13 +26,53 @@ pub(super) fn marked_entry_key(
     }
 }
 
+fn append_pattern_key_component(output: &mut String, positive: bool, pattern: &str) {
+    output.push(if positive { '+' } else { '-' });
+    output.push_str(&pattern.len().to_string());
+    output.push(':');
+    output.push_str(pattern);
+    output.push(';');
+}
+
+fn canonical_pattern_scope(patterns: &[String]) -> String {
+    let mut positive = Vec::new();
+    let mut negative = Vec::new();
+    for raw in patterns {
+        if let Some(pattern) = raw.strip_prefix('!') {
+            negative.push(pattern);
+        } else {
+            positive.push(raw.as_str());
+        }
+    }
+    positive.sort_unstable();
+    positive.dedup();
+    negative.sort_unstable();
+    negative.dedup();
+
+    let mut scope = String::new();
+    for pattern in positive {
+        append_pattern_key_component(&mut scope, true, pattern);
+    }
+    for pattern in negative {
+        append_pattern_key_component(&mut scope, false, pattern);
+    }
+    scope
+}
+
 pub(super) fn storage_key(entry: &KnownHostEntry) -> String {
-    marked_entry_key(
+    let mut key = marked_entry_key(
         &entry.host,
         entry.port,
         entry.marker,
         &entry.fingerprint_sha256,
-    )
+    );
+    if entry.marker.is_some() {
+        if let Some(patterns) = &entry.openssh_host_patterns {
+            key.push_str("#scope:");
+            key.push_str(&canonical_pattern_scope(patterns));
+        }
+    }
+    key
 }
 
 pub(super) fn load_store_contents(

@@ -31,12 +31,13 @@ pub(super) fn openssh_host_pattern(host: &str, port: u16) -> String {
 pub(super) fn openssh_host_patterns(
     patterns: &HostPatterns,
     allow_wildcards: bool,
-) -> (Vec<(String, u16)>, Vec<HostAlias>) {
+) -> (Vec<(String, u16)>, Vec<HostAlias>, Vec<String>) {
     match patterns {
-        HostPatterns::HashedName { .. } => (Vec::new(), Vec::new()),
+        HostPatterns::HashedName { .. } => (Vec::new(), Vec::new(), Vec::new()),
         HostPatterns::Patterns(items) => {
             let mut positive = Vec::new();
             let mut excluded = Vec::new();
+            let mut valid_patterns = Vec::new();
             for pattern in items {
                 let Some(parsed) = parse_openssh_host_pattern(pattern) else {
                     continue;
@@ -48,6 +49,7 @@ pub(super) fn openssh_host_patterns(
                     );
                     continue;
                 }
+                valid_patterns.push(pattern.to_string());
                 if parsed.negated {
                     excluded.push(HostAlias {
                         host: parsed.host,
@@ -57,7 +59,7 @@ pub(super) fn openssh_host_patterns(
                     positive.push((parsed.host, parsed.port));
                 }
             }
-            (positive, excluded)
+            (positive, excluded, valid_patterns)
         }
     }
 }

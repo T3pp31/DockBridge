@@ -1,4 +1,4 @@
-use super::openssh::openssh_hostname_hash;
+use super::openssh::{openssh_host_pattern, openssh_hostname_hash, openssh_negated_host_pattern};
 use subtle::ConstantTimeEq;
 
 use super::{HashedHostEntry, HostAlias, HostKeyCheckResult, KnownHostEntry, KnownHostMarker};
@@ -51,6 +51,77 @@ pub(super) fn entry_matches_host(entry: &KnownHostEntry, host: &str, port: u16) 
             .aliases
             .iter()
             .any(|alias| alias.host.eq_ignore_ascii_case(host) && alias.port == port)
+}
+
+pub(super) fn openssh_host_pattern_matches(pattern: &str, host: &str) -> bool {
+    if !pattern.contains('*') && !pattern.contains('?') {
+        return pattern.eq_ignore_ascii_case(host);
+    }
+
+    let pattern = pattern.as_bytes();
+    let host = host.as_bytes();
+    let mut pattern_index = 0;
+    let mut host_index = 0;
+    let mut star_index = None;
+    let mut star_host_index = 0;
+
+    while host_index < host.len() {
+        if pattern_index < pattern.len()
+            && (pattern[pattern_index] == b'?'
+                || pattern[pattern_index].eq_ignore_ascii_case(&host[host_index]))
+        {
+            pattern_index += 1;
+            host_index += 1;
+        } else if pattern_index < pattern.len() && pattern[pattern_index] == b'*' {
+            star_index = Some(pattern_index);
+            star_host_index = host_index;
+            pattern_index += 1;
+        } else if let Some(star) = star_index {
+            pattern_index = star + 1;
+            star_host_index += 1;
+            host_index = star_host_index;
+        } else {
+            return false;
+        }
+    }
+
+    while pattern_index < pattern.len() && pattern[pattern_index] == b'*' {
+        pattern_index += 1;
+    }
+    pattern_index == pattern.len()
+}
+
+pub(super) fn revoked_entry_matches_host(entry: &KnownHostEntry, host: &str, port: u16) -> bool {
+    if let Some(patterns) = &entry.openssh_host_patterns {
+        let lookup = openssh_host_pattern(host, port);
+        let mut matched = false;
+        for raw_pattern in patterns {
+            let (negated, pattern) = raw_pattern
+                .strip_prefix('!')
+                .map_or((false, raw_pattern.as_str()), |pattern| (true, pattern));
+            if openssh_host_pattern_matches(pattern, &lookup) {
+                if negated {
+                    return false;
+                }
+                matched = true;
+            }
+        }
+        return matched;
+    }
+
+    if entry
+        .excluded_aliases
+        .iter()
+        .any(|alias| alias.port == port && openssh_host_pattern_matches(&alias.host, host))
+    {
+        return false;
+    }
+
+    entry.port == port && openssh_host_pattern_matches(&entry.host, host)
+        || entry
+            .aliases
+            .iter()
+            .any(|alias| alias.port == port && openssh_host_pattern_matches(&alias.host, host))
 }
 
 pub(super) fn entry_is_excluded_for_host(entry: &KnownHostEntry, host: &str, port: u16) -> bool {
@@ -115,7 +186,21 @@ pub(super) fn normalize_entry_case(mut entry: KnownHostEntry) -> KnownHostEntry 
     for alias in &mut entry.excluded_aliases {
         alias.host = alias.host.to_ascii_lowercase();
     }
+    if entry.marker.is_some() && entry.openssh_host_patterns.is_none() {
+        entry.openssh_host_patterns = Some(synthesize_openssh_host_patterns(&entry));
+    }
     entry
+}
+
+pub(super) fn synthesize_openssh_host_patterns(entry: &KnownHostEntry) -> Vec<String> {
+    let mut patterns = vec![openssh_host_pattern(&entry.host, entry.port)];
+    for alias in &entry.aliases {
+        patterns.push(openssh_host_pattern(&alias.host, alias.port));
+    }
+    for excluded in &entry.excluded_aliases {
+        patterns.push(openssh_negated_host_pattern(&excluded.host, excluded.port));
+    }
+    patterns
 }
 
 /// Returns `true` when the entry's marker means the key must NOT be trusted
