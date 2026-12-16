@@ -249,6 +249,7 @@ test_ids = [
   "testLocalFileTableCachePreservesFolderFirstOrderingAndSkipsUnrelatedChanges",
   "file_sort_preserves_folder_first_ordering",
   "shift_selection_uses_display_order_in_both_directions",
+  "visible_selection_excludes_hidden_or_stale_paths",
 ]
 
 [[feature]]
@@ -492,6 +493,8 @@ test_ids = [
   "testDownloadVerifyAndRevealRejectsChecksumMismatch",
   "testCheckForUpdateWiresRetryAfterDeltaSecondsToRateLimitError",
   "testCheckForUpdateWiresRetryAfterHttpDateToRateLimitError",
+  "release_and_download_url_validation",
+  "expected_asset_name_matches_platform_archive",
 ]
 
 [[feature]]
