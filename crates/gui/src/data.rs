@@ -94,10 +94,6 @@ fn atomic_write_secure(path: &Path, bytes: &[u8]) -> Result<(), DataError> {
         .map_err(|error| io_error(path, error))?;
     temp.flush().map_err(|error| io_error(path, error))?;
     let temp_path = temp.into_temp_path();
-    #[cfg(windows)]
-    if path.exists() {
-        fs::remove_file(path).map_err(|error| io_error(path, error))?;
-    }
     fs::rename(&temp_path, path).map_err(|error| io_error(path, error))?;
     set_owner_only(path)
 }
@@ -156,19 +152,28 @@ fn random_bytes<const N: usize>() -> Result<[u8; N], DataError> {
     Ok(bytes)
 }
 
+fn decode_master_key(encoded: &str) -> Result<Zeroizing<[u8; 32]>, DataError> {
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(encoded.as_bytes())
+        .map_err(|error| DataError::Encryption(format!("invalid master key encoding: {error}")))?;
+    let decoded = Zeroizing::new(decoded);
+    let bytes: [u8; 32] = decoded
+        .as_slice()
+        .try_into()
+        .map_err(|_| DataError::Encryption("master key must be 32 bytes".to_string()))?;
+    Ok(Zeroizing::new(bytes))
+}
+
+fn load_master_key() -> Result<Option<Zeroizing<[u8; 32]>>, DataError> {
+    load_secret(PROFILE_MASTER_KEY_ACCOUNT)?
+        .as_deref()
+        .map(|encoded| decode_master_key(encoded))
+        .transpose()
+}
+
 fn load_or_create_master_key() -> Result<Zeroizing<[u8; 32]>, DataError> {
-    if let Some(encoded) = load_secret(PROFILE_MASTER_KEY_ACCOUNT)? {
-        let decoded = base64::engine::general_purpose::STANDARD
-            .decode(encoded.as_bytes())
-            .map_err(|error| {
-                DataError::Encryption(format!("invalid master key encoding: {error}"))
-            })?;
-        let decoded = Zeroizing::new(decoded);
-        let bytes: [u8; 32] = decoded
-            .as_slice()
-            .try_into()
-            .map_err(|_| DataError::Encryption("master key must be 32 bytes".to_string()))?;
-        return Ok(Zeroizing::new(bytes));
+    if let Some(key) = load_master_key()? {
+        return Ok(key);
     }
     let key = random_bytes::<32>()?;
     save_secret(
@@ -223,7 +228,8 @@ fn decrypt_profiles(bytes: &[u8]) -> Result<Vec<ConnectionProfileData>, DataErro
     let ciphertext = base64::engine::general_purpose::STANDARD
         .decode(envelope.ciphertext_base64)
         .map_err(|error| DataError::InvalidData(format!("invalid ciphertext: {error}")))?;
-    let key = load_or_create_master_key()?;
+    let key = load_master_key()?
+        .ok_or_else(|| DataError::Encryption("profile master key is missing".to_string()))?;
     let cipher = Aes256Gcm::new_from_slice(&*key)
         .map_err(|error| DataError::Encryption(error.to_string()))?;
     let nonce: &Nonce<aes_gcm::aead::consts::U12> = nonce
