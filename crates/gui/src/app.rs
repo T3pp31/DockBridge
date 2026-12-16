@@ -3385,19 +3385,22 @@ impl DockBridgeApp {
                                     format_time(item.modified_at_secs)
                                 );
                                 let response = full_width_file_row(ui, selected, label);
-                                let drag_paths = if selected
-                                    && selected_local_paths.contains(&item.path)
-                                {
-                                    let mut paths =
-                                        selected_local_paths.iter().cloned().collect::<Vec<_>>();
-                                    paths.sort();
-                                    paths
-                                } else {
-                                    vec![item.path.clone()]
-                                };
-                                response.dnd_set_drag_payload(FileDropPayload::Local(
-                                    LocalDragPayload { paths: drag_paths },
-                                ));
+                                if response.drag_started() {
+                                    let drag_paths =
+                                        if selected && selected_local_paths.contains(&item.path) {
+                                            let mut paths = selected_local_paths
+                                                .iter()
+                                                .cloned()
+                                                .collect::<Vec<_>>();
+                                            paths.sort();
+                                            paths
+                                        } else {
+                                            vec![item.path.clone()]
+                                        };
+                                    response.dnd_set_drag_payload(FileDropPayload::Local(
+                                        LocalDragPayload { paths: drag_paths },
+                                    ));
+                                }
                                 if item.is_directory {
                                     if let Some(payload) = release_file_drop_payload(&response) {
                                         local_row_drops.push((item.path.clone(), payload));
@@ -3716,20 +3719,22 @@ impl DockBridgeApp {
                         format_time(item.modified_at_secs)
                     );
                     let response = full_width_file_row(ui, selected, label);
-                    let drag_paths = if selected && selected_paths.contains(&item.path) {
-                        let mut paths = selected_paths.iter().cloned().collect::<Vec<_>>();
-                        paths.sort();
-                        paths
-                    } else {
-                        vec![item.path.clone()]
-                    };
-                    if let Some(session_id) = session_id {
-                        response.dnd_set_drag_payload(FileDropPayload::Remote(
-                            RemoteDragPayload {
-                                session_id,
-                                paths: drag_paths,
-                            },
-                        ));
+                    if response.drag_started() {
+                        let drag_paths = if selected && selected_paths.contains(&item.path) {
+                            let mut paths = selected_paths.iter().cloned().collect::<Vec<_>>();
+                            paths.sort();
+                            paths
+                        } else {
+                            vec![item.path.clone()]
+                        };
+                        if let Some(session_id) = session_id {
+                            response.dnd_set_drag_payload(FileDropPayload::Remote(
+                                RemoteDragPayload {
+                                    session_id,
+                                    paths: drag_paths,
+                                },
+                            ));
+                        }
                     }
                     if item.is_directory {
                         if let Some(rect) = visible_drop_target_rect(ui, &response) {
