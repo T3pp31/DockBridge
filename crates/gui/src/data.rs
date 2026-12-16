@@ -252,7 +252,7 @@ pub struct TrustedEndpoint {
     pub username: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionProfileData {
     pub id: Uuid,
@@ -447,6 +447,37 @@ pub fn load_profiles() -> Result<Vec<ConnectionProfileData>, DataError> {
         return Ok(Vec::new());
     };
     decrypt_profiles(&bytes)
+}
+
+pub fn merge_profile_snapshots(
+    base: &[ConnectionProfileData],
+    current: &[ConnectionProfileData],
+    disk: &[ConnectionProfileData],
+) -> Vec<ConnectionProfileData> {
+    let mut merged = disk.to_vec();
+    for base_profile in base {
+        if !current.iter().any(|profile| profile.id == base_profile.id) {
+            merged.retain(|profile| profile.id != base_profile.id);
+        }
+    }
+    for current_profile in current {
+        let changed = base
+            .iter()
+            .find(|profile| profile.id == current_profile.id)
+            .is_none_or(|base_profile| base_profile != current_profile);
+        if !changed {
+            continue;
+        }
+        if let Some(existing) = merged
+            .iter_mut()
+            .find(|profile| profile.id == current_profile.id)
+        {
+            *existing = current_profile.clone();
+        } else {
+            merged.push(current_profile.clone());
+        }
+    }
+    merged
 }
 
 pub fn save_profiles(profiles: &[ConnectionProfileData]) -> Result<(), DataError> {
@@ -1043,5 +1074,21 @@ mod tests {
         assert_eq!((removed, preserved), (1, 1));
         assert!(!clean.exists());
         assert!(dirty.exists());
+    }
+
+    #[test]
+    fn profile_merge_preserves_external_additions_and_applies_deletions() {
+        let first = ConnectionProfileData::new("first".into(), "one.example".into(), "u".into());
+        let removed =
+            ConnectionProfileData::new("removed".into(), "two.example".into(), "u".into());
+        let external =
+            ConnectionProfileData::new("external".into(), "three.example".into(), "u".into());
+        let base = vec![first.clone(), removed.clone()];
+        let current = vec![first.clone()];
+        let disk = vec![first.clone(), removed, external.clone()];
+        let merged = merge_profile_snapshots(&base, &current, &disk);
+        assert_eq!(merged.len(), 2);
+        assert!(merged.iter().any(|profile| profile.id == first.id));
+        assert!(merged.iter().any(|profile| profile.id == external.id));
     }
 }

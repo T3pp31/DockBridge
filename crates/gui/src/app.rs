@@ -304,6 +304,7 @@ pub struct DockBridgeApp {
     settings: GuiSettings,
     settings_draft: Option<GuiSettings>,
     profiles: Vec<ConnectionProfileData>,
+    profiles_disk_snapshot: Option<Vec<ConnectionProfileData>>,
     selected_profile_id: Option<Uuid>,
     sessions: Vec<GuiSession>,
     active_session_ui_id: Option<Uuid>,
@@ -362,11 +363,14 @@ impl DockBridgeApp {
                 GuiSettings::default()
             }
         };
-        let profiles = match data::load_profiles() {
-            Ok(profiles) => profiles,
+        let (profiles, profiles_disk_snapshot) = match data::load_profiles() {
+            Ok(profiles) => {
+                let snapshot = profiles.clone();
+                (profiles, Some(snapshot))
+            }
             Err(error) => {
                 startup_error = Some(error.to_string());
-                Vec::new()
+                (Vec::new(), None)
             }
         };
         let bookmarks = match data::load_bookmarks() {
@@ -421,6 +425,7 @@ impl DockBridgeApp {
             settings,
             settings_draft: None,
             profiles,
+            profiles_disk_snapshot,
             selected_profile_id: None,
             sessions: Vec::new(),
             active_session_ui_id: None,
@@ -629,8 +634,30 @@ impl DockBridgeApp {
     }
 
     fn persist_profiles(&mut self) {
-        if let Err(error) = data::save_profiles(&self.profiles) {
-            self.action_error = Some(format!("接続プロファイルを保存できません: {error}"));
+        let Some(base) = self.profiles_disk_snapshot.clone() else {
+            self.action_error = Some(
+                "既存の接続プロファイルを読み込めないため、上書き保存を停止しました".to_string(),
+            );
+            return;
+        };
+        let disk = match data::load_profiles() {
+            Ok(profiles) => profiles,
+            Err(error) => {
+                self.action_error = Some(format!(
+                    "保存前に接続プロファイルを再読込できません: {error}"
+                ));
+                return;
+            }
+        };
+        let merged = data::merge_profile_snapshots(&base, &self.profiles, &disk);
+        match data::save_profiles(&merged) {
+            Ok(()) => {
+                self.profiles = merged.clone();
+                self.profiles_disk_snapshot = Some(merged);
+            }
+            Err(error) => {
+                self.action_error = Some(format!("接続プロファイルを保存できません: {error}"));
+            }
         }
     }
 
