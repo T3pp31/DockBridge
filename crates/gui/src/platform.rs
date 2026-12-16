@@ -414,6 +414,7 @@ fn move_directory_across_devices(source: &Path, destination: &Path) -> std::io::
             "/COPY:DAT",
             "/DCOPY:T",
             "/SL",
+            "/SJ",
             "/NFL",
             "/NDL",
             "/NJH",
