@@ -18,6 +18,46 @@ fn spawn_reaped(command: &mut Command) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
+fn xdg_applications_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(data_home) = std::env::var_os("XDG_DATA_HOME") {
+        dirs.push(PathBuf::from(data_home).join("applications"));
+    } else if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(PathBuf::from(home).join(".local/share/applications"));
+    }
+    let data_dirs = std::env::var("XDG_DATA_DIRS")
+        .unwrap_or_else(|_| "/usr/local/share:/usr/share".to_string());
+    for data_dir in data_dirs.split(':').filter(|dir| !dir.is_empty()) {
+        dirs.push(PathBuf::from(data_dir).join("applications"));
+    }
+    dirs
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn default_text_editor_desktop_file() -> Option<PathBuf> {
+    let output = Command::new("xdg-mime")
+        .args(["query", "default", "text/plain"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let desktop_id = String::from_utf8(output.stdout).ok()?;
+    let desktop_id = desktop_id.trim();
+    if desktop_id.is_empty()
+        || !desktop_id.ends_with(".desktop")
+        || desktop_id.contains('/')
+        || desktop_id.contains('\\')
+    {
+        return None;
+    }
+    xdg_applications_dirs()
+        .into_iter()
+        .map(|directory| directory.join(desktop_id))
+        .find(|path| path.is_file())
+}
+
 pub fn spawn_list_local_directory(path: PathBuf, events: Sender<UiEvent>) {
     thread::spawn(move || {
         let event_path = path.display().to_string();
@@ -214,11 +254,23 @@ pub fn open_remote_edit_path(path: &Path) -> Result<(), String> {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
+        if let Some(desktop_file) = default_text_editor_desktop_file() {
+            if Command::new("gio")
+                .arg("launch")
+                .arg(&desktop_file)
+                .arg(path)
+                .status()
+                .is_ok_and(|status| status.success())
+            {
+                return Ok(());
+            }
+        }
         for editor in [
             "gnome-text-editor",
             "gedit",
             "kwrite",
             "kate",
+            "pluma",
             "mousepad",
             "xed",
             "leafpad",
@@ -229,7 +281,7 @@ pub fn open_remote_edit_path(path: &Path) -> Result<(), String> {
             }
         }
         Err(
-            "GUI text editorが見つかりません。gedit、KWrite、VS Codeなどをinstallしてください"
+            "GUI text editorが見つかりません。既定のtext editor、gedit、KWrite、VS Codeなどをinstallしてください"
                 .to_string(),
         )
     }
