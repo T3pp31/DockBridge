@@ -327,6 +327,12 @@ struct RemoteEditState {
     error: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PaneFocus {
+    Local,
+    Remote,
+}
+
 pub struct DockBridgeApp {
     backend: BackendHandle,
     events: Receiver<UiEvent>,
@@ -373,6 +379,7 @@ pub struct DockBridgeApp {
     filter_transfer_session_only: bool,
     local_pane_rect: Option<egui::Rect>,
     remote_pane_rect: Option<egui::Rect>,
+    focused_pane: PaneFocus,
 }
 
 fn zeroizing_into_string(mut value: Zeroizing<String>) -> String {
@@ -498,6 +505,7 @@ impl DockBridgeApp {
             filter_transfer_session_only: false,
             local_pane_rect: None,
             remote_pane_rect: None,
+            focused_pane: PaneFocus::Local,
         }
     }
 
@@ -1898,6 +1906,40 @@ fn format_time(seconds: Option<u64>) -> String {
         .unwrap_or_else(|_| seconds.to_string())
 }
 
+fn local_info_text(item: &LocalFileItem) -> String {
+    format!(
+        "path: {}\nsize: {}\nmodified: {}\npermissions: {}\nsymlink: {}",
+        item.path,
+        format_bytes(item.size),
+        format_time(item.modified_at_secs),
+        item.permissions
+            .map(|mode| format!("{mode:o}"))
+            .unwrap_or_else(|| "-".to_string()),
+        item.is_symlink
+    )
+}
+
+fn remote_info_text(item: &RemoteFileItem) -> String {
+    format!(
+        "path: {}\nsize: {}\nmodified: {}\npermissions: {}\nuid/gid: {}/{}\nsymlink: {}",
+        item.path,
+        format_bytes(item.size),
+        format_time(item.modified_at_secs),
+        item.permissions
+            .map(|mode| format!("{mode:o}"))
+            .unwrap_or_else(|| "-".to_string()),
+        item.uid
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "-".to_string()),
+        item.gid
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "-".to_string()),
+        item.symlink_target
+            .clone()
+            .unwrap_or_else(|| "-".to_string())
+    )
+}
+
 fn error_recovery_label(error: &str) -> Option<&'static str> {
     let lower = error.to_lowercase();
     if lower.contains("authentication failed") || lower.contains("private key") {
@@ -1918,6 +1960,146 @@ impl DockBridgeApp {
     fn clear_keyboard_focus(ctx: &egui::Context) {
         if let Some(id) = ctx.memory(|memory| memory.focused()) {
             ctx.memory_mut(|memory| memory.surrender_focus(id));
+        }
+    }
+
+    fn update_focused_pane(&mut self, ctx: &egui::Context) {
+        let Some(pointer) = ctx.pointer_hover_pos() else {
+            return;
+        };
+        if self
+            .remote_pane_rect
+            .is_some_and(|rect| rect.contains(pointer))
+            && self.active_session().is_some_and(GuiSession::is_connected)
+        {
+            self.focused_pane = PaneFocus::Remote;
+        } else if self
+            .local_pane_rect
+            .is_some_and(|rect| rect.contains(pointer))
+        {
+            self.focused_pane = PaneFocus::Local;
+        }
+    }
+
+    fn navigate_back_local(&mut self) {
+        if let Some(target) = self.local.history.back(&self.local.current_path) {
+            self.local.current_path = target;
+            self.local.selected.clear();
+            self.reload_local();
+        }
+    }
+
+    fn navigate_forward_local(&mut self) {
+        if let Some(target) = self.local.history.forward(&self.local.current_path) {
+            self.local.current_path = target;
+            self.local.selected.clear();
+            self.reload_local();
+        }
+    }
+
+    fn navigate_up_local(&mut self) {
+        if let Some(parent) = self.local_parent() {
+            self.navigate_local(parent);
+        }
+    }
+
+    fn navigate_back_remote(&mut self) {
+        if let Some(session) = self.active_session_mut() {
+            if let Some(target) = session.remote_history.back(&session.remote_path) {
+                session.remote_path = target;
+                session.selected_remote.clear();
+                session.remote_loading = true;
+            }
+        }
+        self.refresh_remote();
+    }
+
+    fn navigate_forward_remote(&mut self) {
+        if let Some(session) = self.active_session_mut() {
+            if let Some(target) = session.remote_history.forward(&session.remote_path) {
+                session.remote_path = target;
+                session.selected_remote.clear();
+                session.remote_loading = true;
+            }
+        }
+        self.refresh_remote();
+    }
+
+    fn navigate_up_remote(&mut self) {
+        let parent = self
+            .active_session()
+            .and_then(|session| Self::remote_parent(&session.remote_path));
+        if let Some(parent) = parent {
+            self.navigate_remote(parent);
+        }
+    }
+
+    fn focused_remote_is_connected(&self) -> bool {
+        self.focused_pane == PaneFocus::Remote
+            && self.active_session().is_some_and(GuiSession::is_connected)
+    }
+
+    fn request_delete_focused(&mut self) {
+        match self.focused_pane {
+            PaneFocus::Local => {
+                if self.local.selected.len() == 1 {
+                    self.local_delete_target = self.local.selected.iter().next().cloned();
+                }
+            }
+            PaneFocus::Remote => {
+                let Some(session) = self.active_session() else {
+                    return;
+                };
+                if session.selected_remote.len() != 1 {
+                    return;
+                }
+                let Some(path) = session.selected_remote.iter().next().cloned() else {
+                    return;
+                };
+                let Some(item) = session.remote_entries.iter().find(|item| item.path == path)
+                else {
+                    return;
+                };
+                self.remote_delete_target = session.rust_id.map(|session_id| RemoteDeleteTarget {
+                    path,
+                    recursive: item.is_directory,
+                    session_id,
+                });
+            }
+        }
+    }
+
+    fn show_info_focused(&mut self) {
+        match self.focused_pane {
+            PaneFocus::Local => {
+                if self.local.selected.len() != 1 {
+                    return;
+                }
+                let Some(path) = self.local.selected.iter().next() else {
+                    return;
+                };
+                if let Some(item) = self.local.entries.iter().find(|item| item.path == *path) {
+                    self.info_item = Some(local_info_text(item));
+                }
+            }
+            PaneFocus::Remote => {
+                let Some(session) = self.active_session() else {
+                    return;
+                };
+                if session.selected_remote.len() != 1 {
+                    return;
+                }
+                let Some(path) = session.selected_remote.iter().next() else {
+                    return;
+                };
+                if let Some(item) = session
+                    .remote_entries
+                    .iter()
+                    .find(|item| item.path == *path)
+                {
+                    self.info_item = Some(remote_info_text(item));
+                }
+            }
         }
     }
 
@@ -1953,6 +2135,11 @@ impl DockBridgeApp {
             new_folder,
             hidden,
             go_to,
+            navigate_back,
+            navigate_forward,
+            navigate_up,
+            delete,
+            info,
         ) = ctx.input_mut(|input| {
             (
                 input.modifiers.command,
@@ -1984,6 +2171,11 @@ impl DockBridgeApp {
                     egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
                     egui::Key::G,
                 ),
+                input.consume_key(egui::Modifiers::COMMAND, egui::Key::OpenBracket),
+                input.consume_key(egui::Modifiers::COMMAND, egui::Key::CloseBracket),
+                input.consume_key(egui::Modifiers::COMMAND, egui::Key::ArrowUp),
+                input.consume_key(egui::Modifiers::COMMAND, egui::Key::Delete),
+                input.consume_key(egui::Modifiers::COMMAND, egui::Key::I),
             )
         });
         if !command {
@@ -2011,12 +2203,36 @@ impl DockBridgeApp {
             self.settings_draft = Some(self.settings.clone());
             self.show_settings = true;
         }
+        if navigate_back {
+            if self.focused_remote_is_connected() {
+                self.navigate_back_remote();
+            } else {
+                self.navigate_back_local();
+            }
+        }
+        if navigate_forward {
+            if self.focused_remote_is_connected() {
+                self.navigate_forward_remote();
+            } else {
+                self.navigate_forward_local();
+            }
+        }
+        if navigate_up {
+            if self.focused_remote_is_connected() {
+                self.navigate_up_remote();
+            } else {
+                self.navigate_up_local();
+            }
+        }
+        if delete {
+            self.request_delete_focused();
+        }
+        if info {
+            self.show_info_focused();
+        }
         if new_folder {
-            self.mkdir_target = Some(
-                if let Some(session) = self
-                    .active_session()
-                    .filter(|session| session.is_connected())
-                {
+            self.mkdir_target = Some(if self.focused_remote_is_connected() {
+                if let Some(session) = self.active_session() {
                     MkdirTarget {
                         is_local: false,
                         name: String::new(),
@@ -2030,8 +2246,15 @@ impl DockBridgeApp {
                         session_id: None,
                         remote_directory: None,
                     }
-                },
-            );
+                }
+            } else {
+                MkdirTarget {
+                    is_local: true,
+                    name: String::new(),
+                    session_id: None,
+                    remote_directory: None,
+                }
+            });
         }
         if hidden {
             self.settings.show_hidden_files = !self.settings.show_hidden_files;
@@ -2042,7 +2265,7 @@ impl DockBridgeApp {
             self.persist_settings();
         }
         if go_to {
-            if self.active_session().is_some_and(GuiSession::is_connected) {
+            if self.focused_remote_is_connected() {
                 self.go_to_input = self
                     .active_session()
                     .map(|session| session.remote_path.clone())
@@ -2463,21 +2686,13 @@ impl DockBridgeApp {
             });
             ui.horizontal(|ui| {
                 if ui.button("←").clicked() {
-                    if let Some(target) = self.local.history.back(&self.local.current_path) {
-                        self.local.current_path = target;
-                        self.reload_local();
-                    }
+                    self.navigate_back_local();
                 }
                 if ui.button("→").clicked() {
-                    if let Some(target) = self.local.history.forward(&self.local.current_path) {
-                        self.local.current_path = target;
-                        self.reload_local();
-                    }
+                    self.navigate_forward_local();
                 }
                 if ui.button("Up").clicked() {
-                    if let Some(parent) = self.local_parent() {
-                        self.navigate_local(parent);
-                    }
+                    self.navigate_up_local();
                 }
                 if ui.button("Reload").clicked() {
                     self.reload_local();
@@ -2732,30 +2947,13 @@ impl DockBridgeApp {
             }
             ui.horizontal(|ui| {
                 if ui.button("←").clicked() {
-                    if let Some(session) = self.active_session_mut() {
-                        if let Some(target) = session.remote_history.back(&session.remote_path) {
-                            session.remote_path = target;
-                            session.remote_loading = true;
-                        }
-                    }
-                    self.refresh_remote();
+                    self.navigate_back_remote();
                 }
                 if ui.button("→").clicked() {
-                    if let Some(session) = self.active_session_mut() {
-                        if let Some(target) = session.remote_history.forward(&session.remote_path) {
-                            session.remote_path = target;
-                            session.remote_loading = true;
-                        }
-                    }
-                    self.refresh_remote();
+                    self.navigate_forward_remote();
                 }
                 if ui.button("Up").clicked() {
-                    let parent = self
-                        .active_session()
-                        .and_then(|session| Self::remote_parent(&session.remote_path));
-                    if let Some(parent) = parent {
-                        self.navigate_remote(parent);
-                    }
+                    self.navigate_up_remote();
                 }
                 if ui.button("Reload").clicked() {
                     self.refresh_remote();
@@ -3204,6 +3402,7 @@ impl DockBridgeApp {
 impl eframe::App for DockBridgeApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.process_events(ctx);
+        self.update_focused_pane(ctx);
         self.handle_keyboard_shortcuts(ctx);
         self.handle_dropped_files(ctx);
         self.draw_top_panel(ctx);
@@ -4053,10 +4252,10 @@ impl DockBridgeApp {
         if let Some(path) = self.local_delete_target.clone() {
             let mut open = true;
             let mut confirm = false;
-            egui::Window::new("Delete local item?")
+            egui::Window::new("Move local item to Trash?")
                 .collapsible(false)
                 .show(ctx, |ui| {
-                    ui.label("このローカル項目を削除します。この操作は元に戻せません。");
+                    ui.label("このローカル項目をOSのTrash/Recycle Binへ移動します。");
                     ui.label(&path);
                     ui.horizontal(|ui| {
                         if ui.button("Cancel").clicked() {

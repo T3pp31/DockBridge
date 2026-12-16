@@ -96,14 +96,7 @@ pub fn spawn_local_operation(
                 }
             }
             LocalOperation::Delete => {
-                let metadata = fs::symlink_metadata(&path);
-                match metadata {
-                    Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
-                        fs::remove_dir_all(&path)
-                    }
-                    Ok(_) => fs::remove_file(&path),
-                    Err(error) => Err(error),
-                }
+                trash::delete(&path).map_err(|error| std::io::Error::other(error.to_string()))
             }
         }
         .map_err(|error| error.to_string());
@@ -236,10 +229,10 @@ pub fn open_remote_edit_path(path: &Path) -> Result<(), String> {
                 return Ok(());
             }
         }
-        return Err(
+        Err(
             "GUI text editorが見つかりません。gedit、KWrite、VS Codeなどをinstallしてください"
                 .to_string(),
-        );
+        )
     }
     #[cfg(not(any(unix, windows)))]
     {
