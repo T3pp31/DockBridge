@@ -12,7 +12,9 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 KEYS = (
     "version", "app_name", "asset_name_template", "cli_name_template",
-    "sbom_name_template", "cargo_cyclonedx_version", "cargo_deny_version",
+    "sbom_name_template", "gui_linux_asset_name_template",
+    "gui_windows_asset_name_template", "gui_macos_asset_name_template",
+    "cargo_cyclonedx_version", "cargo_deny_version",
     "cargo_deny_linux_sha256", "xcode_version", "xcodegen_version",
     "xcodegen_sha256", "swiftlint_version", "swiftlint_linux_sha256",
 )

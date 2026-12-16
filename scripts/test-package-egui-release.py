@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Test egui release asset packaging offline."""
+import hashlib
+import os
+import plistlib
+import stat
+import subprocess
+import tarfile
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts" / "package-egui-release.py"
+
+
+class PackageEguiReleaseTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="egui package ")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.binary = self.root / "dockbridge-gui"
+        self.binary.write_bytes(b"fixture executable\n")
+        self.binary.chmod(0o755)
+        self.out = self.root / "dist"
+
+    def package(self, platform, asset_name):
+        return subprocess.run(
+            [
+                "python3",
+                str(SCRIPT),
+                "--platform",
+                platform,
+                "--binary",
+                str(self.binary),
+                "--asset-name",
+                asset_name,
+                "--version",
+                "1.2.3",
+                "--out",
+                str(self.out),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+
+    def assert_checksum(self, asset):
+        checksum = asset.with_name(asset.name + ".sha256")
+        self.assertTrue(checksum.is_file())
+        digest = hashlib.sha256(asset.read_bytes()).hexdigest()
+        self.assertEqual(checksum.read_text(), f"{digest}  {asset.name}\n")
+
+    def test_linux_tarball_preserves_executable_bit(self):
+        asset_name = "DockBridge-1.2.3-Linux.tar.gz"
+        result = self.package("linux", asset_name)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        asset = self.out / asset_name
+        self.assertTrue(asset.is_file())
+        self.assert_checksum(asset)
+        with tarfile.open(asset) as archive:
+            member = archive.getmember("dockbridge-gui")
+            self.assertTrue(member.mode & stat.S_IXUSR)
+            self.assertEqual(archive.extractfile(member).read(), b"fixture executable\n")
+
+    def test_windows_zip_contains_executable_at_root(self):
+        asset_name = "DockBridge-1.2.3-Windows.zip"
+        result = self.package("windows", asset_name)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        asset = self.out / asset_name
+        self.assert_checksum(asset)
+        with zipfile.ZipFile(asset) as archive:
+            self.assertEqual(archive.namelist(), ["dockbridge-gui.exe"])
+            self.assertEqual(archive.read("dockbridge-gui.exe"), b"fixture executable\n")
+
+    def test_macos_zip_contains_bundle_executable_info_plist_and_sftp_scheme(self):
+        asset_name = "DockBridge-1.2.3-egui-macOS.zip"
+        result = self.package("macos", asset_name)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        asset = self.out / asset_name
+        self.assert_checksum(asset)
+        executable_name = "DockBridge-egui.app/Contents/MacOS/dockbridge-gui"
+        plist_name = "DockBridge-egui.app/Contents/Info.plist"
+        with zipfile.ZipFile(asset) as archive:
+            self.assertEqual(archive.namelist(), [executable_name, plist_name])
+            info = archive.getinfo(executable_name)
+            self.assertTrue((info.external_attr >> 16) & stat.S_IXUSR)
+            plist = plistlib.loads(archive.read(plist_name))
+        self.assertEqual(plist["CFBundleExecutable"], "dockbridge-gui")
+        self.assertEqual(plist["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["sftp"])
+
+    def test_rejects_missing_binary_and_path_separator_in_asset_name(self):
+        self.binary.unlink()
+        result = self.package("linux", "DockBridge-1.2.3-Linux.tar.gz")
+        self.assertNotEqual(result.returncode, 0)
+        self.binary.write_bytes(b"fixture executable\n")
+        result = self.package("linux", "nested/DockBridge-1.2.3-Linux.tar.gz")
+        self.assertNotEqual(result.returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

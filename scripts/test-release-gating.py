@@ -183,6 +183,9 @@ class ReleaseGatingTests(unittest.TestCase):
         expected = {
             "test": {"contents": "read"},
             "build": {"contents": "read"},
+            "build-gui-linux": {"contents": "read"},
+            "build-gui-windows": {"contents": "read"},
+            "build-gui-macos": {"contents": "read"},
             "release": {"contents": "read"},
             "attest": {"id-token": "write", "attestations": "write"},
             "publish": {"contents": "write"},
@@ -222,6 +225,9 @@ class ReleaseGatingTests(unittest.TestCase):
             "${{ needs.build.outputs.dmg }}",
             "${{ needs.build.outputs.cli }}",
             "${{ needs.build.outputs.sbom }}",
+            "${{ needs.build-gui-linux.outputs.gui_linux }}",
+            "${{ needs.build-gui-windows.outputs.gui_windows }}",
+            "${{ needs.build-gui-macos.outputs.gui_macos }}",
         ]
         published = [
             "${{ needs.build.outputs.dmg }}",
@@ -230,6 +236,12 @@ class ReleaseGatingTests(unittest.TestCase):
             "${{ needs.build.outputs.cli_sha256 }}",
             "${{ needs.build.outputs.sbom }}",
             "${{ needs.build.outputs.sbom_sha256 }}",
+            "${{ needs.build-gui-linux.outputs.gui_linux }}",
+            "${{ needs.build-gui-linux.outputs.gui_linux_sha256 }}",
+            "${{ needs.build-gui-windows.outputs.gui_windows }}",
+            "${{ needs.build-gui-windows.outputs.gui_windows_sha256 }}",
+            "${{ needs.build-gui-macos.outputs.gui_macos }}",
+            "${{ needs.build-gui-macos.outputs.gui_macos_sha256 }}",
         ]
         self.assertEqual(block_lines(self.release["attest"], "subject-path"), attested)
         self.assertEqual(block_lines(self.release["publish"], "files"), published)
@@ -244,6 +256,14 @@ class ReleaseGatingTests(unittest.TestCase):
         for output in ("dmg", "sha256", "cli", "cli_sha256", "sbom", "sbom_sha256"):
             with self.subTest(output=output):
                 self.assertIn(f'echo "{output}=dist/', self.release["build"])
+        for job, outputs in (
+            ("build-gui-linux", ("gui_linux", "gui_linux_sha256")),
+            ("build-gui-windows", ("gui_windows", "gui_windows_sha256")),
+            ("build-gui-macos", ("gui_macos", "gui_macos_sha256")),
+        ):
+            for output in outputs:
+                with self.subTest(job=job, output=output):
+                    self.assertIn(f'echo "{output}=dist/', self.release[job])
 
     def test_build_job_isolates_cargo_and_xcode_from_release_secrets(self):
         # Issue #1227: Rust/Cargo/Xcode builds must run on a separate runner

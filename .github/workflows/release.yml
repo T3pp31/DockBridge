@@ -299,6 +299,200 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+
+  build-gui-linux:
+    # Build the cross-platform egui client without release credentials.
+    name: Build Linux egui artifact
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      gui_linux: ${{ steps.assets.outputs.gui_linux }}
+      gui_linux_sha256: ${{ steps.assets.outputs.gui_linux_sha256 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87  # stable (tag via rust-toolchain.toml)
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          shared-key: release-gui-linux
+          cache-bin: false
+
+      - name: Resolve egui asset paths
+        id: assets
+        run: |
+          VERSION="${{ needs.build.outputs.version }}"
+          APP_NAME="${{ needs.build.outputs.app_name }}"
+          GUI_LINUX="$(bash scripts/release-config.sh --expand gui_linux_asset_name_template --version "$VERSION" --app-name "$APP_NAME")"
+          {
+            echo "gui_linux=dist/${GUI_LINUX}"
+            echo "gui_linux_sha256=dist/${GUI_LINUX}.sha256"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build egui GUI
+        run: cargo build -p dockbridge-gui --release --locked
+
+      - name: Package Linux egui artifact
+        run: |
+          ASSET_PATH="${{ steps.assets.outputs.gui_linux }}"
+          python3 scripts/package-egui-release.py \
+            --platform linux \
+            --binary target/release/dockbridge-gui \
+            --asset-name "${ASSET_PATH##*/}" \
+            --version "${{ needs.build.outputs.version }}" \
+            --out dist
+
+      - name: Upload Linux egui artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: gui-linux-release-artifacts
+          path: |
+            ${{ steps.assets.outputs.gui_linux }}
+            ${{ steps.assets.outputs.gui_linux_sha256 }}
+          if-no-files-found: error
+          retention-days: 1
+
+  build-gui-windows:
+    # Build the cross-platform egui client without release credentials.
+    name: Build Windows egui artifact
+    needs: [test, build]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      gui_windows: ${{ steps.assets.outputs.gui_windows }}
+      gui_windows_sha256: ${{ steps.assets.outputs.gui_windows_sha256 }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87  # stable (tag via rust-toolchain.toml)
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          shared-key: release-gui-windows
+          cache-bin: false
+
+      - name: Resolve egui asset paths
+        id: assets
+        run: |
+          VERSION="${{ needs.build.outputs.version }}"
+          APP_NAME="${{ needs.build.outputs.app_name }}"
+          GUI_WINDOWS="$(bash scripts/release-config.sh --expand gui_windows_asset_name_template --version "$VERSION" --app-name "$APP_NAME")"
+          {
+            echo "gui_windows=dist/${GUI_WINDOWS}"
+            echo "gui_windows_sha256=dist/${GUI_WINDOWS}.sha256"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build egui GUI
+        run: cargo build -p dockbridge-gui --release --locked
+
+      - name: Package Windows egui artifact
+        run: |
+          ASSET_PATH="${{ steps.assets.outputs.gui_windows }}"
+          python scripts/package-egui-release.py \
+            --platform windows \
+            --binary target/release/dockbridge-gui.exe \
+            --asset-name "${ASSET_PATH##*/}" \
+            --version "${{ needs.build.outputs.version }}" \
+            --out dist
+
+      - name: Upload Windows egui artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: gui-windows-release-artifacts
+          path: |
+            ${{ steps.assets.outputs.gui_windows }}
+            ${{ steps.assets.outputs.gui_windows_sha256 }}
+          if-no-files-found: error
+          retention-days: 1
+
+  build-gui-macos:
+    # Build a universal unsigned egui app bundle without release credentials.
+    name: Build macOS egui artifact
+    needs: [test, build]
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      gui_macos: ${{ steps.assets.outputs.gui_macos }}
+      gui_macos_sha256: ${{ steps.assets.outputs.gui_macos_sha256 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87  # stable (tag via rust-toolchain.toml)
+
+      - name: Add Rust macOS targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          shared-key: release-gui-macos
+          cache-bin: false
+
+      - name: Resolve egui asset paths
+        id: assets
+        run: |
+          VERSION="${{ needs.build.outputs.version }}"
+          APP_NAME="${{ needs.build.outputs.app_name }}"
+          GUI_MACOS="$(bash scripts/release-config.sh --expand gui_macos_asset_name_template --version "$VERSION" --app-name "$APP_NAME")"
+          {
+            echo "gui_macos=dist/${GUI_MACOS}"
+            echo "gui_macos_sha256=dist/${GUI_MACOS}.sha256"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build universal egui GUI
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build -p dockbridge-gui --release --locked --target "$target"
+          done
+          lipo -create \
+            target/aarch64-apple-darwin/release/dockbridge-gui \
+            target/x86_64-apple-darwin/release/dockbridge-gui \
+            -output target/dockbridge-gui-universal
+
+      - name: Package macOS egui artifact
+        run: |
+          ASSET_PATH="${{ steps.assets.outputs.gui_macos }}"
+          python3 scripts/package-egui-release.py \
+            --platform macos \
+            --binary target/dockbridge-gui-universal \
+            --asset-name "${ASSET_PATH##*/}" \
+            --version "${{ needs.build.outputs.version }}" \
+            --out dist
+
+      - name: Upload macOS egui artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: gui-macos-release-artifacts
+          path: |
+            ${{ steps.assets.outputs.gui_macos }}
+            ${{ steps.assets.outputs.gui_macos_sha256 }}
+          if-no-files-found: error
+          retention-days: 1
+
   release:
     # Package the prebuilt unsigned app on a clean runner that never executes
     # Cargo, dependency build scripts, or Xcode builds (issue #1227). This job
@@ -306,7 +500,7 @@ jobs:
     # the packaging script (issue #1462). Public releases are unsigned, so it
     # also must not read Apple signing or notarization secrets.
     name: Package unsigned DMG and stage release
-    needs: [test, build]
+    needs: [test, build, build-gui-linux, build-gui-windows, build-gui-macos]
     runs-on: macos-15
     timeout-minutes: 20
     permissions:
@@ -321,6 +515,24 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: release-build-artifacts
+          path: dist
+
+      - name: Download Linux egui artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: gui-linux-release-artifacts
+          path: dist
+
+      - name: Download Windows egui artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: gui-windows-release-artifacts
+          path: dist
+
+      - name: Download macOS egui artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: gui-macos-release-artifacts
           path: dist
 
       - name: Extract unsigned macOS app
@@ -349,6 +561,12 @@ jobs:
             ${{ needs.build.outputs.cli_sha256 }}
             ${{ needs.build.outputs.sbom }}
             ${{ needs.build.outputs.sbom_sha256 }}
+            ${{ needs.build-gui-linux.outputs.gui_linux }}
+            ${{ needs.build-gui-linux.outputs.gui_linux_sha256 }}
+            ${{ needs.build-gui-windows.outputs.gui_windows }}
+            ${{ needs.build-gui-windows.outputs.gui_windows_sha256 }}
+            ${{ needs.build-gui-macos.outputs.gui_macos }}
+            ${{ needs.build-gui-macos.outputs.gui_macos_sha256 }}
           if-no-files-found: error
           retention-days: 1
 
@@ -357,7 +575,7 @@ jobs:
     # attestations. It handles unsigned release artifacts as data and never
     # runs the packaging script (issue #1462).
     name: Attest release artifacts
-    needs: [release, build]
+    needs: [release, build, build-gui-linux, build-gui-windows, build-gui-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -377,13 +595,16 @@ jobs:
             ${{ needs.build.outputs.dmg }}
             ${{ needs.build.outputs.cli }}
             ${{ needs.build.outputs.sbom }}
+            ${{ needs.build-gui-linux.outputs.gui_linux }}
+            ${{ needs.build-gui-windows.outputs.gui_windows }}
+            ${{ needs.build-gui-macos.outputs.gui_macos }}
 
   publish:
     # Publishing is separate from packaging so the packaging script never has
     # access to a repository-write token. This job only downloads staged files
     # and calls the release API after attestation succeeds (issue #1462).
     name: Publish GitHub release
-    needs: [attest, build]
+    needs: [attest, build, build-gui-linux, build-gui-windows, build-gui-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -411,4 +632,10 @@ jobs:
             ${{ needs.build.outputs.cli_sha256 }}
             ${{ needs.build.outputs.sbom }}
             ${{ needs.build.outputs.sbom_sha256 }}
+            ${{ needs.build-gui-linux.outputs.gui_linux }}
+            ${{ needs.build-gui-linux.outputs.gui_linux_sha256 }}
+            ${{ needs.build-gui-windows.outputs.gui_windows }}
+            ${{ needs.build-gui-windows.outputs.gui_windows_sha256 }}
+            ${{ needs.build-gui-macos.outputs.gui_macos }}
+            ${{ needs.build-gui-macos.outputs.gui_macos_sha256 }}
           generate_release_notes: false

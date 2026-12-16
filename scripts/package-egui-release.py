@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Package the cross-platform egui executable as a release asset."""
+import argparse
+import hashlib
+import os
+import plistlib
+import stat
+import tarfile
+import zipfile
+from pathlib import Path
+
+
+def copy_executable(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    data = source.read_bytes()
+    destination.write_bytes(data)
+    mode = stat.S_IMODE(source.stat().st_mode)
+    destination.chmod(mode | stat.S_IXUSR)
+
+
+def write_sha256(asset: Path) -> None:
+    digest = hashlib.sha256(asset.read_bytes()).hexdigest()
+    asset.with_name(asset.name + ".sha256").write_text(
+        f"{digest}  {asset.name}\n", encoding="utf-8"
+    )
+
+
+def package_linux(binary: Path, asset: Path) -> None:
+    with tarfile.open(asset, "w:gz") as archive:
+        archive.add(binary, arcname="dockbridge-gui")
+
+
+def zip_add_file(archive: zipfile.ZipFile, source: Path, arcname: str) -> None:
+    info = zipfile.ZipInfo.from_file(source, arcname)
+    with source.open("rb") as file:
+        archive.writestr(info, file.read(), compress_type=zipfile.ZIP_DEFLATED)
+
+
+def package_windows(binary: Path, asset: Path) -> None:
+    with zipfile.ZipFile(asset, "w") as archive:
+        zip_add_file(archive, binary, "dockbridge-gui.exe")
+
+
+def package_macos(binary: Path, asset: Path, version: str) -> None:
+    app_name = "DockBridge-egui.app"
+    executable = "dockbridge-gui"
+    plist = {
+        "CFBundleDevelopmentRegion": "en",
+        "CFBundleExecutable": executable,
+        "CFBundleIdentifier": "com.dockbridge.egui",
+        "CFBundleInfoDictionaryVersion": "6.0",
+        "CFBundleName": "DockBridge",
+        "CFBundleDisplayName": "DockBridge",
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": version,
+        "CFBundleVersion": version,
+        "LSMinimumSystemVersion": "15.0",
+        "NSHighResolutionCapable": True,
+        "CFBundleURLTypes": [
+            {
+                "CFBundleURLName": "SFTP URL",
+                "CFBundleURLSchemes": ["sftp"],
+            }
+        ],
+    }
+    with zipfile.ZipFile(asset, "w") as archive:
+        executable_arcname = f"{app_name}/Contents/MacOS/{executable}"
+        zip_add_file(archive, binary, executable_arcname)
+        plist_name = f"{app_name}/Contents/Info.plist"
+        archive.writestr(plist_name, plistlib.dumps(plist), compress_type=zipfile.ZIP_DEFLATED)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--platform", choices=("linux", "windows", "macos"), required=True)
+    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--asset-name", required=True)
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+
+    if not args.binary.is_file():
+        parser.error(f"binary does not exist: {args.binary}")
+    if os.sep in args.asset_name or (os.altsep and os.altsep in args.asset_name):
+        parser.error("asset name must not contain a path separator")
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    asset = args.out / args.asset_name
+    if args.platform == "linux":
+        package_linux(args.binary, asset)
+    elif args.platform == "windows":
+        package_windows(args.binary, asset)
+    else:
+        package_macos(args.binary, asset, args.version)
+    write_sha256(asset)
+    print(asset)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
