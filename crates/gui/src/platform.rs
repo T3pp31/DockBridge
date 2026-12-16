@@ -113,6 +113,30 @@ fn spawn_reaped(command: &mut Command) -> Result<(), String> {
     Ok(())
 }
 
+fn command_preferring_absolute(candidates: &[&str], fallback: &str) -> Command {
+    for path in candidates {
+        if Path::new(path).is_file() {
+            return Command::new(path);
+        }
+    }
+    Command::new(fallback)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn xdg_mime_command() -> Command {
+    command_preferring_absolute(&["/usr/bin/xdg-mime", "/bin/xdg-mime"], "xdg-mime")
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn gio_command() -> Command {
+    command_preferring_absolute(&["/usr/bin/gio", "/bin/gio"], "gio")
+}
+
+#[cfg(unix)]
+fn mv_command() -> Command {
+    command_preferring_absolute(&["/usr/bin/mv", "/bin/mv"], "mv")
+}
+
 #[cfg(all(unix, not(target_os = "macos")))]
 fn xdg_applications_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
@@ -155,7 +179,7 @@ fn desktop_file_is_probably_text_editor(path: &Path) -> bool {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn default_text_editor_desktop_file() -> Option<PathBuf> {
-    let output = Command::new("xdg-mime")
+    let output = xdg_mime_command()
         .args(["query", "default", "text/plain"])
         .output()
         .ok()?;
@@ -241,7 +265,7 @@ pub fn list_local_directory(path: &Path) -> std::io::Result<Vec<LocalFileItem>> 
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn move_local_to_trash(path: &Path) -> std::io::Result<()> {
-    let output = Command::new("gio")
+    let output = gio_command()
         .arg("trash")
         .arg("--")
         .arg(path)
@@ -283,7 +307,7 @@ fn move_local_to_trash(_path: &Path) -> std::io::Result<()> {
 
 #[cfg(unix)]
 fn move_across_devices(source: &Path, destination: &Path) -> std::io::Result<()> {
-    let output = Command::new("mv")
+    let output = mv_command()
         .arg("-n")
         .arg("--")
         .arg(source)
@@ -421,7 +445,10 @@ fn move_symlink_across_devices(source: &Path, destination: &Path) -> std::io::Re
 #[cfg(windows)]
 fn move_directory_across_devices(source: &Path, destination: &Path) -> std::io::Result<()> {
     fs::create_dir(destination)?;
-    let output = Command::new("robocopy")
+    let robocopy = std::env::var_os("SystemRoot")
+        .map(|root| Path::new(&root).join("System32").join("robocopy.exe"))
+        .unwrap_or_else(|| PathBuf::from("robocopy"));
+    let output = Command::new(robocopy)
         .arg(source)
         .arg(destination)
         .args([
@@ -565,10 +592,16 @@ pub fn register_sftp_url_handler() -> Result<String, String> {
         desktop_exec_quote(&executable)
     );
     fs::write(&desktop_path, contents).map_err(|error| error.to_string())?;
-    let _ = Command::new("update-desktop-database")
-        .arg(&applications)
-        .status();
-    let status = Command::new("xdg-mime")
+    let _ = command_preferring_absolute(
+        &[
+            "/usr/bin/update-desktop-database",
+            "/bin/update-desktop-database",
+        ],
+        "update-desktop-database",
+    )
+    .arg(&applications)
+    .status();
+    let status = xdg_mime_command()
         .args(["default", "dockbridge.desktop", "x-scheme-handler/sftp"])
         .status()
         .map_err(|error| error.to_string())?;
@@ -635,7 +668,7 @@ pub fn open_remote_edit_path(path: &Path) -> Result<(), String> {
         let default_editor = default_text_editor_desktop_file()
             .filter(|desktop_file| desktop_file_is_probably_text_editor(desktop_file));
         if let Some(desktop_file) = default_editor {
-            if Command::new("gio")
+            if gio_command()
                 .arg("launch")
                 .arg(desktop_file)
                 .arg(path)
