@@ -288,6 +288,7 @@ struct RemoteEditState {
     watcher: Option<platform::RemoteEditWatcher>,
     hash: Option<String>,
     upload_hash: Option<String>,
+    upload_min_task_id: Option<u64>,
     dirty_while_uploading: bool,
     status: String,
     downloading: bool,
@@ -1093,6 +1094,7 @@ impl DockBridgeApp {
                 watcher: None,
                 hash: None,
                 upload_hash: None,
+                upload_min_task_id: None,
                 dirty_while_uploading: false,
                 status: "downloading".to_string(),
                 downloading: true,
@@ -1520,6 +1522,9 @@ impl DockBridgeApp {
                 if let Some(task) = self.transfers.iter().find(|task| {
                     task.direction == TransferDirectionItem::Upload
                         && task.local_path == edit.local_path.display().to_string()
+                        && edit
+                            .upload_min_task_id
+                            .map_or(true, |minimum| task.id >= minimum)
                         && matches!(
                             task.status,
                             TransferStatusItem::Completed
@@ -1543,12 +1548,14 @@ impl DockBridgeApp {
                         }
                         TransferStatusItem::Failed { message } => {
                             edit.upload_hash = None;
+                            edit.upload_min_task_id = None;
                             edit.dirty_while_uploading = false;
                             edit.status = "error".to_string();
                             edit.error = Some(message.clone());
                         }
                         TransferStatusItem::Cancelled => {
                             edit.upload_hash = None;
+                            edit.upload_min_task_id = None;
                             edit.dirty_while_uploading = false;
                             edit.status = "cancelled".to_string();
                         }
@@ -1635,6 +1642,7 @@ impl DockBridgeApp {
     }
 
     fn begin_remote_edit_upload(&mut self, id: Uuid) -> bool {
+        let upload_min_task_id = self.transfers.iter().map(|task| task.id).max().unwrap_or(0) + 1;
         let mut upload = None;
         if let Some(edit) = self.remote_edits.get_mut(&id) {
             if edit.uploading || edit.downloading {
@@ -1648,6 +1656,7 @@ impl DockBridgeApp {
                 return false;
             }
             edit.upload_hash = Some(hash);
+            edit.upload_min_task_id = Some(upload_min_task_id);
             edit.dirty_while_uploading = false;
             edit.uploading = true;
             edit.status = "uploading".to_string();
