@@ -265,6 +265,15 @@ fn visible_drop_target_rect(ui: &Ui, response: &egui::Response) -> Option<egui::
     rect.is_positive().then_some(rect)
 }
 
+fn full_width_file_row(ui: &mut Ui, selected: bool, label: String) -> egui::Response {
+    let size = [ui.available_width(), ui.spacing().interact_size.y];
+    ui.add_sized(
+        size,
+        egui::Button::selectable(selected, RichText::new(label).monospace())
+            .sense(egui::Sense::click_and_drag()),
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MoveValidation {
     Valid,
@@ -3066,7 +3075,11 @@ impl DockBridgeApp {
                         .show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
                             if let Some(parent) = self.local_parent() {
-                                let response = ui.selectable_label(false, "[..] 親ディレクトリ");
+                                let response = full_width_file_row(
+                                    ui,
+                                    false,
+                                    "[..] 親ディレクトリ".to_string(),
+                                );
                                 if response.double_clicked() {
                                     navigate_to = Some(parent.clone());
                                 }
@@ -3093,13 +3106,7 @@ impl DockBridgeApp {
                                     format_bytes(item.size),
                                     format_time(item.modified_at_secs)
                                 );
-                                let response = ui.add(
-                                    egui::Button::selectable(
-                                        selected,
-                                        RichText::new(label).monospace(),
-                                    )
-                                    .sense(egui::Sense::click_and_drag()),
-                                );
+                                let response = full_width_file_row(ui, selected, label);
                                 let drag_paths = if selected
                                     && selected_local_paths.contains(&item.path)
                                 {
@@ -3357,7 +3364,8 @@ impl DockBridgeApp {
                     .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 if let Some(parent) = Self::remote_parent(&remote_path) {
-                    let response = ui.selectable_label(false, "[..] 親ディレクトリ");
+                    let response =
+                        full_width_file_row(ui, false, "[..] 親ディレクトリ".to_string());
                     if response.double_clicked() {
                         navigate_to = Some(parent.clone());
                     }
@@ -3381,10 +3389,7 @@ impl DockBridgeApp {
                         format_bytes(item.size),
                         format_time(item.modified_at_secs)
                     );
-                    let response = ui.add(
-                        egui::Button::selectable(selected, RichText::new(label).monospace())
-                            .sense(egui::Sense::click_and_drag()),
-                    );
+                    let response = full_width_file_row(ui, selected, label);
                     let drag_paths = if selected && selected_paths.contains(&item.path) {
                         let mut paths = selected_paths.iter().cloned().collect::<Vec<_>>();
                         paths.sort();
