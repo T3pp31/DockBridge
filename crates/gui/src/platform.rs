@@ -35,17 +35,22 @@ fn xdg_applications_dirs() -> Vec<PathBuf> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn desktop_file_is_text_editor(path: &Path) -> bool {
+fn desktop_file_is_probably_text_editor(path: &Path) -> bool {
     let Ok(contents) = fs::read_to_string(path) else {
         return false;
     };
-    contents.lines().any(|line| {
-        line.strip_prefix("Categories=").is_some_and(|categories| {
-            categories
-                .split(';')
-                .any(|category| category == "TextEditor")
-        })
-    })
+    let mut has_editor_category = false;
+    let mut has_viewer_category = false;
+    for categories in contents
+        .lines()
+        .filter_map(|line| line.strip_prefix("Categories="))
+    {
+        for category in categories.split(';') {
+            has_editor_category |= category == "TextEditor";
+            has_viewer_category |= category == "Viewer";
+        }
+    }
+    has_editor_category || !has_viewer_category
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -300,7 +305,7 @@ pub fn open_remote_edit_path(path: &Path) -> Result<(), String> {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         if let Some(desktop_file) = default_text_editor_desktop_file()
-            .filter(|desktop_file| desktop_file_is_text_editor(desktop_file))
+            .filter(|desktop_file| desktop_file_is_probably_text_editor(desktop_file))
         {
             if Command::new("gio")
                 .arg("launch")
@@ -503,21 +508,24 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn desktop_file_editor_category_is_required() {
+    fn desktop_file_editor_category_detection_allows_unknown_editors() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let editor = temp.path().join("editor.desktop");
+        let desktop = temp.path().join("app.desktop");
         fs::write(
-            &editor,
+            &desktop,
             "[Desktop Entry]\nType=Application\nCategories=Utility;TextEditor;\n",
         )
         .expect("editor desktop file");
-        assert!(desktop_file_is_text_editor(&editor));
+        assert!(desktop_file_is_probably_text_editor(&desktop));
         fs::write(
-            &editor,
+            &desktop,
             "[Desktop Entry]\nType=Application\nCategories=Utility;Viewer;\n",
         )
         .expect("viewer desktop file");
-        assert!(!desktop_file_is_text_editor(&editor));
+        assert!(!desktop_file_is_probably_text_editor(&desktop));
+        fs::write(&desktop, "[Desktop Entry]\nType=Application\n")
+            .expect("uncategorized desktop file");
+        assert!(desktop_file_is_probably_text_editor(&desktop));
     }
 
     #[cfg(target_os = "linux")]
