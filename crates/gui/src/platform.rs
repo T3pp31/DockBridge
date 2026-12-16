@@ -49,15 +49,10 @@ fn desktop_file_categories(path: &Path) -> Vec<String> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn desktop_file_declares_text_editor(path: &Path) -> bool {
+fn desktop_file_is_probably_text_editor(path: &Path) -> bool {
     desktop_file_categories(path)
         .iter()
         .any(|category| category == "TextEditor")
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn desktop_file_is_probably_text_editor(path: &Path) -> bool {
-    desktop_file_declares_text_editor(path)
         || !desktop_file_categories(path)
             .iter()
             .any(|category| category == "Viewer")
@@ -325,10 +320,7 @@ pub fn open_remote_edit_path(path: &Path) -> Result<(), String> {
     {
         let default_editor = default_text_editor_desktop_file()
             .filter(|desktop_file| desktop_file_is_probably_text_editor(desktop_file));
-        if let Some(desktop_file) = default_editor
-            .as_ref()
-            .filter(|desktop_file| desktop_file_declares_text_editor(desktop_file))
-        {
+        if let Some(desktop_file) = default_editor {
             if Command::new("gio")
                 .arg("launch")
                 .arg(desktop_file)
@@ -351,17 +343,6 @@ pub fn open_remote_edit_path(path: &Path) -> Result<(), String> {
             "code",
         ] {
             if spawn_reaped(Command::new(editor).arg(path)).is_ok() {
-                return Ok(());
-            }
-        }
-        if let Some(desktop_file) = default_editor {
-            if Command::new("gio")
-                .arg("launch")
-                .arg(desktop_file)
-                .arg(path)
-                .status()
-                .is_ok_and(|status| status.success())
-            {
                 return Ok(());
             }
         }
