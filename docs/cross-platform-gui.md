@@ -1,0 +1,60 @@
+# Cross-platform Rust/egui GUI
+
+DockBridge includes `dockbridge-gui`, a cross-platform desktop implementation built with Rust and egui. It uses the same Rust SSH/SFTP core as the macOS-native SwiftUI app.
+
+## Run
+
+```bash
+cargo run -p dockbridge-gui
+```
+
+Release builds use the normal Cargo workflow:
+
+```bash
+cargo build -p dockbridge-gui --release
+```
+
+The binary is `target/release/dockbridge-gui`.
+
+## Platform support
+
+| Platform | Credential store | Notes |
+|---|---|---|
+| Windows | Windows Credential Manager | Build or run the standard Windows executable. |
+| Linux | Secret Service (GNOME Keyring, KWallet, or compatible) | A running graphical session and Secret Service daemon are required. Install a CJK-capable font such as Noto Sans CJK if Japanese text is not covered by system fonts. |
+| macOS | Keychain | Build with Cargo; use macOS CI for compile validation in this repository. |
+
+Profile settings are encrypted before being written to disk. The encryption master key is stored in the operating-system credential store. Passwords and private-key passphrases are stored separately in that credential store and are not written to the profile file.
+
+## Implemented GUI capabilities
+
+- Connection profile creation, editing, deletion, and OpenSSH `~/.ssh/config` import
+- Password and private-key authentication, including encrypted-key passphrases
+- Host-key confirmation and known-hosts management
+- Multiple simultaneous SFTP sessions
+- Local and remote two-pane browsing with hidden-file filtering and bookmarks
+- Upload and download buttons, recursive transfers, internal pane-to-pane drag-and-drop, and drops from the operating-system file manager
+- Transfer queue progress, cancellation, retry, overwrite policy, and completion notification
+- Remote file operations: rename, delete, create folder, permissions, and file information
+- External remote editing with change watching and automatic re-upload
+- Keyboard shortcuts for refresh, transfer, connect/disconnect, settings, hidden files, folder creation, and go-to-folder
+- Update checking and checksum-verified update download when release assets are published
+
+## Linux Secret Service setup
+
+On minimal Linux systems, install a Secret Service provider before saving profiles or credentials. For GNOME Keyring on Debian/Ubuntu-style systems:
+
+```bash
+sudo apt-get install gnome-keyring
+```
+
+The first use may ask to create or unlock a keyring. This prompt belongs to the operating system's credential service; DockBridge does not bypass it.
+
+## Verification
+
+```bash
+cargo test -p dockbridge-gui --all-targets --locked
+cargo xtask verify quick
+```
+
+Windows compile coverage is provided by the `gui-windows` CI job. macOS compile coverage remains part of macOS CI because the Linux development VM cannot use the Apple SDK.

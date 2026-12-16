@@ -5,6 +5,11 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 pub struct SecretCredential(String);
 
 impl SecretCredential {
+    /// Creates a credential owned by the zeroizing FFI wrapper.
+    pub fn new(value: String) -> Self {
+        Self(value)
+    }
+
     #[cfg(test)]
     pub(crate) fn new_for_test(value: String) -> Self {
         Self(value)

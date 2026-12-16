@@ -123,7 +123,7 @@ where
 #[uniffi::export]
 impl DockBridgeClient {
     #[uniffi::constructor]
-    fn new(
+    pub fn new(
         app_config: AppConfigRecord,
         host_key_handler: Box<dyn HostKeyHandler>,
         auth_prompt_handler: Box<dyn KeyboardInteractivePromptHandler>,
@@ -191,7 +191,7 @@ impl DockBridgeClient {
     }
 
     #[uniffi::method(async_runtime = "tokio")]
-    async fn connect(&self, profile: ConnectionProfileRecord) -> Result<u64, DockBridgeError> {
+    pub async fn connect(&self, profile: ConnectionProfileRecord) -> Result<u64, DockBridgeError> {
         let core_profile = to_core_profile(profile);
         let config = self.config.clone();
         let known_hosts = Arc::clone(&self.known_hosts);
@@ -226,14 +226,14 @@ impl DockBridgeClient {
     }
 
     #[uniffi::method(async_runtime = "tokio")]
-    async fn disconnect(&self, session_id: u64) -> Result<(), DockBridgeError> {
+    pub async fn disconnect(&self, session_id: u64) -> Result<(), DockBridgeError> {
         self.remove_session_async(session_id, false, String::new())
             .await;
         Ok(())
     }
 
     #[uniffi::method(async_runtime = "tokio")]
-    async fn session_endpoint(
+    pub async fn session_endpoint(
         &self,
         session_id: u64,
     ) -> Result<TransferEndpointRecord, DockBridgeError> {
@@ -246,7 +246,7 @@ impl DockBridgeClient {
     }
 
     #[uniffi::method(async_runtime = "tokio")]
-    async fn known_hosts_status(&self) -> KnownHostsStatusRecord {
+    pub async fn known_hosts_status(&self) -> KnownHostsStatusRecord {
         match self.known_hosts.lock().await.status() {
             KnownHostsStatus::Available => KnownHostsStatusRecord::Available,
             KnownHostsStatus::Unavailable { reason } => {
@@ -256,7 +256,7 @@ impl DockBridgeClient {
     }
 
     #[uniffi::method(async_runtime = "tokio")]
-    async fn known_hosts_entries(&self) -> Vec<KnownHostEntryRecord> {
+    pub async fn known_hosts_entries(&self) -> Vec<KnownHostEntryRecord> {
         self.known_hosts
             .lock()
             .await
@@ -267,7 +267,11 @@ impl DockBridgeClient {
     }
 
     #[uniffi::method(async_runtime = "tokio")]
-    async fn known_hosts_remove(&self, host: String, port: u16) -> Result<bool, DockBridgeError> {
+    pub async fn known_hosts_remove(
+        &self,
+        host: String,
+        port: u16,
+    ) -> Result<bool, DockBridgeError> {
         run_known_hosts_io(Arc::clone(&self.known_hosts), move |known_hosts| {
             known_hosts.remove(&host, port)
         })
@@ -275,7 +279,7 @@ impl DockBridgeClient {
     }
 
     #[uniffi::method(async_runtime = "tokio")]
-    async fn known_hosts_reset(&self, backup: bool) -> Result<(), DockBridgeError> {
+    pub async fn known_hosts_reset(&self, backup: bool) -> Result<(), DockBridgeError> {
         run_known_hosts_io(Arc::clone(&self.known_hosts), move |known_hosts| {
             known_hosts.reset(backup)
         })
@@ -283,7 +287,7 @@ impl DockBridgeClient {
     }
 
     #[uniffi::method(async_runtime = "tokio")]
-    async fn known_hosts_repair_permissions(&self) -> Result<(), DockBridgeError> {
+    pub async fn known_hosts_repair_permissions(&self) -> Result<(), DockBridgeError> {
         run_known_hosts_io(Arc::clone(&self.known_hosts), |known_hosts| {
             known_hosts.repair_permissions()
         })
@@ -291,7 +295,7 @@ impl DockBridgeClient {
     }
 
     #[uniffi::method(async_runtime = "tokio")]
-    async fn get_initial_directory(&self, session_id: u64) -> Result<String, DockBridgeError> {
+    pub async fn get_initial_directory(&self, session_id: u64) -> Result<String, DockBridgeError> {
         self.with_session(session_id, |session| async move {
             SftpClient::new(session.as_ref())
                 .initial_directory()
@@ -302,7 +306,7 @@ impl DockBridgeClient {
     }
 
     #[uniffi::method(async_runtime = "tokio")]
-    async fn list_directory(
+    pub async fn list_directory(
         &self,
         session_id: u64,
         path: String,
@@ -324,7 +328,7 @@ impl DockBridgeClient {
     /// with their target resolved via READLINK. When `true`, the target's
     /// metadata is returned instead.
     #[uniffi::method(async_runtime = "tokio")]
-    async fn stat(
+    pub async fn stat(
         &self,
         session_id: u64,
         path: String,
@@ -346,7 +350,7 @@ impl DockBridgeClient {
     /// Uses LSTAT semantics so an existing dangling symlink still counts as an
     /// occupied rename destination.
     #[uniffi::method(async_runtime = "tokio")]
-    async fn remote_path_exists(
+    pub async fn remote_path_exists(
         &self,
         session_id: u64,
         path: String,
@@ -362,7 +366,11 @@ impl DockBridgeClient {
 
     /// Resolves the target of a remote symlink (SFTP READLINK).
     #[uniffi::method(async_runtime = "tokio")]
-    async fn read_link(&self, session_id: u64, path: String) -> Result<String, DockBridgeError> {
+    pub async fn read_link(
+        &self,
+        session_id: u64,
+        path: String,
+    ) -> Result<String, DockBridgeError> {
         self.with_session(session_id, move |session| async move {
             SftpClient::new(session.as_ref())
                 .read_link(&path)
@@ -374,7 +382,7 @@ impl DockBridgeClient {
 
     /// Sets POSIX permission mode bits on a remote entry.
     #[uniffi::method(async_runtime = "tokio")]
-    async fn set_permissions(
+    pub async fn set_permissions(
         &self,
         session_id: u64,
         path: String,
@@ -390,7 +398,7 @@ impl DockBridgeClient {
     }
 
     #[uniffi::method(async_runtime = "tokio")]
-    async fn upload(
+    pub async fn upload(
         &self,
         session_id: u64,
         local_path: String,
@@ -402,7 +410,7 @@ impl DockBridgeClient {
     }
 
     #[uniffi::method(async_runtime = "tokio")]
-    async fn download(
+    pub async fn download(
         &self,
         session_id: u64,
         remote_path: String,
@@ -414,7 +422,7 @@ impl DockBridgeClient {
     }
 
     #[uniffi::method(async_runtime = "tokio")]
-    async fn upload_entry(
+    pub async fn upload_entry(
         &self,
         session_id: u64,
         local_path: String,
@@ -456,7 +464,7 @@ impl DockBridgeClient {
     }
 
     #[uniffi::method(async_runtime = "tokio")]
-    async fn download_entry(
+    pub async fn download_entry(
         &self,
         session_id: u64,
         remote_path: String,
@@ -498,7 +506,11 @@ impl DockBridgeClient {
     }
 
     #[uniffi::method(async_runtime = "tokio")]
-    async fn delete(&self, session_id: u64, remote_path: String) -> Result<(), DockBridgeError> {
+    pub async fn delete(
+        &self,
+        session_id: u64,
+        remote_path: String,
+    ) -> Result<(), DockBridgeError> {
         self.with_session(session_id, move |session| async move {
             SftpClient::new(session.as_ref())
                 .delete(&remote_path)
@@ -514,7 +526,7 @@ impl DockBridgeClient {
     /// symlinks (removed as links) and directories (recursively removed when
     /// `recursive` is true, otherwise rejected when not empty).
     #[uniffi::method(async_runtime = "tokio")]
-    async fn delete_entry(
+    pub async fn delete_entry(
         &self,
         session_id: u64,
         remote_path: String,
@@ -532,7 +544,7 @@ impl DockBridgeClient {
     }
 
     #[uniffi::method(async_runtime = "tokio")]
-    async fn rename(
+    pub async fn rename(
         &self,
         session_id: u64,
         from: String,
@@ -551,7 +563,7 @@ impl DockBridgeClient {
     /// writer cannot be silently overwritten between a pre-check and the
     /// rename (issue #1155).
     #[uniffi::method(async_runtime = "tokio")]
-    async fn rename_no_overwrite(
+    pub async fn rename_no_overwrite(
         &self,
         session_id: u64,
         from: String,
@@ -567,7 +579,7 @@ impl DockBridgeClient {
     }
 
     #[uniffi::method(async_runtime = "tokio")]
-    async fn create_directory(
+    pub async fn create_directory(
         &self,
         session_id: u64,
         remote_path: String,
@@ -581,7 +593,7 @@ impl DockBridgeClient {
         .await
     }
 
-    fn get_transfer_queue(&self) -> Vec<TransferTaskRecord> {
+    pub fn get_transfer_queue(&self) -> Vec<TransferTaskRecord> {
         self.transfer_manager
             .get_transfer_queue()
             .into_iter()
@@ -589,24 +601,28 @@ impl DockBridgeClient {
             .collect()
     }
 
-    fn cancel_transfer(&self, task_id: u64) -> Result<(), DockBridgeError> {
+    pub fn cancel_transfer(&self, task_id: u64) -> Result<(), DockBridgeError> {
         self.transfer_manager
             .cancel_transfer(task_id)
             .map_err(map_core_error)
     }
 
-    fn clear_completed_transfers(&self) {
+    pub fn clear_completed_transfers(&self) {
         self.transfer_manager.clear_completed_transfers();
     }
 
-    fn clear_all_transfers(&self) -> Result<(), DockBridgeError> {
+    pub fn clear_all_transfers(&self) -> Result<(), DockBridgeError> {
         self.transfer_manager
             .clear_all_transfers()
             .map_err(map_core_error)
     }
 
     #[uniffi::method(async_runtime = "tokio")]
-    async fn retry_transfer(&self, session_id: u64, task_id: u64) -> Result<(), DockBridgeError> {
+    pub async fn retry_transfer(
+        &self,
+        session_id: u64,
+        task_id: u64,
+    ) -> Result<(), DockBridgeError> {
         let retry_manager = Arc::clone(&self.transfer_manager);
         let cleanup = self.session_cleanup();
         // INVARIANT: Retried transfers run on the shared runtime and surface failures in the queue.
