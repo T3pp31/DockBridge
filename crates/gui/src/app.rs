@@ -2473,6 +2473,10 @@ fn main_text_input_focused(ctx: &egui::Context) -> bool {
         })
 }
 
+fn file_open_enter_allowed(ctx: &egui::Context) -> bool {
+    ctx.memory(|memory| memory.focused().is_none())
+}
+
 impl DockBridgeApp {
     fn clear_keyboard_focus(ctx: &egui::Context) {
         if let Some(id) = ctx.memory(|memory| memory.focused()) {
@@ -2710,8 +2714,8 @@ impl DockBridgeApp {
         if dialog_open || main_text_input_focused(ctx) {
             return;
         }
-        let enter =
-            ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        let enter = file_open_enter_allowed(ctx)
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
         let (
             command,
             shift,
@@ -5190,9 +5194,10 @@ impl DockBridgeApp {
 #[cfg(test)]
 mod tests {
     use super::{
-        ellipsize_middle, main_text_input_focused, select_file_item, sort_local_entries,
-        sort_remote_entries, validate_local_move, visible_selected_paths, DockBridgeApp,
-        FileSortColumn, FileSortState, LocalFileItem, MoveValidation, RemoteFileItem,
+        ellipsize_middle, file_open_enter_allowed, main_text_input_focused, select_file_item,
+        sort_local_entries, sort_remote_entries, validate_local_move, visible_selected_paths,
+        DockBridgeApp, FileSortColumn, FileSortState, LocalFileItem, MoveValidation,
+        RemoteFileItem,
     };
 
     fn local_item(
@@ -5378,9 +5383,11 @@ mod tests {
     fn main_text_input_focused_ignores_non_text_widget_focus() {
         let ctx = egui::Context::default();
         assert!(!main_text_input_focused(&ctx));
+        assert!(file_open_enter_allowed(&ctx));
 
         ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("file-row-button")));
         assert!(!main_text_input_focused(&ctx));
+        assert!(!file_open_enter_allowed(&ctx));
 
         ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("local-path-edit")));
         assert!(main_text_input_focused(&ctx));
