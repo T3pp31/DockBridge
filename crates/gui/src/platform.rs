@@ -41,8 +41,7 @@ mod macos_url_handler {
             #[method(application:openURLs:)]
             fn application_open_urls(&self, _application: &NSApplication, urls: &NSArray<NSURL>) {
                 for index in 0..urls.count() {
-                    // SAFETY: `index` is bounded by `urls.count()`, and the URL
-                    // objects are owned by AppKit for the duration of this callback.
+                    // SAFETY: `index` is bounded by `urls.count()` for this AppKit callback.
                     unsafe {
                         let url = urls.objectAtIndex(index);
                         if let Some(text) = url.absoluteString() {
@@ -58,8 +57,7 @@ mod macos_url_handler {
 
     impl DockBridgeUrlDelegate {
         fn new(mtm: MainThreadMarker) -> Retained<Self> {
-            // SAFETY: `init` is the superclass initializer for a zero-sized
-            // delegate allocated on the main thread.
+            // SAFETY: `init` initializes the zero-sized delegate on the main thread.
             unsafe { msg_send_id![super(mtm.alloc().set_ivars(())), init] }
         }
     }
