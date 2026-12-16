@@ -2277,6 +2277,22 @@ fn format_time(seconds: Option<u64>) -> String {
         .unwrap_or_else(|_| seconds.to_string())
 }
 
+fn ellipsize_middle(text: &str, max_chars: usize) -> String {
+    let char_count = text.chars().count();
+    if char_count <= max_chars {
+        return text.to_string();
+    }
+    if max_chars <= 1 {
+        return "…".to_string();
+    }
+    let prefix_chars = (max_chars - 1) / 2;
+    let suffix_chars = max_chars - 1 - prefix_chars;
+    let mut shortened = text.chars().take(prefix_chars).collect::<String>();
+    shortened.push('…');
+    shortened.extend(text.chars().skip(char_count - suffix_chars));
+    shortened
+}
+
 fn local_info_text(item: &LocalFileItem) -> String {
     format!(
         "path: {}\nsize: {}\nmodified: {}\npermissions: {}\nsymlink: {}",
@@ -3714,29 +3730,45 @@ impl DockBridgeApp {
         if bookmarks.is_empty() {
             return;
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Bookmarks");
-            let mut jump = None;
-            let mut remove = None;
-            for bookmark in bookmarks {
-                if ui.small_button(&bookmark.name).clicked() {
-                    jump = Some(bookmark.path.clone());
-                }
-                if ui.small_button("×").clicked() {
-                    remove = Some(bookmark.id);
-                }
-            }
-            if let Some(path) = jump {
-                match pane {
-                    BookmarkPane::Local => self.navigate_local(path),
-                    BookmarkPane::Remote => self.navigate_remote(path),
-                }
-            }
-            if let Some(id) = remove {
-                self.bookmarks.retain(|bookmark| bookmark.id != id);
-                self.persist_bookmarks();
-            }
+        let mut jump = None;
+        let mut remove = None;
+        ui.menu_button("Bookmarks", |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    for bookmark in &bookmarks {
+                        let label = ellipsize_middle(&bookmark.name, 72);
+                        if ui.button(label).on_hover_text(&bookmark.name).clicked() {
+                            jump = Some(bookmark.path.clone());
+                            ui.close();
+                        }
+                    }
+                });
+            ui.separator();
+            ui.menu_button("Remove Bookmark", |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        for bookmark in &bookmarks {
+                            let label = ellipsize_middle(&bookmark.name, 72);
+                            if ui.button(label).on_hover_text(&bookmark.name).clicked() {
+                                remove = Some(bookmark.id);
+                                ui.close();
+                            }
+                        }
+                    });
+            });
         });
+        if let Some(path) = jump {
+            match pane {
+                BookmarkPane::Local => self.navigate_local(path),
+                BookmarkPane::Remote => self.navigate_remote(path),
+            }
+        }
+        if let Some(id) = remove {
+            self.bookmarks.retain(|bookmark| bookmark.id != id);
+            self.persist_bookmarks();
+        }
     }
 
     fn draw_transfer_panel(&mut self, ctx: &egui::Context) {
@@ -4923,9 +4955,9 @@ impl DockBridgeApp {
 #[cfg(test)]
 mod tests {
     use super::{
-        main_text_input_focused, sort_local_entries, sort_remote_entries, validate_local_move,
-        DockBridgeApp, FileSortColumn, FileSortState, LocalFileItem, MoveValidation,
-        RemoteFileItem,
+        ellipsize_middle, main_text_input_focused, sort_local_entries, sort_remote_entries,
+        validate_local_move, DockBridgeApp, FileSortColumn, FileSortState, LocalFileItem,
+        MoveValidation, RemoteFileItem,
     };
 
     fn local_item(
@@ -5117,5 +5149,14 @@ mod tests {
 
         ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("local-path-edit")));
         assert!(main_text_input_focused(&ctx));
+    }
+
+    #[test]
+    fn middle_ellipsis_preserves_unicode_boundaries() {
+        assert_eq!(ellipsize_middle("short", 10), "short");
+        let long = "averylongprefix-日本語の長いディレクトリ名-with-a-long-suffix";
+        let shortened = ellipsize_middle(long, 20);
+        assert_eq!(shortened.chars().count(), 20);
+        assert!(shortened.contains('…'));
     }
 }
