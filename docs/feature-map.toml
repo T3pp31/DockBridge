@@ -248,6 +248,7 @@ test_ids = [
   "testConnectionRestoreSchedulesSingleLocalReload",
   "testLocalFileTableCachePreservesFolderFirstOrderingAndSkipsUnrelatedChanges",
   "file_sort_preserves_folder_first_ordering",
+  "shift_selection_uses_display_order_in_both_directions",
 ]
 
 [[feature]]

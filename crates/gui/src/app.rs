@@ -192,6 +192,39 @@ fn sort_remote_entries(entries: &mut [RemoteFileItem], sort: FileSortState) {
     });
 }
 
+fn select_file_item(
+    selected: &mut HashSet<String>,
+    anchor: &mut Option<String>,
+    ordered_paths: &[String],
+    target: &str,
+    ctrl: bool,
+    shift: bool,
+) {
+    if shift {
+        if let Some(anchor_path) = anchor.as_deref() {
+            let anchor_index = ordered_paths.iter().position(|path| path == anchor_path);
+            let target_index = ordered_paths.iter().position(|path| path == target);
+            if let (Some(anchor_index), Some(target_index)) = (anchor_index, target_index) {
+                let start = anchor_index.min(target_index);
+                let end = anchor_index.max(target_index);
+                selected.clear();
+                selected.extend(ordered_paths[start..=end].iter().cloned());
+                return;
+            }
+        }
+    }
+
+    if ctrl {
+        if !selected.insert(target.to_string()) {
+            selected.remove(target);
+        }
+    } else {
+        selected.clear();
+        selected.insert(target.to_string());
+    }
+    *anchor = Some(target.to_string());
+}
+
 fn draw_file_sort_header(ui: &mut Ui, sort: &mut FileSortState) {
     let available_width = ui.available_width().min(ui.clip_rect().width());
     let spacing = ui.spacing().item_spacing.x * 2.0;
@@ -223,6 +256,7 @@ struct GuiSession {
     remote_path_edit: String,
     remote_entries: Vec<RemoteFileItem>,
     selected_remote: HashSet<String>,
+    selection_anchor: Option<String>,
     remote_filter: String,
     remote_history: NavigationHistory,
     remote_loading: bool,
@@ -243,6 +277,7 @@ impl GuiSession {
             remote_path_edit: "/".to_string(),
             remote_entries: Vec::new(),
             selected_remote: HashSet::new(),
+            selection_anchor: None,
             remote_filter: String::new(),
             remote_history: NavigationHistory::default(),
             remote_loading: false,
@@ -261,6 +296,7 @@ struct LocalPaneState {
     path_edit: String,
     entries: Vec<LocalFileItem>,
     selected: HashSet<String>,
+    selection_anchor: Option<String>,
     filter: String,
     history: NavigationHistory,
     loading: bool,
@@ -275,6 +311,7 @@ impl LocalPaneState {
             path_edit: initial_path,
             entries: Vec::new(),
             selected: HashSet::new(),
+            selection_anchor: None,
             filter: String::new(),
             history: NavigationHistory::default(),
             loading: false,
@@ -374,6 +411,49 @@ fn release_file_drop_payload(response: &egui::Response) -> Option<std::sync::Arc
 fn visible_drop_target_rect(ui: &Ui, response: &egui::Response) -> Option<egui::Rect> {
     let rect = response.rect.intersect(ui.clip_rect());
     rect.is_positive().then_some(rect)
+}
+
+fn file_drop_hover_label(response: &egui::Response, is_remote_pane: bool) -> Option<&'static str> {
+    if let Some(payload) = response.dnd_hover_payload::<FileDropPayload>() {
+        return match (&*payload, is_remote_pane) {
+            (FileDropPayload::Remote(_), false) => Some("Drop to download"),
+            (FileDropPayload::Local(_), false) => Some("Drop to move"),
+            (FileDropPayload::Local(_), true) => Some("Drop to upload"),
+            (FileDropPayload::Remote(_), true) => Some("Drop to move"),
+        };
+    }
+    let external_file_hover = response.contains_pointer()
+        && !response
+            .ctx
+            .input(|input| input.raw.hovered_files.is_empty());
+    (is_remote_pane && external_file_hover).then_some("Drop to upload")
+}
+
+fn paint_file_drop_target(ui: &Ui, response: &egui::Response, is_remote_pane: bool, label: bool) {
+    let Some(hover_label) = file_drop_hover_label(response, is_remote_pane) else {
+        return;
+    };
+    let Some(rect) = visible_drop_target_rect(ui, response) else {
+        return;
+    };
+    let accent = Color32::from_rgb(40, 120, 220);
+    ui.painter()
+        .rect_filled(rect, 4.0, Color32::from_rgba_unmultiplied(40, 120, 220, 24));
+    ui.painter().rect_stroke(
+        rect,
+        4.0,
+        egui::Stroke::new(2.0, accent),
+        egui::StrokeKind::Inside,
+    );
+    if label {
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            hover_label,
+            egui::FontId::proportional(16.0),
+            ui.visuals().strong_text_color(),
+        );
+    }
 }
 
 fn full_width_file_row(ui: &mut Ui, selected: bool, label: String) -> egui::Response {
@@ -805,6 +885,7 @@ impl DockBridgeApp {
         self.local.history.record(&self.local.current_path.clone());
         self.local.current_path = path;
         self.local.selected.clear();
+        self.local.selection_anchor = None;
         self.reload_local();
     }
 
@@ -989,6 +1070,7 @@ impl DockBridgeApp {
                 session.remote_history.record(&session.remote_path.clone());
                 session.remote_path = path.clone();
                 session.selected_remote.clear();
+                session.selection_anchor = None;
             }
             session.remote_loading = true;
             if let Some(rust_id) = session.rust_id {
@@ -2392,6 +2474,7 @@ impl DockBridgeApp {
         if let Some(target) = self.local.history.back(&self.local.current_path) {
             self.local.current_path = target;
             self.local.selected.clear();
+            self.local.selection_anchor = None;
             self.reload_local();
         }
     }
@@ -2400,6 +2483,7 @@ impl DockBridgeApp {
         if let Some(target) = self.local.history.forward(&self.local.current_path) {
             self.local.current_path = target;
             self.local.selected.clear();
+            self.local.selection_anchor = None;
             self.reload_local();
         }
     }
@@ -2415,6 +2499,7 @@ impl DockBridgeApp {
             if let Some(target) = session.remote_history.back(&session.remote_path) {
                 session.remote_path = target;
                 session.selected_remote.clear();
+                session.selection_anchor = None;
                 session.remote_loading = true;
             }
         }
@@ -2426,6 +2511,7 @@ impl DockBridgeApp {
             if let Some(target) = session.remote_history.forward(&session.remote_path) {
                 session.remote_path = target;
                 session.selected_remote.clear();
+                session.selection_anchor = None;
                 session.remote_loading = true;
             }
         }
@@ -3248,6 +3334,14 @@ impl DockBridgeApp {
             let mut upload_items = Vec::new();
             let mut local_info_item = None;
             let mut local_row_drops = Vec::new();
+            let visible_local_paths = entries
+                .iter()
+                .filter(|item| {
+                    (show_hidden || !item.name.starts_with('.'))
+                        && (filter.is_empty() || item.name.to_lowercase().contains(&filter))
+                })
+                .map(|item| item.path.clone())
+                .collect::<Vec<_>>();
             let (local_drop_response, dropped_payload) =
                 ui.dnd_drop_zone(egui::Frame::default(), |ui| {
                     egui::ScrollArea::vertical()
@@ -3267,6 +3361,7 @@ impl DockBridgeApp {
                                 if let Some(payload) = release_file_drop_payload(&response) {
                                     local_row_drops.push((parent, payload));
                                 }
+                                paint_file_drop_target(ui, &response, false, false);
                             }
                             for item in entries.iter().filter(|item| {
                                 (show_hidden || !item.name.starts_with('.'))
@@ -3305,22 +3400,22 @@ impl DockBridgeApp {
                                     if let Some(payload) = release_file_drop_payload(&response) {
                                         local_row_drops.push((item.path.clone(), payload));
                                     }
+                                    paint_file_drop_target(ui, &response, false, false);
                                 }
                                 if response.clicked() {
                                     Self::clear_keyboard_focus(ui.ctx());
                                     let multi = ui.input(|input| {
                                         input.modifiers.ctrl || input.modifiers.mac_cmd
                                     });
-                                    if multi {
-                                        if self.local.selected.contains(&item.path) {
-                                            self.local.selected.remove(&item.path);
-                                        } else {
-                                            self.local.selected.insert(item.path.clone());
-                                        }
-                                    } else {
-                                        self.local.selected.clear();
-                                        self.local.selected.insert(item.path.clone());
-                                    }
+                                    let shift = ui.input(|input| input.modifiers.shift);
+                                    select_file_item(
+                                        &mut self.local.selected,
+                                        &mut self.local.selection_anchor,
+                                        &visible_local_paths,
+                                        &item.path,
+                                        multi,
+                                        shift,
+                                    );
                                 }
                                 if response.double_clicked() {
                                     if item.is_directory {
@@ -3389,6 +3484,7 @@ impl DockBridgeApp {
                         });
                 });
             self.local_pane_rect = Some(local_drop_response.response.rect);
+            paint_file_drop_target(ui, &local_drop_response.response, false, true);
 
             for (target_directory, payload) in local_row_drops {
                 self.handle_local_drop_payload(&payload, &target_directory);
@@ -3564,6 +3660,14 @@ impl DockBridgeApp {
             let mut chmod_item = None;
             let mut info_item = None;
             let mut remote_row_drops = Vec::new();
+            let visible_remote_paths = entries
+                .iter()
+                .filter(|item| {
+                    (show_hidden || !item.name.starts_with('.'))
+                        && (filter.is_empty() || item.name.to_lowercase().contains(&filter))
+                })
+                .map(|item| item.path.clone())
+                .collect::<Vec<_>>();
             let (remote_drop_response, dropped_payload) =
                 ui.dnd_drop_zone(egui::Frame::default(), |ui| {
                     egui::ScrollArea::vertical()
@@ -3584,6 +3688,7 @@ impl DockBridgeApp {
                     if let Some(payload) = release_file_drop_payload(&response) {
                         remote_row_drops.push((parent, payload));
                     }
+                    paint_file_drop_target(ui, &response, true, false);
                 }
                 for item in entries.iter().filter(|item| {
                     (show_hidden || !item.name.starts_with('.'))
@@ -3621,21 +3726,21 @@ impl DockBridgeApp {
                         if let Some(payload) = release_file_drop_payload(&response) {
                             remote_row_drops.push((item.path.clone(), payload));
                         }
+                        paint_file_drop_target(ui, &response, true, false);
                     }
                     if response.clicked() {
                         Self::clear_keyboard_focus(ui.ctx());
                         let multi = ui.input(|input| input.modifiers.ctrl || input.modifiers.mac_cmd);
                         if let Some(session) = self.active_session_mut() {
-                            if multi {
-                                if session.selected_remote.contains(&item.path) {
-                                    session.selected_remote.remove(&item.path);
-                                } else {
-                                    session.selected_remote.insert(item.path.clone());
-                                }
-                            } else {
-                                session.selected_remote.clear();
-                                session.selected_remote.insert(item.path.clone());
-                            }
+                            let shift = ui.input(|input| input.modifiers.shift);
+                            select_file_item(
+                                &mut session.selected_remote,
+                                &mut session.selection_anchor,
+                                &visible_remote_paths,
+                                &item.path,
+                                multi,
+                                shift,
+                            );
                         }
                     }
                     if response.double_clicked() {
@@ -3704,6 +3809,7 @@ impl DockBridgeApp {
                     });
                 });
             self.remote_pane_rect = Some(remote_drop_response.response.rect);
+            paint_file_drop_target(ui, &remote_drop_response.response, true, true);
 
             for (target_directory, payload) in remote_row_drops {
                 self.handle_remote_drop_payload(&payload, &target_directory);
@@ -5040,9 +5146,9 @@ impl DockBridgeApp {
 #[cfg(test)]
 mod tests {
     use super::{
-        ellipsize_middle, main_text_input_focused, sort_local_entries, sort_remote_entries,
-        validate_local_move, DockBridgeApp, FileSortColumn, FileSortState, LocalFileItem,
-        MoveValidation, RemoteFileItem,
+        ellipsize_middle, main_text_input_focused, select_file_item, sort_local_entries,
+        sort_remote_entries, validate_local_move, DockBridgeApp, FileSortColumn, FileSortState,
+        LocalFileItem, MoveValidation, RemoteFileItem,
     };
 
     fn local_item(
@@ -5243,5 +5349,31 @@ mod tests {
         let shortened = ellipsize_middle(long, 20);
         assert_eq!(shortened.chars().count(), 20);
         assert!(shortened.contains('…'));
+    }
+
+    #[test]
+    fn shift_selection_uses_display_order_in_both_directions() {
+        use std::collections::HashSet;
+
+        let ordered = vec![
+            "/one".to_string(),
+            "/two".to_string(),
+            "/three".to_string(),
+            "/four".to_string(),
+        ];
+        let mut selected = HashSet::new();
+        let mut anchor = None;
+        select_file_item(&mut selected, &mut anchor, &ordered, "/two", false, false);
+        select_file_item(&mut selected, &mut anchor, &ordered, "/four", false, true);
+        assert_eq!(selected.len(), 3);
+        assert!(selected.contains("/two"));
+        assert!(selected.contains("/three"));
+        assert!(selected.contains("/four"));
+        assert_eq!(anchor.as_deref(), Some("/two"));
+
+        select_file_item(&mut selected, &mut anchor, &ordered, "/one", false, true);
+        assert_eq!(selected.len(), 2);
+        assert!(selected.contains("/one"));
+        assert!(selected.contains("/two"));
     }
 }
