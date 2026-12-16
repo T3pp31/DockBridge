@@ -543,6 +543,24 @@ impl DockBridgeApp {
         self.sessions.get_mut(index)
     }
 
+    fn session_origin_label(&self, rust_id: u64) -> String {
+        let Some(session) = self
+            .sessions
+            .iter()
+            .find(|session| session.rust_id == Some(rust_id))
+        else {
+            return format!("session #{rust_id}");
+        };
+        if let Some(endpoint) = &session.endpoint {
+            return format!("{}@{}:{}", endpoint.username, endpoint.host, endpoint.port);
+        }
+        self.profiles
+            .iter()
+            .find(|profile| profile.id == session.profile_id)
+            .map(ConnectionProfileData::endpoint_label)
+            .unwrap_or_else(|| format!("session #{rust_id}"))
+    }
+
     fn connected_session_for_endpoint(
         &self,
         endpoint: &TransferEndpointItem,
@@ -3754,12 +3772,14 @@ impl DockBridgeApp {
         let Some(pending) = self.pending_overwrites.front().cloned() else {
             return;
         };
+        let origin = self.session_origin_label(pending.session_id);
         let mut open = true;
         let mut replace = false;
         egui::Window::new("既存ファイルを置き換えますか？")
             .collapsible(false)
             .show(ctx, |ui| {
                 ui.label("転送先に同名の項目がある可能性があります。置き換えますか？");
+                ui.label(format!("接続: {origin}"));
                 ui.label(&pending.destination_label);
                 ui.horizontal(|ui| {
                     if ui.button("既存を保持").clicked() {
@@ -4279,12 +4299,14 @@ impl DockBridgeApp {
             }
         }
         if let Some(target) = self.remote_delete_target.clone() {
+            let origin = self.session_origin_label(target.session_id);
             let mut open = true;
             let mut confirm = false;
             egui::Window::new("Delete remote item?")
                 .collapsible(false)
                 .show(ctx, |ui| {
                     ui.label("このリモート項目を削除します。この操作は元に戻せません。");
+                    ui.label(format!("接続: {origin}"));
                     ui.label(&target.path);
                     if target.recursive {
                         ui.colored_label(
