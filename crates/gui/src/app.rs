@@ -460,6 +460,30 @@ impl DockBridgeApp {
         }
     }
 
+    fn set_active_session(&mut self, ui_id: Option<Uuid>) {
+        if self.active_session_ui_id == ui_id {
+            return;
+        }
+        self.active_session_ui_id = ui_id;
+        self.pending_overwrites.clear();
+        self.remote_delete_target = None;
+        self.chmod_target = None;
+        if self
+            .rename_target
+            .as_ref()
+            .is_some_and(|(is_local, _, _)| !*is_local)
+        {
+            self.rename_target = None;
+        }
+        if self
+            .mkdir_target
+            .as_ref()
+            .is_some_and(|(is_local, _)| !*is_local)
+        {
+            self.mkdir_target = None;
+        }
+    }
+
     fn active_session(&self) -> Option<&GuiSession> {
         self.active_session_ui_id
             .and_then(|id| self.sessions.iter().find(|session| session.ui_id == id))
@@ -911,7 +935,7 @@ impl DockBridgeApp {
         let request_id = Uuid::new_v4();
         self.sessions
             .push(GuiSession::connecting(request_id, pending.profile.id));
-        self.active_session_ui_id = Some(request_id);
+        self.set_active_session(Some(request_id));
         self.backend.send(BackendCommand::Connect {
             request_id,
             profile: record,
@@ -1210,12 +1234,13 @@ impl DockBridgeApp {
                     self.save_session_paths(profile_id, &remote_path);
                     self.sessions.remove(position);
                     if self.active_session_ui_id == Some(removed_ui_id) {
-                        self.active_session_ui_id = self
+                        let fallback = self
                             .sessions
                             .iter()
                             .rev()
                             .find(|session| session.is_connected())
                             .map(|session| session.ui_id);
+                        self.set_active_session(fallback);
                     }
                 }
             }
@@ -2018,7 +2043,7 @@ impl DockBridgeApp {
                             }
                         });
                     if selected != self.active_session_ui_id {
-                        self.active_session_ui_id = selected;
+                        self.set_active_session(selected);
                     }
                 }
 
@@ -2257,7 +2282,7 @@ impl DockBridgeApp {
                     });
                 }
                 if let Some(ui_id) = activate_session {
-                    self.active_session_ui_id = Some(ui_id);
+                    self.set_active_session(Some(ui_id));
                 }
                 if let Some(ui_id) = disconnect_session {
                     self.disconnect_ui_session(ui_id);
