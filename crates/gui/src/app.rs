@@ -1573,7 +1573,7 @@ impl DockBridgeApp {
             Ok(watcher) => {
                 edit.watcher = Some(watcher);
                 edit.status = "watching".to_string();
-                if let Err(error) = platform::open_path(&edit.local_path) {
+                if let Err(error) = platform::open_remote_edit_path(&edit.local_path) {
                     edit.error = Some(format!("外部アプリで開けません: {error}"));
                 }
             }

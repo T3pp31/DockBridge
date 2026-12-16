@@ -196,6 +196,21 @@ pub fn register_sftp_url_handler() -> Result<String, String> {
     }
 }
 
+pub fn open_remote_edit_path(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("notepad.exe")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        open_path(path)
+    }
+}
+
 pub fn open_path(path: &Path) -> Result<(), String> {
     open::that(path).map_err(|error| error.to_string())
 }
