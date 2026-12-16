@@ -270,6 +270,132 @@ fn move_local_to_trash(_path: &Path) -> std::io::Result<()> {
     ))
 }
 
+fn copy_file_no_overwrite(
+    source: &Path,
+    destination: &Path,
+    created_paths: &mut Vec<PathBuf>,
+) -> std::io::Result<()> {
+    let mut input = fs::File::open(source)?;
+    let mut output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destination)?;
+    created_paths.push(destination.to_path_buf());
+    std::io::copy(&mut input, &mut output)?;
+    output.sync_all()
+}
+
+fn create_symlink(original: &Path, link: &Path, target_is_directory: bool) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let _ = target_is_directory;
+        std::os::unix::fs::symlink(original, link)
+    }
+    #[cfg(windows)]
+    {
+        if target_is_directory {
+            std::os::windows::fs::symlink_dir(original, link)
+        } else {
+            std::os::windows::fs::symlink_file(original, link)
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (original, link, target_is_directory);
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "symlink copy is unsupported on this platform",
+        ))
+    }
+}
+
+fn copy_entry_no_overwrite(
+    source: &Path,
+    destination: &Path,
+    created_paths: &mut Vec<PathBuf>,
+) -> std::io::Result<()> {
+    let metadata = fs::symlink_metadata(source)?;
+    if metadata.file_type().is_symlink() {
+        let original = fs::read_link(source)?;
+        #[cfg(windows)]
+        let target_is_directory = fs::metadata(source)?.is_dir();
+        #[cfg(not(windows))]
+        let target_is_directory = false;
+        create_symlink(&original, destination, target_is_directory)?;
+        created_paths.push(destination.to_path_buf());
+        Ok(())
+    } else if metadata.is_dir() {
+        fs::create_dir(destination)?;
+        created_paths.push(destination.to_path_buf());
+        for entry in fs::read_dir(source)? {
+            let entry = entry?;
+            copy_entry_no_overwrite(
+                &entry.path(),
+                &destination.join(entry.file_name()),
+                created_paths,
+            )?;
+        }
+        fs::set_permissions(destination, metadata.permissions())
+    } else if metadata.is_file() {
+        copy_file_no_overwrite(source, destination, created_paths)?;
+        fs::set_permissions(destination, metadata.permissions())
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "unsupported file type for cross-device move",
+        ))
+    }
+}
+
+fn remove_created_entries(paths: &[PathBuf]) {
+    for path in paths.iter().rev() {
+        match fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
+                let _ = fs::remove_dir(path);
+            }
+            Ok(_) => {
+                let _ = fs::remove_file(path);
+            }
+            Err(_) => {}
+        }
+    }
+}
+
+fn copy_then_remove_entry(source: &Path, destination: &Path) -> std::io::Result<()> {
+    let mut created_paths = Vec::new();
+    if let Err(error) = copy_entry_no_overwrite(source, destination, &mut created_paths) {
+        remove_created_entries(&created_paths);
+        return Err(error);
+    }
+
+    let metadata = fs::symlink_metadata(source)?;
+    let remove_result = if metadata.is_dir() && !metadata.file_type().is_symlink() {
+        fs::remove_dir_all(source)
+    } else {
+        fs::remove_file(source)
+    };
+    if remove_result.is_err() {
+        remove_created_entries(&created_paths);
+    }
+    remove_result
+}
+
+fn move_local_entry(source: &Path, destination: &Path) -> std::io::Result<()> {
+    if fs::symlink_metadata(destination).is_ok() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "move destination already exists",
+        ));
+    }
+    match fs::rename(source, destination) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+            copy_then_remove_entry(source, destination)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub fn spawn_local_operation(
     operation: LocalOperation,
     path: PathBuf,
@@ -280,9 +406,11 @@ pub fn spawn_local_operation(
         let event_path = path.display().to_string();
         let result = match operation {
             LocalOperation::CreateDirectory => fs::create_dir(&path),
-            LocalOperation::Rename => {
+            LocalOperation::Rename | LocalOperation::Move => {
                 if let Some(destination) = destination {
-                    if fs::symlink_metadata(&destination).is_ok() {
+                    if operation == LocalOperation::Move {
+                        move_local_entry(&path, &destination)
+                    } else if fs::symlink_metadata(&destination).is_ok() {
                         Err(std::io::Error::new(
                             std::io::ErrorKind::AlreadyExists,
                             "rename destination already exists",
@@ -610,6 +738,57 @@ mod tests {
         let entries = list_local_directory(temp.path()).expect("list");
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "visible");
+    }
+
+    #[test]
+    fn copy_then_remove_entry_copies_nested_tree_without_overwrite() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let source = temp.path().join("source");
+        let nested = source.join("nested");
+        fs::create_dir_all(&nested).expect("source dirs");
+        fs::write(nested.join("file.txt"), b"contents").expect("source file");
+        let destination = temp.path().join("destination");
+
+        copy_then_remove_entry(&source, &destination).expect("copy move");
+        assert!(!source.exists());
+        assert_eq!(
+            fs::read(destination.join("nested/file.txt")).expect("copied file"),
+            b"contents"
+        );
+    }
+
+    #[test]
+    fn copy_then_remove_entry_preserves_existing_destination_on_conflict() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let source = temp.path().join("source");
+        let destination = temp.path().join("destination");
+        fs::write(&source, b"source").expect("source");
+        fs::write(&destination, b"destination").expect("destination");
+
+        assert!(copy_then_remove_entry(&source, &destination).is_err());
+        assert_eq!(fs::read(&source).expect("source remains"), b"source");
+        assert_eq!(
+            fs::read(&destination).expect("destination remains"),
+            b"destination"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_then_remove_entry_preserves_symlink() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let source = temp.path().join("source");
+        fs::create_dir(&source).expect("source dir");
+        fs::write(source.join("target.txt"), b"target").expect("target");
+        std::os::unix::fs::symlink("target.txt", source.join("link")).expect("symlink");
+        let destination = temp.path().join("destination");
+
+        copy_then_remove_entry(&source, &destination).expect("copy move");
+        assert!(!source.exists());
+        assert_eq!(
+            fs::read_link(destination.join("link")).expect("copied symlink"),
+            Path::new("target.txt")
+        );
     }
 
     #[cfg(target_os = "linux")]

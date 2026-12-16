@@ -27,6 +27,7 @@ pub struct LocalFileItem {
 pub enum LocalOperation {
     CreateDirectory,
     Rename,
+    Move,
     Delete,
 }
 

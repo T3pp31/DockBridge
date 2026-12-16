@@ -745,7 +745,7 @@ impl DockBridgeApp {
                 MoveValidation::Valid => {
                     if let Some(name) = Path::new(source).file_name() {
                         platform::spawn_local_operation(
-                            LocalOperation::Rename,
+                            LocalOperation::Move,
                             PathBuf::from(source),
                             Some(Path::new(target_directory).join(name)),
                             self.event_sender.clone(),
