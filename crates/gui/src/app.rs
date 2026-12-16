@@ -2529,6 +2529,53 @@ impl DockBridgeApp {
         }
     }
 
+    fn open_focused_selection(&mut self) {
+        match self.focused_pane {
+            PaneFocus::Local => {
+                if self.local.selected.len() != 1 {
+                    return;
+                }
+                let Some(path) = self.local.selected.iter().next().cloned() else {
+                    return;
+                };
+                let filter = self.local.filter.to_lowercase();
+                let Some(item) = self.local.entries.iter().find(|item| {
+                    item.path == path
+                        && file_item_visible(&item.name, self.settings.show_hidden_files, &filter)
+                }) else {
+                    return;
+                };
+                if item.is_directory {
+                    self.navigate_local(item.path.clone());
+                } else if let Err(error) = platform::open_path(Path::new(&item.path)) {
+                    self.action_error = Some(error);
+                }
+            }
+            PaneFocus::Remote => {
+                let Some(session) = self.active_session() else {
+                    return;
+                };
+                if session.selected_remote.len() != 1 {
+                    return;
+                }
+                let Some(path) = session.selected_remote.iter().next().cloned() else {
+                    return;
+                };
+                let filter = session.remote_filter.to_lowercase();
+                let Some(item) = session.remote_entries.iter().find(|item| {
+                    item.path == path && file_item_visible(&item.name, session.show_hidden, &filter)
+                }) else {
+                    return;
+                };
+                if item.is_directory || item.symlink_target_is_dir == Some(true) {
+                    self.navigate_remote(item.path.clone());
+                } else {
+                    self.start_remote_edit(item.path.clone());
+                }
+            }
+        }
+    }
+
     fn handle_keyboard_shortcuts(&mut self, ctx: &egui::Context) {
         let dialog_open = self.profile_form.is_some()
             || self.pending_connect.is_some()
@@ -2549,6 +2596,8 @@ impl DockBridgeApp {
         if dialog_open || main_text_input_focused(ctx) {
             return;
         }
+        let enter =
+            ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
         let (
             command,
             shift,
@@ -2605,6 +2654,9 @@ impl DockBridgeApp {
                 input.consume_key(egui::Modifiers::COMMAND, egui::Key::I),
             )
         });
+        if enter {
+            self.open_focused_selection();
+        }
         if !command {
             return;
         }
@@ -3193,7 +3245,7 @@ impl DockBridgeApp {
             let mut reveal_item = None;
             let mut rename_item = None;
             let mut delete_item = None;
-            let mut upload_item = None;
+            let mut upload_items = Vec::new();
             let mut local_info_item = None;
             let mut local_row_drops = Vec::new();
             let (local_drop_response, dropped_payload) =
@@ -3291,8 +3343,24 @@ impl DockBridgeApp {
                                         reveal_item = Some(item.path.clone());
                                         ui.close();
                                     }
-                                    if ui.button("Upload").clicked() {
-                                        upload_item = Some(item.path.clone());
+                                    let upload_selection = selected
+                                        && selected_local_paths.len() > 1
+                                        && selected_local_paths.contains(&item.path);
+                                    let upload_label = if upload_selection {
+                                        format!("Upload {} Items", selected_local_paths.len())
+                                    } else {
+                                        "Upload".to_string()
+                                    };
+                                    if ui.button(upload_label).clicked() {
+                                        if upload_selection {
+                                            upload_items = selected_local_paths
+                                                .iter()
+                                                .cloned()
+                                                .collect::<Vec<_>>();
+                                            upload_items.sort();
+                                        } else {
+                                            upload_items = vec![item.path.clone()];
+                                        }
                                         ui.close();
                                     }
                                     if ui.button("Rename").clicked() {
@@ -3354,23 +3422,25 @@ impl DockBridgeApp {
             if let Some(path) = delete_item {
                 self.local_delete_target = Some(path);
             }
-            if let Some(path) = upload_item {
+            if !upload_items.is_empty() {
                 if let Some((session, rust_id)) = self
                     .active_session()
                     .and_then(|session| session.rust_id.map(|rust_id| (session, rust_id)))
                 {
                     let remote_dir = session.remote_path.clone();
-                    let name = Path::new(&path)
-                        .file_name()
-                        .map(|name| name.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "item".to_string());
-                    self.request_transfer(PendingOverwrite {
-                        session_id: rust_id,
-                        direction: TransferDirectionItem::Upload,
-                        source_path: path,
-                        destination_directory: remote_dir.clone(),
-                        destination_label: Self::join_remote(&remote_dir, &name),
-                    });
+                    for path in upload_items {
+                        let name = Path::new(&path)
+                            .file_name()
+                            .map(|name| name.to_string_lossy().to_string())
+                            .unwrap_or_else(|| "item".to_string());
+                        self.request_transfer(PendingOverwrite {
+                            session_id: rust_id,
+                            direction: TransferDirectionItem::Upload,
+                            source_path: path,
+                            destination_directory: remote_dir.clone(),
+                            destination_label: Self::join_remote(&remote_dir, &name),
+                        });
+                    }
                 }
             }
             if let Some(info) = local_info_item {
@@ -3487,7 +3557,7 @@ impl DockBridgeApp {
                 .unwrap_or_default();
             sort_remote_entries(&mut entries, remote_sort);
             let mut navigate_to = None;
-            let mut download_item = None;
+            let mut download_items = Vec::new();
             let mut edit_item = None;
             let mut rename_item = None;
             let mut delete_item = None;
@@ -3580,8 +3650,21 @@ impl DockBridgeApp {
                             ui.ctx().copy_text(item.path.clone());
                             ui.close();
                         }
-                        if ui.button("Download").clicked() {
-                            download_item = Some(item.path.clone());
+                        let download_selection = selected
+                            && selected_paths.len() > 1
+                            && selected_paths.contains(&item.path);
+                        let download_label = if download_selection {
+                            format!("Download {} Items", selected_paths.len())
+                        } else {
+                            "Download".to_string()
+                        };
+                        if ui.button(download_label).clicked() {
+                            if download_selection {
+                                download_items = selected_paths.iter().cloned().collect::<Vec<_>>();
+                                download_items.sort();
+                            } else {
+                                download_items = vec![item.path.clone()];
+                            }
                             ui.close();
                         }
                         if !item.is_directory && ui.button("外部アプリで編集").clicked() {
@@ -3637,20 +3720,22 @@ impl DockBridgeApp {
             if let Some(path) = navigate_to {
                 self.navigate_remote(path);
             }
-            if let Some(path) = download_item {
+            if !download_items.is_empty() {
                 if let Some(rust_id) = self
                     .active_session()
                     .and_then(|session| session.rust_id)
                 {
                     let local_dir = self.local.current_path.clone();
-                    let name = Self::remote_basename(&path);
-                    self.request_transfer(PendingOverwrite {
-                        session_id: rust_id,
-                        direction: TransferDirectionItem::Download,
-                        source_path: path,
-                        destination_directory: local_dir.clone(),
-                        destination_label: Path::new(&local_dir).join(name).display().to_string(),
-                    });
+                    for path in download_items {
+                        let name = Self::remote_basename(&path);
+                        self.request_transfer(PendingOverwrite {
+                            session_id: rust_id,
+                            direction: TransferDirectionItem::Download,
+                            source_path: path,
+                            destination_directory: local_dir.clone(),
+                            destination_label: Path::new(&local_dir).join(name).display().to_string(),
+                        });
+                    }
                 }
             }
             if let Some(path) = edit_item {
