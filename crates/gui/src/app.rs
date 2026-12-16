@@ -3448,14 +3448,14 @@ impl DockBridgeApp {
                         ui.label("connection timeout (秒)");
                         ui.add(
                             egui::DragValue::new(&mut draft.connection_timeout_secs)
-                                .range(1..=86_400),
+                                .range(1..=3_600),
                         );
                     });
                     ui.horizontal(|ui| {
                         ui.label("health check interval (秒)");
                         ui.add(
                             egui::DragValue::new(&mut draft.session_health_check_interval_secs)
-                                .range(1..=86_400),
+                                .range(1..=3_600),
                         );
                     });
                     ui.horizontal(|ui| {
@@ -3480,16 +3480,14 @@ impl DockBridgeApp {
                         ui.label("keepalive interval (秒)");
                         ui.add(
                             egui::DragValue::new(&mut draft.ssh_keepalive_interval_secs)
-                                .range(0..=86_400),
+                                .range(0..=3_600),
                         );
                     });
                     ui.separator();
                     ui.heading("転送");
                     ui.horizontal(|ui| {
                         ui.label("retry count");
-                        ui.add(
-                            egui::DragValue::new(&mut draft.transfer_retry_count).range(0..=100),
-                        );
+                        ui.add(egui::DragValue::new(&mut draft.transfer_retry_count).range(0..=10));
                     });
                     ui.horizontal(|ui| {
                         ui.label("chunk size bytes");
@@ -3598,7 +3596,7 @@ impl DockBridgeApp {
                         ui.label("max depth");
                         ui.add(
                             egui::DragValue::new(&mut draft.directory_walk_max_depth)
-                                .range(1..=512),
+                                .range(1..=1_024),
                         );
                     });
                     ui.horizontal(|ui| {

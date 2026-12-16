@@ -377,13 +377,21 @@ impl Default for GuiSettings {
 
 impl GuiSettings {
     pub fn normalized(mut self) -> Self {
-        self.connection_timeout_secs = self.connection_timeout_secs.clamp(1, 86_400);
-        self.session_health_check_interval_secs = self.session_health_check_interval_secs.max(1);
-        self.transfer_retry_count = self.transfer_retry_count.min(100);
+        self.connection_timeout_secs = self.connection_timeout_secs.clamp(1, 3_600);
+        self.session_health_check_interval_secs =
+            self.session_health_check_interval_secs.clamp(1, 3_600);
+        if let Some(timeout) = self.ssh_inactivity_timeout_secs {
+            self.ssh_inactivity_timeout_secs = Some(timeout.clamp(1, 86_400));
+        }
+        self.ssh_keepalive_interval_secs = self.ssh_keepalive_interval_secs.clamp(0, 3_600);
+        self.transfer_retry_count = self.transfer_retry_count.min(10);
         self.transfer_chunk_size_bytes = self.transfer_chunk_size_bytes.clamp(4_096, 8_388_608);
         self.transfer_download_pipeline_depth = self.transfer_download_pipeline_depth.clamp(1, 256);
         self.transfer_upload_pipeline_depth = self.transfer_upload_pipeline_depth.clamp(1, 256);
         self.transfer_file_parallelism = self.transfer_file_parallelism.clamp(1, 4);
+        self.directory_walk_max_files = self.directory_walk_max_files.max(1);
+        self.directory_walk_max_depth = self.directory_walk_max_depth.clamp(1, 1_024);
+        self.directory_walk_max_total_bytes = self.directory_walk_max_total_bytes.max(1);
         if self.default_local_path.trim().is_empty() {
             self.default_local_path = Self::default().default_local_path;
         }
