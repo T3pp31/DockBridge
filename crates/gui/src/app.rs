@@ -193,7 +193,7 @@ fn sort_remote_entries(entries: &mut [RemoteFileItem], sort: FileSortState) {
 }
 
 fn draw_file_sort_header(ui: &mut Ui, sort: &mut FileSortState) {
-    let available_width = ui.available_width();
+    let available_width = ui.available_width().min(ui.clip_rect().width());
     let spacing = ui.spacing().item_spacing.x * 2.0;
     let size_width = (available_width * 0.2).clamp(48.0, 90.0);
     let modified_width = (available_width * 0.3).clamp(70.0, 130.0);
@@ -3714,7 +3714,7 @@ impl DockBridgeApp {
         if bookmarks.is_empty() {
             return;
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Bookmarks");
             let mut jump = None;
             let mut remove = None;
