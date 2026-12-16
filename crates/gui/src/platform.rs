@@ -10,6 +10,14 @@ use sha2::{Digest, Sha256};
 
 use crate::backend::{LocalFileItem, LocalOperation, RemoteEditWatchEvent, UiEvent};
 
+fn spawn_reaped(command: &mut Command) -> Result<(), String> {
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 pub fn spawn_list_local_directory(path: PathBuf, events: Sender<UiEvent>) {
     thread::spawn(move || {
         let event_path = path.display().to_string();
@@ -198,20 +206,11 @@ pub fn register_sftp_url_handler() -> Result<String, String> {
 pub fn open_remote_edit_path(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        return Command::new("notepad.exe")
-            .arg(path)
-            .spawn()
-            .map(|_| ())
-            .map_err(|error| error.to_string());
+        return spawn_reaped(Command::new("notepad.exe").arg(path));
     }
     #[cfg(target_os = "macos")]
     {
-        return Command::new("open")
-            .args(["-a", "TextEdit"])
-            .arg(path)
-            .spawn()
-            .map(|_| ())
-            .map_err(|error| error.to_string());
+        return spawn_reaped(Command::new("open").args(["-a", "TextEdit"]).arg(path));
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -225,7 +224,7 @@ pub fn open_remote_edit_path(path: &Path) -> Result<(), String> {
             "leafpad",
             "code",
         ] {
-            if Command::new(editor).arg(path).spawn().is_ok() {
+            if spawn_reaped(Command::new(editor).arg(path)).is_ok() {
                 return Ok(());
             }
         }
