@@ -494,6 +494,7 @@ test_ids = [
   "testCheckForUpdateWiresRetryAfterDeltaSecondsToRateLimitError",
   "testCheckForUpdateWiresRetryAfterHttpDateToRateLimitError",
   "release_and_download_url_validation",
+  "release_eligibility_rejects_current_and_skipped_versions",
   "expected_asset_name_matches_platform_archive",
 ]
 

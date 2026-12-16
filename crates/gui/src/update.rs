@@ -100,6 +100,20 @@ fn expected_asset_name(version: &str) -> String {
     return format!("DockBridge-{version}.zip");
 }
 
+fn release_eligibility(
+    version: &str,
+    current_version: &str,
+    skipped_version: Option<&str>,
+) -> Result<(), &'static str> {
+    if !is_newer_version(version, current_version) {
+        return Err("最新バージョンを利用中です");
+    }
+    if skipped_version == Some(version) {
+        return Err("このバージョンはスキップされています");
+    }
+    Ok(())
+}
+
 async fn check_update(skipped_version: Option<String>) -> Result<UpdateInfo, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
@@ -137,12 +151,8 @@ async fn check_update(skipped_version: Option<String>) -> Result<UpdateInfo, Str
         .strip_prefix('v')
         .unwrap_or(&release.tag_name)
         .to_string();
-    if !is_newer_version(&version, CURRENT_VERSION) {
-        return Err("最新バージョンを利用中です".to_string());
-    }
-    if skipped_version.as_deref() == Some(version.as_str()) {
-        return Err("このバージョンはスキップされています".to_string());
-    }
+    release_eligibility(&version, CURRENT_VERSION, skipped_version.as_deref())
+        .map_err(str::to_string)?;
     let release_url = validate_release_url(&release.html_url)
         .ok_or_else(|| "release page URL failed validation".to_string())?;
     let expected = expected_asset_name(&version);
@@ -290,6 +300,20 @@ mod tests {
             Some("a".repeat(64))
         );
         assert_eq!(checksum_from_text("bad"), None);
+    }
+
+    #[test]
+    fn release_eligibility_rejects_current_and_skipped_versions() {
+        assert!(release_eligibility("1.3.0", "1.2.0", None).is_ok());
+        assert_eq!(
+            release_eligibility("1.2.0", "1.2.0", None),
+            Err("最新バージョンを利用中です")
+        );
+        assert_eq!(
+            release_eligibility("1.3.0", "1.2.0", Some("1.3.0")),
+            Err("このバージョンはスキップされています")
+        );
+        assert!(release_eligibility("1.3.0", "1.2.0", Some("1.4.0")).is_ok());
     }
 
     #[test]
