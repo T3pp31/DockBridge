@@ -276,6 +276,15 @@ fn canonical_or_original(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+fn normalize_preserving_final_component(path: &Path) -> PathBuf {
+    if let Some(file_name) = path.file_name() {
+        let parent = path.parent().unwrap_or_else(|| Path::new("/"));
+        canonical_or_original(parent).join(file_name)
+    } else {
+        canonical_or_original(path)
+    }
+}
+
 fn validate_local_move(source: &str, target_directory: &str) -> MoveValidation {
     let source_path = Path::new(source);
     let Some(file_name) = source_path.file_name() else {
@@ -284,17 +293,23 @@ fn validate_local_move(source: &str, target_directory: &str) -> MoveValidation {
     let parent = source_path.parent().unwrap_or_else(|| Path::new("/"));
     let canonical_parent = canonical_or_original(parent);
     let normalized_source = canonical_parent.join(file_name);
-    let normalized_target = canonical_or_original(Path::new(target_directory));
+    let target_path = Path::new(target_directory);
+    let normalized_target = normalize_preserving_final_component(target_path);
+    let resolved_target = canonical_or_original(target_path);
 
-    if canonical_parent == normalized_target {
+    if canonical_parent == resolved_target {
         return MoveValidation::NoOp;
     }
     if normalized_source == normalized_target || normalized_target.starts_with(&normalized_source) {
         return MoveValidation::Invalid;
     }
-    if let Ok(resolved_source) = std::fs::canonicalize(source_path) {
-        if normalized_target == resolved_source || normalized_target.starts_with(&resolved_source) {
-            return MoveValidation::Invalid;
+    let source_is_symlink = std::fs::symlink_metadata(source_path)
+        .is_ok_and(|metadata| metadata.file_type().is_symlink());
+    if !source_is_symlink {
+        if let Ok(resolved_source) = std::fs::canonicalize(source_path) {
+            if resolved_target == resolved_source || resolved_target.starts_with(&resolved_source) {
+                return MoveValidation::Invalid;
+            }
         }
     }
     MoveValidation::Valid
@@ -4830,6 +4845,28 @@ mod tests {
 
         assert_eq!(
             validate_local_move(link.to_str().expect("utf8"), link.to_str().expect("utf8")),
+            MoveValidation::Invalid
+        );
+        assert_eq!(
+            validate_local_move(link.to_str().expect("utf8"), target.to_str().expect("utf8")),
+            MoveValidation::Valid
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_move_validation_rejects_directory_into_symlinked_descendant() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let target = temp.path().join("target");
+        std::fs::create_dir(&target).expect("target");
+        let alias = temp.path().join("alias");
+        std::os::unix::fs::symlink(&target, &alias).expect("symlink");
+
+        assert_eq!(
+            validate_local_move(
+                target.to_str().expect("utf8"),
+                alias.to_str().expect("utf8")
+            ),
             MoveValidation::Invalid
         );
     }
