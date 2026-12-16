@@ -192,6 +192,14 @@ fn sort_remote_entries(entries: &mut [RemoteFileItem], sort: FileSortState) {
     });
 }
 
+fn visible_selected_paths(selected: &HashSet<String>, ordered_paths: &[String]) -> Vec<String> {
+    ordered_paths
+        .iter()
+        .filter(|path| selected.contains(*path))
+        .cloned()
+        .collect()
+}
+
 fn select_file_item(
     selected: &mut HashSet<String>,
     anchor: &mut Option<String>,
@@ -1566,7 +1574,18 @@ impl DockBridgeApp {
             return;
         };
         let remote_dir = session.remote_path.clone();
-        let selected: Vec<String> = self.local.selected.iter().cloned().collect();
+        let filter = self.local.filter.to_lowercase();
+        let show_hidden = self.settings.show_hidden_files;
+        let selected: Vec<String> = self
+            .local
+            .entries
+            .iter()
+            .filter(|item| {
+                self.local.selected.contains(&item.path)
+                    && file_item_visible(&item.name, show_hidden, &filter)
+            })
+            .map(|item| item.path.clone())
+            .collect();
         for path in selected {
             let name = Path::new(&path)
                 .file_name()
@@ -1591,7 +1610,16 @@ impl DockBridgeApp {
             return;
         };
         let local_dir = self.local.current_path.clone();
-        let selected: Vec<String> = session.selected_remote.iter().cloned().collect();
+        let filter = session.remote_filter.to_lowercase();
+        let selected: Vec<String> = session
+            .remote_entries
+            .iter()
+            .filter(|item| {
+                session.selected_remote.contains(&item.path)
+                    && file_item_visible(&item.name, session.show_hidden, &filter)
+            })
+            .map(|item| item.path.clone())
+            .collect();
         for path in selected {
             let name = Self::remote_basename(&path);
             self.request_transfer(PendingOverwrite {
@@ -3344,6 +3372,8 @@ impl DockBridgeApp {
                 })
                 .map(|item| item.path.clone())
                 .collect::<Vec<_>>();
+            let selected_visible_local_paths =
+                visible_selected_paths(&selected_local_paths, &visible_local_paths);
             let (local_drop_response, dropped_payload) =
                 ui.dnd_drop_zone(egui::Frame::default(), |ui| {
                     egui::ScrollArea::vertical()
@@ -3386,17 +3416,13 @@ impl DockBridgeApp {
                                 );
                                 let response = full_width_file_row(ui, selected, label);
                                 if response.drag_started() {
-                                    let drag_paths =
-                                        if selected && selected_local_paths.contains(&item.path) {
-                                            let mut paths = selected_local_paths
-                                                .iter()
-                                                .cloned()
-                                                .collect::<Vec<_>>();
-                                            paths.sort();
-                                            paths
-                                        } else {
-                                            vec![item.path.clone()]
-                                        };
+                                    let drag_paths = if selected
+                                        && selected_visible_local_paths.contains(&item.path)
+                                    {
+                                        selected_visible_local_paths.clone()
+                                    } else {
+                                        vec![item.path.clone()]
+                                    };
                                     response.dnd_set_drag_payload(FileDropPayload::Local(
                                         LocalDragPayload { paths: drag_paths },
                                     ));
@@ -3449,23 +3475,22 @@ impl DockBridgeApp {
                                         ui.close();
                                     }
                                     let upload_selection = selected
-                                        && selected_local_paths.len() > 1
-                                        && selected_local_paths.contains(&item.path);
+                                        && selected_visible_local_paths.len() > 1
+                                        && selected_visible_local_paths.contains(&item.path);
                                     let upload_label = if upload_selection {
-                                        format!("Upload {} Items", selected_local_paths.len())
+                                        format!(
+                                            "Upload {} Items",
+                                            selected_visible_local_paths.len()
+                                        )
                                     } else {
                                         "Upload".to_string()
                                     };
                                     if ui.button(upload_label).clicked() {
-                                        if upload_selection {
-                                            upload_items = selected_local_paths
-                                                .iter()
-                                                .cloned()
-                                                .collect::<Vec<_>>();
-                                            upload_items.sort();
+                                        upload_items = if upload_selection {
+                                            selected_visible_local_paths.clone()
                                         } else {
-                                            upload_items = vec![item.path.clone()];
-                                        }
+                                            vec![item.path.clone()]
+                                        };
                                         ui.close();
                                     }
                                     if ui.button("Rename").clicked() {
@@ -3684,6 +3709,8 @@ impl DockBridgeApp {
                 })
                 .map(|item| item.path.clone())
                 .collect::<Vec<_>>();
+            let selected_visible_remote_paths =
+                visible_selected_paths(&selected_paths, &visible_remote_paths);
             let (remote_drop_response, dropped_payload) =
                 ui.dnd_drop_zone(egui::Frame::default(), |ui| {
                     egui::ScrollArea::vertical()
@@ -3720,10 +3747,10 @@ impl DockBridgeApp {
                     );
                     let response = full_width_file_row(ui, selected, label);
                     if response.drag_started() {
-                        let drag_paths = if selected && selected_paths.contains(&item.path) {
-                            let mut paths = selected_paths.iter().cloned().collect::<Vec<_>>();
-                            paths.sort();
-                            paths
+                        let drag_paths = if selected
+                            && selected_visible_remote_paths.contains(&item.path)
+                        {
+                            selected_visible_remote_paths.clone()
                         } else {
                             vec![item.path.clone()]
                         };
@@ -3774,20 +3801,19 @@ impl DockBridgeApp {
                             ui.close();
                         }
                         let download_selection = selected
-                            && selected_paths.len() > 1
-                            && selected_paths.contains(&item.path);
+                            && selected_visible_remote_paths.len() > 1
+                            && selected_visible_remote_paths.contains(&item.path);
                         let download_label = if download_selection {
-                            format!("Download {} Items", selected_paths.len())
+                            format!("Download {} Items", selected_visible_remote_paths.len())
                         } else {
                             "Download".to_string()
                         };
                         if ui.button(download_label).clicked() {
-                            if download_selection {
-                                download_items = selected_paths.iter().cloned().collect::<Vec<_>>();
-                                download_items.sort();
+                            download_items = if download_selection {
+                                selected_visible_remote_paths.clone()
                             } else {
-                                download_items = vec![item.path.clone()];
-                            }
+                                vec![item.path.clone()]
+                            };
                             ui.close();
                         }
                         if !item.is_directory && ui.button("外部アプリで編集").clicked() {
@@ -5165,8 +5191,8 @@ impl DockBridgeApp {
 mod tests {
     use super::{
         ellipsize_middle, main_text_input_focused, select_file_item, sort_local_entries,
-        sort_remote_entries, validate_local_move, DockBridgeApp, FileSortColumn, FileSortState,
-        LocalFileItem, MoveValidation, RemoteFileItem,
+        sort_remote_entries, validate_local_move, visible_selected_paths, DockBridgeApp,
+        FileSortColumn, FileSortState, LocalFileItem, MoveValidation, RemoteFileItem,
     };
 
     fn local_item(
@@ -5393,5 +5419,21 @@ mod tests {
         assert_eq!(selected.len(), 2);
         assert!(selected.contains("/one"));
         assert!(selected.contains("/two"));
+    }
+
+    #[test]
+    fn visible_selection_excludes_hidden_or_stale_paths() {
+        use std::collections::HashSet;
+
+        let ordered = vec!["/visible".to_string(), "/other".to_string()];
+        let selected = HashSet::from([
+            "/visible".to_string(),
+            "/hidden".to_string(),
+            "/stale".to_string(),
+        ]);
+        assert_eq!(
+            visible_selected_paths(&selected, &ordered),
+            vec!["/visible"]
+        );
     }
 }
