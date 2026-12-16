@@ -2719,7 +2719,7 @@ impl DockBridgeApp {
     }
 
     fn draw_local_pane(&mut self, ui: &mut Ui) {
-        ui.vertical(|ui| {
+        let pane_response = ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 ui.heading("Local");
                 if self.local.loading {
@@ -2972,10 +2972,11 @@ impl DockBridgeApp {
                 self.info_item = Some(info);
             }
         });
+        self.local_pane_rect = Some(pane_response.response.rect);
     }
 
     fn draw_remote_pane(&mut self, ui: &mut Ui) {
-        ui.vertical(|ui| {
+        let pane_response = ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 ui.heading("Remote");
                 if self.active_session().is_some_and(|session| session.remote_loading) {
@@ -3256,6 +3257,7 @@ impl DockBridgeApp {
                 self.info_item = Some(info);
             }
         });
+        self.remote_pane_rect = Some(pane_response.response.rect);
     }
 
     fn draw_main_panel(&mut self, ctx: &egui::Context) {
