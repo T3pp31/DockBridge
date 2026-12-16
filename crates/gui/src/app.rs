@@ -412,6 +412,8 @@ pub struct DockBridgeApp {
     host_key_prompt: Option<HostKeyPromptState>,
     kbd_prompt: Option<KbdPromptState>,
     pending_overwrites: VecDeque<PendingOverwrite>,
+    remote_existence_checks: HashMap<u64, PendingOverwrite>,
+    next_remote_existence_check: u64,
     show_settings: bool,
     show_known_hosts: bool,
     known_hosts_entries: Vec<KnownHostEntryItem>,
@@ -543,6 +545,8 @@ impl DockBridgeApp {
             host_key_prompt: None,
             kbd_prompt: None,
             pending_overwrites: VecDeque::new(),
+            remote_existence_checks: HashMap::new(),
+            next_remote_existence_check: 1,
             show_settings: false,
             show_known_hosts: false,
             known_hosts_entries: Vec::new(),
@@ -1246,6 +1250,8 @@ impl DockBridgeApp {
     fn discard_session_pending_actions(&mut self, session_id: u64) {
         self.pending_overwrites
             .retain(|pending| pending.session_id != session_id);
+        self.remote_existence_checks
+            .retain(|_, pending| pending.session_id != session_id);
         if self
             .rename_target
             .as_ref()
@@ -1305,30 +1311,30 @@ impl DockBridgeApp {
         }
     }
 
-    fn transfer_destination_exists(&self, pending: &PendingOverwrite) -> bool {
-        match pending.direction {
-            TransferDirectionItem::Upload => self
-                .sessions
-                .iter()
-                .find(|session| session.rust_id == Some(pending.session_id))
-                .is_some_and(|session| {
-                    let basename = Self::remote_basename(&pending.destination_label);
-                    session.remote_entries.iter().any(|entry| {
-                        entry.path == pending.destination_label || entry.name == basename
-                    })
-                }),
-            TransferDirectionItem::Download => {
-                std::fs::symlink_metadata(&pending.destination_label).is_ok()
-            }
-        }
+    fn request_remote_existence_check(&mut self, pending: PendingOverwrite) {
+        let check_id = self.next_remote_existence_check;
+        self.next_remote_existence_check += 1;
+        let session_id = pending.session_id;
+        let path = pending.destination_label.clone();
+        self.remote_existence_checks.insert(check_id, pending);
+        self.backend.send(BackendCommand::RemotePathExists {
+            check_id,
+            session_id,
+            path,
+        });
     }
 
     fn request_transfer(&mut self, pending: PendingOverwrite) {
         match self.settings.transfer_overwrite_policy {
-            OverwritePreference::Ask if self.transfer_destination_exists(&pending) => {
-                self.pending_overwrites.push_back(pending);
-            }
-            OverwritePreference::Ask => self.enqueue_transfer(pending, false),
+            OverwritePreference::Ask => match pending.direction {
+                TransferDirectionItem::Upload => self.request_remote_existence_check(pending),
+                TransferDirectionItem::Download
+                    if std::fs::symlink_metadata(&pending.destination_label).is_ok() =>
+                {
+                    self.pending_overwrites.push_back(pending);
+                }
+                TransferDirectionItem::Download => self.enqueue_transfer(pending, false),
+            },
             OverwritePreference::Replace => self.enqueue_transfer(pending, true),
             OverwritePreference::FailIfExists => self.enqueue_transfer(pending, false),
         }
@@ -1638,6 +1644,19 @@ impl DockBridgeApp {
                         Err(error) => {
                             session.error = Some(error.to_string());
                             self.action_error = Some(error.to_string());
+                        }
+                    }
+                }
+            }
+            UiEvent::RemotePathExistsFinished { check_id, result } => {
+                if let Some(pending) = self.remote_existence_checks.remove(&check_id) {
+                    match result {
+                        Ok(true) => self.pending_overwrites.push_back(pending),
+                        Ok(false) => self.enqueue_transfer(pending, false),
+                        Err(error) => {
+                            self.action_error = Some(format!(
+                                "上書き確認のためのremote path確認に失敗しました: {error}"
+                            ));
                         }
                     }
                 }

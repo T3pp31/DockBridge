@@ -243,6 +243,10 @@ pub enum UiEvent {
         path: String,
         result: Result<u64, DockBridgeError>,
     },
+    RemotePathExistsFinished {
+        check_id: u64,
+        result: Result<bool, DockBridgeError>,
+    },
     TransferEnqueueFinished {
         session_id: u64,
         operation: TransferEnqueueOperation,
@@ -329,6 +333,11 @@ pub enum BackendCommand {
         session_id: u64,
         path: String,
         mode: u32,
+    },
+    RemotePathExists {
+        check_id: u64,
+        session_id: u64,
+        path: String,
     },
     UploadEntry {
         session_id: u64,
@@ -566,6 +575,14 @@ async fn handle_command(
                 operation: RemoteOperation::SetPermissions,
                 result,
             });
+        }
+        BackendCommand::RemotePathExists {
+            check_id,
+            session_id,
+            path,
+        } => {
+            let result = client.remote_path_exists(session_id, path).await;
+            let _ = events.send(UiEvent::RemotePathExistsFinished { check_id, result });
         }
         BackendCommand::UploadEntry {
             session_id,
