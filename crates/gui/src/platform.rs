@@ -10,6 +10,92 @@ use sha2::{Digest, Sha256};
 
 use crate::backend::{LocalFileItem, LocalOperation, RemoteEditWatchEvent, UiEvent};
 
+#[cfg(target_os = "macos")]
+mod macos_url_handler {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, OnceLock};
+
+    use objc2::rc::Retained;
+    use objc2::runtime::ProtocolObject;
+    use objc2::{declare_class, msg_send_id, mutability, ClassType, DeclaredClass};
+    use objc2_app_kit::{NSApplication, NSApplicationDelegate};
+    use objc2_foundation::{MainThreadMarker, NSArray, NSObject, NSObjectProtocol, NSURL};
+
+    static OPEN_URLS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
+
+    declare_class!(
+        struct DockBridgeUrlDelegate;
+
+        unsafe impl ClassType for DockBridgeUrlDelegate {
+            type Super = NSObject;
+            type Mutability = mutability::MainThreadOnly;
+            const NAME: &'static str = "DockBridgeEguiUrlDelegate";
+        }
+
+        impl DeclaredClass for DockBridgeUrlDelegate {}
+
+        unsafe impl NSObjectProtocol for DockBridgeUrlDelegate {}
+
+        unsafe impl NSApplicationDelegate for DockBridgeUrlDelegate {
+            #[method(application:openURLs:)]
+            fn application_open_urls(&self, _application: &NSApplication, urls: &NSArray<NSURL>) {
+                for index in 0..urls.count() {
+                    // SAFETY: `index` is bounded by `urls.count()`, and the URL
+                    // objects are owned by AppKit for the duration of this callback.
+                    unsafe {
+                        let url = urls.objectAtIndex(index);
+                        if let Some(text) = url.absoluteString() {
+                            if let Some(queue) = OPEN_URLS.get() {
+                                queue.lock().expect("open URL queue").push(text.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    );
+
+    impl DockBridgeUrlDelegate {
+        fn new(mtm: MainThreadMarker) -> Retained<Self> {
+            // SAFETY: `init` is the superclass initializer for a zero-sized
+            // delegate allocated on the main thread.
+            unsafe { msg_send_id![super(mtm.alloc().set_ivars(())), init] }
+        }
+    }
+
+    pub fn install() {
+        OPEN_URLS.get_or_init(|| Mutex::new(Vec::new()));
+        if INSTALLED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let delegate = DockBridgeUrlDelegate::new(mtm);
+        let app = NSApplication::sharedApplication(mtm);
+        app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        std::mem::forget(delegate);
+    }
+
+    pub fn take_open_urls() -> Vec<String> {
+        OPEN_URLS
+            .get()
+            .map(|queue| std::mem::take(&mut *queue.lock().expect("open URL queue")))
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn install_macos_url_handler() {
+    macos_url_handler::install();
+}
+
+#[cfg(target_os = "macos")]
+pub fn take_macos_open_urls() -> Vec<String> {
+    macos_url_handler::take_open_urls()
+}
+
 fn spawn_reaped(command: &mut Command) -> Result<(), String> {
     let mut child = command.spawn().map_err(|error| error.to_string())?;
     thread::spawn(move || {

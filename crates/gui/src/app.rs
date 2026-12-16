@@ -437,6 +437,8 @@ impl DockBridgeApp {
         let local_path = settings.default_local_path.clone();
         platform::spawn_list_local_directory(PathBuf::from(&local_path), event_sender.clone());
 
+        #[cfg(target_os = "macos")]
+        platform::install_macos_url_handler();
         let external_sftp_request = std::env::args()
             .nth(1)
             .filter(|arg| arg.starts_with("sftp://"))
@@ -3463,6 +3465,13 @@ impl DockBridgeApp {
 
 impl eframe::App for DockBridgeApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(target_os = "macos")]
+        if self.external_sftp_request.is_none() {
+            self.external_sftp_request = platform::take_macos_open_urls()
+                .into_iter()
+                .filter_map(|url| parse_sftp_url(&url).ok())
+                .next();
+        }
         self.process_events(ctx);
         self.update_focused_pane(ctx);
         self.handle_keyboard_shortcuts(ctx);
