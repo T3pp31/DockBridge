@@ -272,7 +272,38 @@ struct KbdPromptState {
 }
 
 #[derive(Clone)]
+struct RenameTarget {
+    is_local: bool,
+    path: String,
+    name: String,
+    session_id: Option<u64>,
+}
+
+#[derive(Clone)]
+struct MkdirTarget {
+    is_local: bool,
+    name: String,
+    session_id: Option<u64>,
+    remote_directory: Option<String>,
+}
+
+#[derive(Clone)]
+struct ChmodTarget {
+    path: String,
+    mode_text: String,
+    session_id: u64,
+}
+
+#[derive(Clone)]
+struct RemoteDeleteTarget {
+    path: String,
+    recursive: bool,
+    session_id: u64,
+}
+
+#[derive(Clone)]
 struct PendingOverwrite {
+    session_id: u64,
     direction: TransferDirectionItem,
     source_path: String,
     destination_directory: String,
@@ -328,12 +359,12 @@ pub struct DockBridgeApp {
     show_go_to_local: bool,
     show_go_to_remote: bool,
     go_to_input: String,
-    rename_target: Option<(bool, String, String)>,
-    mkdir_target: Option<(bool, String)>,
-    chmod_target: Option<(String, String)>,
+    rename_target: Option<RenameTarget>,
+    mkdir_target: Option<MkdirTarget>,
+    chmod_target: Option<ChmodTarget>,
     info_item: Option<String>,
     local_delete_target: Option<String>,
-    remote_delete_target: Option<(String, bool)>,
+    remote_delete_target: Option<RemoteDeleteTarget>,
     external_sftp_request: Option<ExternalSftpRequest>,
     update_info: Option<UpdateInfo>,
     update_message: Option<String>,
@@ -471,23 +502,6 @@ impl DockBridgeApp {
             return;
         }
         self.active_session_ui_id = ui_id;
-        self.pending_overwrites.clear();
-        self.remote_delete_target = None;
-        self.chmod_target = None;
-        if self
-            .rename_target
-            .as_ref()
-            .is_some_and(|(is_local, _, _)| !*is_local)
-        {
-            self.rename_target = None;
-        }
-        if self
-            .mkdir_target
-            .as_ref()
-            .is_some_and(|(is_local, _)| !*is_local)
-        {
-            self.mkdir_target = None;
-        }
     }
 
     fn active_session(&self) -> Option<&GuiSession> {
@@ -989,6 +1003,39 @@ impl DockBridgeApp {
         }
     }
 
+    fn discard_session_pending_actions(&mut self, session_id: u64) {
+        self.pending_overwrites
+            .retain(|pending| pending.session_id != session_id);
+        if self
+            .rename_target
+            .as_ref()
+            .is_some_and(|target| target.session_id == Some(session_id))
+        {
+            self.rename_target = None;
+        }
+        if self
+            .mkdir_target
+            .as_ref()
+            .is_some_and(|target| target.session_id == Some(session_id))
+        {
+            self.mkdir_target = None;
+        }
+        if self
+            .chmod_target
+            .as_ref()
+            .is_some_and(|target| target.session_id == session_id)
+        {
+            self.chmod_target = None;
+        }
+        if self
+            .remote_delete_target
+            .as_ref()
+            .is_some_and(|target| target.session_id == session_id)
+        {
+            self.remote_delete_target = None;
+        }
+    }
+
     fn overwrite_policy(&self, replace_confirmed: bool) -> TransferOverwritePolicyRecord {
         match self.settings.transfer_overwrite_policy {
             OverwritePreference::Replace => TransferOverwritePolicyRecord::Replace,
@@ -1000,13 +1047,7 @@ impl DockBridgeApp {
     }
 
     fn enqueue_transfer(&mut self, pending: PendingOverwrite, replace_confirmed: bool) {
-        let Some(session) = self.active_session() else {
-            self.action_error = Some("接続中のセッションがありません".to_string());
-            return;
-        };
-        let Some(rust_id) = session.rust_id else {
-            return;
-        };
+        let rust_id = pending.session_id;
         let policy = self.overwrite_policy(replace_confirmed);
         match pending.direction {
             TransferDirectionItem::Upload => self.backend.send(BackendCommand::UploadEntry {
@@ -1026,13 +1067,16 @@ impl DockBridgeApp {
 
     fn transfer_destination_exists(&self, pending: &PendingOverwrite) -> bool {
         match pending.direction {
-            TransferDirectionItem::Upload => self.active_session().is_some_and(|session| {
-                let basename = Self::remote_basename(&pending.destination_label);
-                session
-                    .remote_entries
-                    .iter()
-                    .any(|entry| entry.path == pending.destination_label || entry.name == basename)
-            }),
+            TransferDirectionItem::Upload => self
+                .sessions
+                .iter()
+                .find(|session| session.rust_id == Some(pending.session_id))
+                .is_some_and(|session| {
+                    let basename = Self::remote_basename(&pending.destination_label);
+                    session.remote_entries.iter().any(|entry| {
+                        entry.path == pending.destination_label || entry.name == basename
+                    })
+                }),
             TransferDirectionItem::Download => {
                 std::fs::symlink_metadata(&pending.destination_label).is_ok()
             }
@@ -1055,6 +1099,9 @@ impl DockBridgeApp {
             self.action_error = Some("接続中のセッションがありません".to_string());
             return;
         };
+        let Some(rust_id) = session.rust_id else {
+            return;
+        };
         let remote_dir = session.remote_path.clone();
         let selected: Vec<String> = self.local.selected.iter().cloned().collect();
         for path in selected {
@@ -1063,6 +1110,7 @@ impl DockBridgeApp {
                 .map(|name| name.to_string_lossy().to_string())
                 .unwrap_or_else(|| path.clone());
             self.request_transfer(PendingOverwrite {
+                session_id: rust_id,
                 direction: TransferDirectionItem::Upload,
                 source_path: path,
                 destination_directory: remote_dir.clone(),
@@ -1076,11 +1124,15 @@ impl DockBridgeApp {
             self.action_error = Some("接続中のセッションがありません".to_string());
             return;
         };
+        let Some(rust_id) = session.rust_id else {
+            return;
+        };
         let local_dir = self.local.current_path.clone();
         let selected: Vec<String> = session.selected_remote.iter().cloned().collect();
         for path in selected {
             let name = Self::remote_basename(&path);
             self.request_transfer(PendingOverwrite {
+                session_id: rust_id,
                 direction: TransferDirectionItem::Download,
                 source_path: path,
                 destination_directory: local_dir.clone(),
@@ -1182,6 +1234,7 @@ impl DockBridgeApp {
                 });
             }
             UiEvent::SessionDisconnected { session_id, reason } => {
+                self.discard_session_pending_actions(session_id);
                 let snapshot = self
                     .sessions
                     .iter()
@@ -1257,6 +1310,7 @@ impl DockBridgeApp {
                     .iter()
                     .position(|session| session.rust_id == Some(session_id))
                 {
+                    self.discard_session_pending_actions(session_id);
                     let removed_ui_id = self.sessions[position].ui_id;
                     let profile_id = self.sessions[position].profile_id;
                     let remote_path = self.sessions[position].remote_path.clone();
@@ -1943,8 +1997,26 @@ impl DockBridgeApp {
             self.show_settings = true;
         }
         if new_folder {
-            let is_remote = self.active_session().is_some_and(GuiSession::is_connected);
-            self.mkdir_target = Some((!is_remote, String::new()));
+            self.mkdir_target = Some(
+                if let Some(session) = self
+                    .active_session()
+                    .filter(|session| session.is_connected())
+                {
+                    MkdirTarget {
+                        is_local: false,
+                        name: String::new(),
+                        session_id: session.rust_id,
+                        remote_directory: Some(session.remote_path.clone()),
+                    }
+                } else {
+                    MkdirTarget {
+                        is_local: true,
+                        name: String::new(),
+                        session_id: None,
+                        remote_directory: None,
+                    }
+                },
+            );
         }
         if hidden {
             self.settings.show_hidden_files = !self.settings.show_hidden_files;
@@ -1984,6 +2056,9 @@ impl DockBridgeApp {
         let Some(session) = self.active_session() else {
             return;
         };
+        let Some(rust_id) = session.rust_id else {
+            return;
+        };
         let remote_dir = session.remote_path.clone();
         for file in dropped {
             let Some(path) = file.path else {
@@ -1994,6 +2069,7 @@ impl DockBridgeApp {
                 .map(|name| name.to_string_lossy().to_string())
                 .unwrap_or_else(|| "dropped-item".to_string());
             self.request_transfer(PendingOverwrite {
+                session_id: rust_id,
                 direction: TransferDirectionItem::Upload,
                 source_path: path.display().to_string(),
                 destination_directory: remote_dir.clone(),
@@ -2110,7 +2186,21 @@ impl DockBridgeApp {
                     .add_enabled(connected, egui::Button::new("New Folder"))
                     .clicked()
                 {
-                    self.mkdir_target = Some((false, String::new()));
+                    self.mkdir_target = Some(if let Some(session) = self.active_session() {
+                        MkdirTarget {
+                            is_local: false,
+                            name: String::new(),
+                            session_id: session.rust_id,
+                            remote_directory: Some(session.remote_path.clone()),
+                        }
+                    } else {
+                        MkdirTarget {
+                            is_local: false,
+                            name: String::new(),
+                            session_id: None,
+                            remote_directory: None,
+                        }
+                    });
                 }
                 if ui.button("Settings").clicked() {
                     self.settings_draft = Some(self.settings.clone());
@@ -2385,7 +2475,12 @@ impl DockBridgeApp {
                     self.add_bookmark(BookmarkPane::Local, self.local.current_path.clone(), None);
                 }
                 if ui.button("New Folder").clicked() {
-                    self.mkdir_target = Some((true, String::new()));
+                    self.mkdir_target = Some(MkdirTarget {
+                        is_local: true,
+                        name: String::new(),
+                        session_id: None,
+                        remote_directory: None,
+                    });
                 }
             });
             let mut path_edit = self.local.current_path.clone();
@@ -2534,10 +2629,15 @@ impl DockBridgeApp {
             if let Some(payload) = dropped_remote_payload {
                 let active_id = self.active_session().map(|session| session.ui_id);
                 if active_id == Some(payload.session_id) {
+                    let rust_id = self.active_session().and_then(|session| session.rust_id);
+                    let Some(rust_id) = rust_id else {
+                        return;
+                    };
                     let local_dir = self.local.current_path.clone();
                     for remote_path in payload.paths.iter() {
                         let name = Self::remote_basename(remote_path);
                         self.request_transfer(PendingOverwrite {
+                            session_id: rust_id,
                             direction: TransferDirectionItem::Download,
                             source_path: remote_path.to_string(),
                             destination_directory: local_dir.clone(),
@@ -2567,19 +2667,28 @@ impl DockBridgeApp {
                 }
             }
             if let Some((path, name)) = rename_item {
-                self.rename_target = Some((true, path, name));
+                self.rename_target = Some(RenameTarget {
+                    is_local: true,
+                    path,
+                    name,
+                    session_id: None,
+                });
             }
             if let Some(path) = delete_item {
                 self.local_delete_target = Some(path);
             }
             if let Some(path) = upload_item {
-                if let Some(session) = self.active_session() {
+                if let Some((session, rust_id)) = self
+                    .active_session()
+                    .and_then(|session| session.rust_id.map(|rust_id| (session, rust_id)))
+                {
                     let remote_dir = session.remote_path.clone();
                     let name = Path::new(&path)
                         .file_name()
                         .map(|name| name.to_string_lossy().to_string())
                         .unwrap_or_else(|| "item".to_string());
                     self.request_transfer(PendingOverwrite {
+                        session_id: rust_id,
                         direction: TransferDirectionItem::Upload,
                         source_path: path,
                         destination_directory: remote_dir.clone(),
@@ -2649,7 +2758,21 @@ impl DockBridgeApp {
                     }
                 }
                 if ui.button("New Folder").clicked() {
-                    self.mkdir_target = Some((false, String::new()));
+                    self.mkdir_target = Some(if let Some(session) = self.active_session() {
+                        MkdirTarget {
+                            is_local: false,
+                            name: String::new(),
+                            session_id: session.rust_id,
+                            remote_directory: Some(session.remote_path.clone()),
+                        }
+                    } else {
+                        MkdirTarget {
+                            is_local: false,
+                            name: String::new(),
+                            session_id: None,
+                            remote_directory: None,
+                        }
+                    });
                 }
             });
 
@@ -2801,7 +2924,10 @@ impl DockBridgeApp {
             self.remote_pane_rect = Some(remote_drop_response.response.rect);
 
             if let Some(payload) = dropped_local_payload {
-                if let Some(session) = self.active_session() {
+                if let Some((session, rust_id)) = self
+                    .active_session()
+                    .and_then(|session| session.rust_id.map(|rust_id| (session, rust_id)))
+                {
                     let remote_dir = session.remote_path.clone();
                     for local_path in payload.paths.iter() {
                         let name = Path::new(local_path)
@@ -2809,6 +2935,7 @@ impl DockBridgeApp {
                             .map(|name| name.to_string_lossy().to_string())
                             .unwrap_or_else(|| "item".to_string());
                         self.request_transfer(PendingOverwrite {
+                            session_id: rust_id,
                             direction: TransferDirectionItem::Upload,
                             source_path: local_path.clone(),
                             destination_directory: remote_dir.clone(),
@@ -2822,10 +2949,14 @@ impl DockBridgeApp {
                 self.navigate_remote(path);
             }
             if let Some(path) = download_item {
-                if self.active_session().is_some() {
+                if let Some(rust_id) = self
+                    .active_session()
+                    .and_then(|session| session.rust_id)
+                {
                     let local_dir = self.local.current_path.clone();
                     let name = Self::remote_basename(&path);
                     self.request_transfer(PendingOverwrite {
+                        session_id: rust_id,
                         direction: TransferDirectionItem::Download,
                         source_path: path,
                         destination_directory: local_dir.clone(),
@@ -2837,13 +2968,34 @@ impl DockBridgeApp {
                 self.start_remote_edit(path);
             }
             if let Some((path, name)) = rename_item {
-                self.rename_target = Some((false, path, name));
+                self.rename_target = Some(RenameTarget {
+                    is_local: false,
+                    path,
+                    name,
+                    session_id: self
+                        .active_session()
+                        .and_then(|session| session.rust_id),
+                });
             }
             if let Some((path, is_directory)) = delete_item {
-                self.remote_delete_target = Some((path, is_directory));
+                self.remote_delete_target = self
+                    .active_session()
+                    .and_then(|session| session.rust_id)
+                    .map(|session_id| RemoteDeleteTarget {
+                        path,
+                        recursive: is_directory,
+                        session_id,
+                    });
             }
             if let Some((path, mode)) = chmod_item {
-                self.chmod_target = Some((path, mode));
+                self.chmod_target = self
+                    .active_session()
+                    .and_then(|session| session.rust_id)
+                    .map(|session_id| ChmodTarget {
+                        path,
+                        mode_text: mode,
+                        session_id,
+                    });
             }
             if let Some(info) = info_item {
                 self.info_item = Some(info);
@@ -3759,7 +3911,7 @@ impl DockBridgeApp {
     }
 
     fn draw_rename_window(&mut self, ctx: &egui::Context) {
-        let Some((is_local, path, mut name)) = self.rename_target.take() else {
+        let Some(mut target) = self.rename_target.take() else {
             return;
         };
         let mut open = true;
@@ -3768,8 +3920,8 @@ impl DockBridgeApp {
             .collapsible(false)
             .default_width(360.0)
             .show(ctx, |ui| {
-                ui.label(&path);
-                ui.text_edit_singleline(&mut name);
+                ui.label(&target.path);
+                ui.text_edit_singleline(&mut target.name);
                 ui.horizontal(|ui| {
                     if ui.button("Rename").clicked() {
                         apply = true;
@@ -3780,40 +3932,38 @@ impl DockBridgeApp {
                 });
             });
         if apply {
-            match validate_entry_name(&name) {
+            match validate_entry_name(&target.name) {
                 Ok(()) => {
-                    if is_local {
-                        let source = PathBuf::from(&path);
+                    if target.is_local {
+                        let source = PathBuf::from(&target.path);
                         let destination = source
                             .parent()
                             .unwrap_or_else(|| Path::new("."))
-                            .join(&name);
+                            .join(&target.name);
                         platform::spawn_local_operation(
                             LocalOperation::Rename,
                             source,
                             Some(destination),
                             self.event_sender.clone(),
                         );
-                    } else if let Some(session) = self.active_session() {
-                        if let Some(rust_id) = session.rust_id {
-                            let parent = Self::remote_dirname(&path);
-                            self.backend.send(BackendCommand::RenameNoOverwrite {
-                                session_id: rust_id,
-                                from: path.clone(),
-                                to: Self::join_remote(&parent, &name),
-                            });
-                        }
+                    } else if let Some(rust_id) = target.session_id {
+                        let parent = Self::remote_dirname(&target.path);
+                        self.backend.send(BackendCommand::RenameNoOverwrite {
+                            session_id: rust_id,
+                            from: target.path.clone(),
+                            to: Self::join_remote(&parent, &target.name),
+                        });
                     }
                 }
                 Err(error) => self.action_error = Some(error),
             }
         } else if open {
-            self.rename_target = Some((is_local, path, name));
+            self.rename_target = Some(target);
         }
     }
 
     fn draw_mkdir_window(&mut self, ctx: &egui::Context) {
-        let Some((is_local, mut name)) = self.mkdir_target.take() else {
+        let Some(mut target) = self.mkdir_target.take() else {
             return;
         };
         let mut open = true;
@@ -3823,7 +3973,7 @@ impl DockBridgeApp {
             .default_width(300.0)
             .show(ctx, |ui| {
                 ui.label("folder name");
-                ui.text_edit_singleline(&mut name);
+                ui.text_edit_singleline(&mut target.name);
                 ui.horizontal(|ui| {
                     if ui.button("Create").clicked() {
                         apply = true;
@@ -3834,34 +3984,34 @@ impl DockBridgeApp {
                 });
             });
         if apply {
-            match validate_entry_name(&name) {
+            match validate_entry_name(&target.name) {
                 Ok(()) => {
-                    if is_local {
-                        let path = Path::new(&self.local.current_path).join(&name);
+                    if target.is_local {
+                        let path = Path::new(&self.local.current_path).join(&target.name);
                         platform::spawn_local_operation(
                             LocalOperation::CreateDirectory,
                             path,
                             None,
                             self.event_sender.clone(),
                         );
-                    } else if let Some(session) = self.active_session() {
-                        if let Some(rust_id) = session.rust_id {
-                            self.backend.send(BackendCommand::CreateDirectory {
-                                session_id: rust_id,
-                                remote_path: Self::join_remote(&session.remote_path, &name),
-                            });
-                        }
+                    } else if let (Some(rust_id), Some(directory)) =
+                        (target.session_id, target.remote_directory.as_ref())
+                    {
+                        self.backend.send(BackendCommand::CreateDirectory {
+                            session_id: rust_id,
+                            remote_path: Self::join_remote(directory, &target.name),
+                        });
                     }
                 }
                 Err(error) => self.action_error = Some(error),
             }
         } else if open {
-            self.mkdir_target = Some((is_local, name));
+            self.mkdir_target = Some(target);
         }
     }
 
     fn draw_chmod_window(&mut self, ctx: &egui::Context) {
-        let Some((path, mut mode_text)) = self.chmod_target.take() else {
+        let Some(mut target) = self.chmod_target.take() else {
             return;
         };
         let mut open = true;
@@ -3870,9 +4020,9 @@ impl DockBridgeApp {
             .collapsible(false)
             .default_width(360.0)
             .show(ctx, |ui| {
-                ui.label(&path);
+                ui.label(&target.path);
                 ui.label("octal mode");
-                ui.text_edit_singleline(&mut mode_text);
+                ui.text_edit_singleline(&mut target.mode_text);
                 ui.horizontal(|ui| {
                     if ui.button("Apply").clicked() {
                         apply = true;
@@ -3883,22 +4033,18 @@ impl DockBridgeApp {
                 });
             });
         if apply {
-            match u32::from_str_radix(&mode_text, 8) {
+            match u32::from_str_radix(&target.mode_text, 8) {
                 Ok(mode) if mode <= 0o7777 => {
-                    if let Some(session) = self.active_session() {
-                        if let Some(rust_id) = session.rust_id {
-                            self.backend.send(BackendCommand::SetPermissions {
-                                session_id: rust_id,
-                                path: path.clone(),
-                                mode,
-                            });
-                        }
-                    }
+                    self.backend.send(BackendCommand::SetPermissions {
+                        session_id: target.session_id,
+                        path: target.path.clone(),
+                        mode,
+                    });
                 }
                 _ => self.action_error = Some("octal permissionが不正です".to_string()),
             }
         } else if open {
-            self.chmod_target = Some((path, mode_text));
+            self.chmod_target = Some(target);
         }
     }
 
@@ -3932,15 +4078,15 @@ impl DockBridgeApp {
                 self.local_delete_target = None;
             }
         }
-        if let Some((path, recursive)) = self.remote_delete_target.clone() {
+        if let Some(target) = self.remote_delete_target.clone() {
             let mut open = true;
             let mut confirm = false;
             egui::Window::new("Delete remote item?")
                 .collapsible(false)
                 .show(ctx, |ui| {
                     ui.label("このリモート項目を削除します。この操作は元に戻せません。");
-                    ui.label(&path);
-                    if recursive {
+                    ui.label(&target.path);
+                    if target.recursive {
                         ui.colored_label(
                             Color32::YELLOW,
                             "ディレクトリの内容も再帰的に削除されます。",
@@ -3957,15 +4103,11 @@ impl DockBridgeApp {
                 });
             if confirm {
                 self.remote_delete_target = None;
-                if let Some(session) = self.active_session() {
-                    if let Some(rust_id) = session.rust_id {
-                        self.backend.send(BackendCommand::DeleteEntry {
-                            session_id: rust_id,
-                            remote_path: path,
-                            recursive,
-                        });
-                    }
-                }
+                self.backend.send(BackendCommand::DeleteEntry {
+                    session_id: target.session_id,
+                    remote_path: target.path,
+                    recursive: target.recursive,
+                });
             } else if !open {
                 self.remote_delete_target = None;
             }
