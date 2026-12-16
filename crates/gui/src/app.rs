@@ -2217,7 +2217,8 @@ impl DockBridgeApp {
                     egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
                     egui::Key::G,
                 ),
-                input.consume_key(egui::Modifiers::COMMAND, egui::Key::OpenBracket),
+                input.consume_key(egui::Modifiers::COMMAND, egui::Key::OpenBracket)
+                    || input.consume_key(egui::Modifiers::COMMAND, egui::Key::Escape),
                 input.consume_key(egui::Modifiers::COMMAND, egui::Key::CloseBracket),
                 input.consume_key(egui::Modifiers::COMMAND, egui::Key::ArrowUp),
                 input.consume_key(egui::Modifiers::COMMAND, egui::Key::Delete)
