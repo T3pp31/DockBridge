@@ -13,7 +13,7 @@ use thiserror::Error;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-pub const SERVICE_NAME: &str = "com.dockbridge";
+pub const SERVICE_NAME: &str = "com.dockbridge.egui";
 const PROFILE_MASTER_KEY_ACCOUNT: &str = "encryption-key.profiles.master-key";
 const PROFILE_STORE_VERSION: u32 = 1;
 const AES_NONCE_BYTES: usize = 12;
@@ -43,6 +43,9 @@ fn io_error(path: &Path, error: std::io::Error) -> DataError {
 
 pub fn app_data_dir() -> Result<PathBuf, DataError> {
     let base = dirs::config_dir().ok_or(DataError::DataDirectoryUnavailable)?;
+    #[cfg(target_os = "macos")]
+    let dir = base.join("DockBridge-egui");
+    #[cfg(not(target_os = "macos"))]
     let dir = base.join("DockBridge");
     fs::create_dir_all(&dir).map_err(|error| io_error(&dir, error))?;
     Ok(dir)
