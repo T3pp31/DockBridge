@@ -305,10 +305,39 @@ fn move_across_devices(source: &Path, destination: &Path) -> std::io::Result<()>
 }
 
 #[cfg(windows)]
+fn push_wide_str(target: &mut Vec<u16>, value: &str) {
+    target.extend(value.encode_utf16());
+}
+
+#[cfg(windows)]
 fn windows_wide_path(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt as _;
 
-    path.as_os_str().encode_wide().chain(Some(0)).collect()
+    const BACKSLASH: u16 = 0x5c;
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    let is_unc = wide.len() >= 2 && wide[0] == BACKSLASH && wide[1] == BACKSLASH;
+    let is_verbatim =
+        wide.len() >= 4 && wide[..4] == [BACKSLASH, BACKSLASH, u16::from(b'?'), BACKSLASH];
+    let is_device =
+        wide.len() >= 4 && wide[..4] == [BACKSLASH, BACKSLASH, u16::from(b'.'), BACKSLASH];
+    let is_drive_absolute = wide.len() >= 3
+        && wide[1] == u16::from(b':')
+        && (wide[2] == BACKSLASH || wide[2] == u16::from(b'/'));
+    let mut prefixed = Vec::new();
+    if is_verbatim || is_device {
+        prefixed = wide;
+    } else if is_unc {
+        push_wide_str(&mut prefixed, "\\\\?\\UNC\\");
+        prefixed.extend_from_slice(&wide[2..]);
+    } else if is_drive_absolute {
+        push_wide_str(&mut prefixed, "\\\\?\\");
+        prefixed.extend_from_slice(&wide);
+    } else {
+        prefixed = wide;
+    }
+    prefixed.push(0);
+    prefixed
 }
 
 #[cfg(windows)]
