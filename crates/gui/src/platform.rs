@@ -116,6 +116,35 @@ pub fn list_local_directory(path: &Path) -> std::io::Result<Vec<LocalFileItem>> 
     Ok(items)
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
+fn move_local_to_trash(path: &Path) -> std::io::Result<()> {
+    let output = Command::new("gio").arg("trash").arg(path).output()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if detail.is_empty() {
+        Err(std::io::Error::other(format!(
+            "gio trash exited with {}",
+            output.status
+        )))
+    } else {
+        Err(std::io::Error::other(detail))
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn move_local_to_trash(path: &Path) -> std::io::Result<()> {
+    trash::delete(path).map_err(|error| std::io::Error::other(error.to_string()))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn move_local_to_trash(_path: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::other(
+        "このplatformではTrash/Recycle Binを利用できません",
+    ))
+}
+
 pub fn spawn_local_operation(
     operation: LocalOperation,
     path: PathBuf,
@@ -143,9 +172,7 @@ pub fn spawn_local_operation(
                     ))
                 }
             }
-            LocalOperation::Delete => {
-                trash::delete(&path).map_err(|error| std::io::Error::other(error.to_string()))
-            }
+            LocalOperation::Delete => move_local_to_trash(&path),
         }
         .map_err(|error| error.to_string());
         let _ = events.send(UiEvent::LocalOperationFinished {
