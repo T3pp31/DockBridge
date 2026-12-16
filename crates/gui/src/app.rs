@@ -193,11 +193,16 @@ fn sort_remote_entries(entries: &mut [RemoteFileItem], sort: FileSortState) {
 }
 
 fn draw_file_sort_header(ui: &mut Ui, sort: &mut FileSortState) {
-    ui.horizontal(|ui| {
+    let available_width = ui.available_width();
+    let spacing = ui.spacing().item_spacing.x * 2.0;
+    let size_width = (available_width * 0.2).clamp(48.0, 90.0);
+    let modified_width = (available_width * 0.3).clamp(70.0, 130.0);
+    let name_width = (available_width - size_width - modified_width - spacing).max(48.0);
+    ui.horizontal_wrapped(|ui| {
         for (column, width) in [
-            (FileSortColumn::Name, 260.0),
-            (FileSortColumn::Size, 90.0),
-            (FileSortColumn::Modified, 130.0),
+            (FileSortColumn::Name, name_width),
+            (FileSortColumn::Size, size_width),
+            (FileSortColumn::Modified, modified_width),
         ] {
             let button = egui::Button::new(sort.label(column)).frame(false);
             if ui.add_sized([width, 20.0], button).clicked() {
