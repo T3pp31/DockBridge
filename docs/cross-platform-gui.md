@@ -21,7 +21,7 @@ The binary is `target/release/dockbridge-gui`.
 | Platform | Credential store | Notes |
 |---|---|---|
 | Windows | Windows Credential Manager | Build or run the standard Windows executable. |
-| Linux | Secret Service (GNOME Keyring, KWallet, or compatible) | A running graphical session and Secret Service daemon are required. Install a CJK-capable font such as Noto Sans CJK if Japanese text is not covered by system fonts. |
+| Linux | Secret Service (GNOME Keyring, KWallet, or compatible) | A running graphical session and Secret Service daemon are required. Install GLib utilities (`gio`) for Trash integration and default text-editor launching, plus xdg-utils (`xdg-mime`) for URL-handler registration. Install a CJK-capable font such as Noto Sans CJK if Japanese text is not covered by system fonts. |
 | macOS | Keychain | Build with Cargo; use macOS CI for compile validation in this repository. Registering an `sftp://` URL handler requires packaging the binary as an app bundle with an Info.plist URL-scheme declaration. |
 
 Profile settings are encrypted before being written to disk. The encryption master key is stored in the operating-system credential store. Passwords and private-key passphrases are stored separately in that credential store and are not written to the profile file.
@@ -46,7 +46,7 @@ Profile settings are encrypted before being written to disk. The encryption mast
 On minimal Linux systems, install a Secret Service provider before saving profiles or credentials. For GNOME Keyring on Debian/Ubuntu-style systems:
 
 ```bash
-sudo apt-get install gnome-keyring
+sudo apt-get install gnome-keyring libglib2.0-bin xdg-utils
 ```
 
 The first use may ask to create or unlock a keyring. This prompt belongs to the operating system's credential service; DockBridge does not bypass it.

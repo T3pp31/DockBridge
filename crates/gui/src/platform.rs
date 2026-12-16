@@ -141,7 +141,16 @@ fn move_local_to_trash(path: &Path) -> std::io::Result<()> {
         .arg("trash")
         .arg("--")
         .arg(path)
-        .output()?;
+        .output()
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                std::io::Error::other(
+                    "gio commandが見つかりません。GLib utilitiesをinstallしてください",
+                )
+            } else {
+                error
+            }
+        })?;
     if output.status.success() {
         return Ok(());
     }
