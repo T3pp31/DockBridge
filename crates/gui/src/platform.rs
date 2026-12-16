@@ -39,9 +39,15 @@ pub fn list_local_directory(path: &Path) -> std::io::Result<Vec<LocalFileItem>> 
         };
         #[cfg(not(unix))]
         let permissions = None;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Some(item_path) = entry.path().to_str().map(str::to_owned) else {
+            continue;
+        };
         items.push(LocalFileItem {
-            name: entry.file_name().to_string_lossy().to_string(),
-            path: entry.path().display().to_string(),
+            name,
+            path: item_path,
             is_directory: metadata.is_dir(),
             is_symlink: symlink_metadata.file_type().is_symlink(),
             size: if metadata.is_file() {
@@ -354,6 +360,24 @@ mod tests {
         fs::create_dir(temp.path().join("a-dir")).expect("dir");
         let entries = list_local_directory(temp.path()).expect("list");
         assert!(entries[0].is_directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_entries_skip_non_utf8_names() {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        fs::write(temp.path().join("visible"), b"").expect("utf8 file");
+        fs::write(
+            temp.path()
+                .join(std::ffi::OsStr::from_bytes(b"invalid-\xff")),
+            b"",
+        )
+        .expect("nonutf8 file");
+        let entries = list_local_directory(temp.path()).expect("list");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "visible");
     }
 
     #[cfg(target_os = "linux")]
