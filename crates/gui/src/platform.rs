@@ -315,7 +315,12 @@ fn windows_wide_path(path: &Path) -> Vec<u16> {
 
     const BACKSLASH: u16 = 0x5c;
 
-    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    for unit in &mut wide {
+        if *unit == u16::from(b'/') {
+            *unit = BACKSLASH;
+        }
+    }
     let is_unc = wide.len() >= 2 && wide[0] == BACKSLASH && wide[1] == BACKSLASH;
     let is_verbatim =
         wide.len() >= 4 && wide[..4] == [BACKSLASH, BACKSLASH, u16::from(b'?'), BACKSLASH];
