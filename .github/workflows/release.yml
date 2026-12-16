@@ -472,6 +472,7 @@ jobs:
             target/aarch64-apple-darwin/release/dockbridge-gui \
             target/x86_64-apple-darwin/release/dockbridge-gui \
             -output target/dockbridge-gui-universal
+          chmod +x target/dockbridge-gui-universal
 
       - name: Package macOS egui artifact
         run: |

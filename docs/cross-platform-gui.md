@@ -16,6 +16,14 @@ cargo build -p dockbridge-gui --release
 
 The binary is `target/release/dockbridge-gui`.
 
+GitHub Releases also publish packaged archives when a version tag is released:
+
+- Linux: `DockBridge-<version>-Linux.tar.gz`, containing the `dockbridge-gui` executable
+- Windows: `DockBridge-<version>-Windows.zip`, containing `dockbridge-gui.exe`
+- macOS: `DockBridge-<version>-egui-macOS.zip`, containing an unsigned `DockBridge-egui.app` bundle with the `sftp://` URL scheme declared
+
+Each archive has a matching `.sha256` asset. Verify the checksum before extraction or first launch.
+
 ## Platform support
 
 | Platform | Credential store | Notes |

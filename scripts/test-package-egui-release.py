@@ -3,6 +3,7 @@
 import hashlib
 import os
 import plistlib
+import re
 import stat
 import subprocess
 import tarfile
@@ -97,6 +98,20 @@ class PackageEguiReleaseTests(unittest.TestCase):
         self.binary.write_bytes(b"fixture executable\n")
         result = self.package("linux", "nested/DockBridge-1.2.3-Linux.tar.gz")
         self.assertNotEqual(result.returncode, 0)
+
+    def test_release_templates_match_gui_update_checker_asset_names(self):
+        config = (ROOT / "config" / "release.toml").read_text()
+        update_rs = (ROOT / "crates" / "gui" / "src" / "update.rs").read_text()
+        for key, rust_name in (
+            ("gui_linux_asset_name_template", "DockBridge-{version}-Linux.tar.gz"),
+            ("gui_windows_asset_name_template", "DockBridge-{version}-Windows.zip"),
+            ("gui_macos_asset_name_template", "DockBridge-{version}-egui-macOS.zip"),
+        ):
+            with self.subTest(key=key):
+                match = re.search(rf'^{key} = "([^"]+)"$', config, re.MULTILINE)
+                self.assertIsNotNone(match)
+                self.assertEqual(match.group(1), rust_name)
+                self.assertIn(f'format!("{rust_name}")', update_rs)
 
 
 if __name__ == "__main__":
