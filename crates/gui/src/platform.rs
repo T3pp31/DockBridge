@@ -113,6 +113,7 @@ fn spawn_reaped(command: &mut Command) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn command_preferring_absolute(candidates: &[&str], fallback: &str) -> Command {
     for path in candidates {
         if Path::new(path).is_file() {
