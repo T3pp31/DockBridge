@@ -260,6 +260,11 @@ fn release_file_drop_payload(response: &egui::Response) -> Option<std::sync::Arc
     response.dnd_release_payload()
 }
 
+fn visible_drop_target_rect(ui: &Ui, response: &egui::Response) -> Option<egui::Rect> {
+    let rect = response.rect.intersect(ui.clip_rect());
+    rect.is_positive().then_some(rect)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MoveValidation {
     Valid,
@@ -286,6 +291,11 @@ fn validate_local_move(source: &str, target_directory: &str) -> MoveValidation {
     }
     if normalized_source == normalized_target || normalized_target.starts_with(&normalized_source) {
         return MoveValidation::Invalid;
+    }
+    if let Ok(resolved_source) = std::fs::canonicalize(source_path) {
+        if normalized_target == resolved_source || normalized_target.starts_with(&resolved_source) {
+            return MoveValidation::Invalid;
+        }
     }
     MoveValidation::Valid
 }
@@ -3317,8 +3327,10 @@ impl DockBridgeApp {
                     if response.double_clicked() {
                         navigate_to = Some(parent.clone());
                     }
-                    self.remote_directory_drop_targets
-                        .push((response.rect, parent.clone()));
+                    if let Some(rect) = visible_drop_target_rect(ui, &response) {
+                        self.remote_directory_drop_targets
+                            .push((rect, parent.clone()));
+                    }
                     if let Some(payload) = release_file_drop_payload(&response) {
                         remote_row_drops.push((parent, payload));
                     }
@@ -3355,8 +3367,10 @@ impl DockBridgeApp {
                         ));
                     }
                     if item.is_directory {
-                        self.remote_directory_drop_targets
-                            .push((response.rect, item.path.clone()));
+                        if let Some(rect) = visible_drop_target_rect(ui, &response) {
+                            self.remote_directory_drop_targets
+                                .push((rect, item.path.clone()));
+                        }
                         if let Some(payload) = release_file_drop_payload(&response) {
                             remote_row_drops.push((item.path.clone(), payload));
                         }
@@ -4782,6 +4796,21 @@ mod tests {
                 source_dir.to_str().expect("utf8"),
                 source_dir.to_str().expect("utf8")
             ),
+            MoveValidation::Invalid
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_move_validation_rejects_symlink_target_self_move() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let target = temp.path().join("target");
+        std::fs::create_dir(&target).expect("target");
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+
+        assert_eq!(
+            validate_local_move(link.to_str().expect("utf8"), link.to_str().expect("utf8")),
             MoveValidation::Invalid
         );
     }
