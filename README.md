@@ -10,9 +10,16 @@ SCP support may be considered after v1.0.
 
 ## Download
 
-Pre-built macOS releases are available on the [download site](https://t3pp31.github.io/DockBridge/) and [GitHub Releases](https://github.com/T3pp31/DockBridge/releases).
+Pre-built releases are available on the [download site](https://t3pp31.github.io/DockBridge/) and [GitHub Releases](https://github.com/T3pp31/DockBridge/releases).
 
-- Requires macOS 15 Sequoia or later
+| Asset | Application | Platform |
+|---|---|---|
+| `DockBridge-<version>-macOS.dmg` | macOS-native SwiftUI app | macOS 15 Sequoia or later |
+| `DockBridge-<version>-egui-macOS.zip` | Cross-platform Rust/egui app | macOS |
+| `DockBridge-<version>-Windows.zip` | Cross-platform Rust/egui app | Windows |
+| `DockBridge-<version>-Linux.tar.gz` | Cross-platform Rust/egui app | Linux |
+| `dockbridge-<version>-macOS` | Hardened CLI | macOS |
+
 - For release security policy and verification prerequisites, see [release security policy](docs/security.md#code-signing-and-distribution).
 - For a screenshot-based Japanese macOS installation walkthrough, see the [macOSインストールガイド](https://t3pp31.github.io/DockBridge/install-guide-ja.html).
 
@@ -26,6 +33,8 @@ shasum -a 256 -c "DockBridge-${VERSION}-macOS.dmg.sha256"
 ```
 
 The checksum must report `OK` before you open the DMG. If the check fails, stop; do not bypass Gatekeeper to work around a verification failure. For higher-assurance provenance verification, technical users can additionally run `gh attestation verify`, but GitHub CLI is not required for the basic installation flow.
+
+Every release asset has a matching `<asset name>.sha256` checksum. Verify the Windows, Linux, or egui macOS archive with the same policy before extraction, using `shasum -a 256 -c` where available or an equivalent SHA-256 comparison on Windows.
 
 If macOS blocks the DMG or first launch after checksum verification succeeds, follow the first-launch approval steps and macOS 26 installation policy in the release security policy. Never use `xattr` or remove quarantine attributes. Terminal may be used only for the documented quarantine-preserving installation workflow, never to bypass explicit launch approval.
 

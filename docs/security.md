@@ -369,7 +369,9 @@ follows:
   separate runners: the `build` job compiles the CLI, both
   `libdockbridge_uniffi.a` targets, `uniffi-bindgen`, the unsigned Release
   `DockBridge.app`, and the CycloneDX SBOM with `contents: read` permissions
-  and **zero** release secrets. The downstream `release` job runs on a clean
+  and **zero** release secrets. Separate `build-gui-linux`,
+  `build-gui-windows`, and `build-gui-macos` jobs compile and package the
+  cross-platform egui artifacts with the same no-secret boundary. The downstream `release` job runs on a clean
   runner without installing Rust or running `cargo`/`xcodebuild`, downloads the
   prebuilt unsigned artifacts, packages the unsigned DMG, and stages the
   release artifacts with only `contents: read` permission. A separate script-free `attest` job is the
@@ -388,7 +390,7 @@ DockBridge publishes a CycloneDX JSON SBOM for each release and verifies SBOM ge
 - **Generator**: [`cargo-cyclonedx`](https://crates.io/crates/cargo-cyclonedx) (pinned in `config/release.toml`)
 - **Scope**: Source SBOM from `Cargo.lock`, generated from `crates/uniffi/Cargo.toml` — the crate that ships as `libdockbridge_uniffi.a` inside the DMG. The CLI binary is a separate artifact with its own dependency graph and is NOT the SBOM subject.
 - **CI**: The `rust` job in `.github/workflows/ci.yml` runs `./scripts/generate-sbom.sh` and uploads the artifact for review
-- **Release**: `.github/workflows/release.yml` attaches `{app_name}-{version}.cdx.json` and its SHA-256 checksum to GitHub Releases alongside the DMG and CLI binaries
+- **Release**: `.github/workflows/release.yml` attaches `{app_name}-{version}.cdx.json` and its SHA-256 checksum to GitHub Releases alongside the DMG, CLI binary, and egui archives. The SBOM scope remains the macOS app library dependency graph; it does not claim to describe the separate CLI or egui executable dependency graphs.
 
 Generate an SBOM locally:
 
@@ -409,6 +411,9 @@ repository:
 ```bash
 gh attestation verify DockBridge-<version>-macOS.dmg --repo T3pp31/DockBridge
 gh attestation verify dockbridge-<version>-macOS --repo T3pp31/DockBridge
+gh attestation verify DockBridge-<version>-Linux.tar.gz --repo T3pp31/DockBridge
+gh attestation verify DockBridge-<version>-Windows.zip --repo T3pp31/DockBridge
+gh attestation verify DockBridge-<version>-egui-macOS.zip --repo T3pp31/DockBridge
 gh attestation verify DockBridge-<version>.cdx.json --repo T3pp31/DockBridge
 ```
 

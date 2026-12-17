@@ -8,6 +8,9 @@ asset_name_template = "{app_name}-{version}-macOS.dmg"
 # if app_name changes; the workflow resolves it from this template only.
 # Supported placeholders: {app_name}, {version}; any other fails the release.
 cli_name_template = "dockbridge-{version}-macOS"
+gui_linux_asset_name_template = "DockBridge-{version}-Linux.tar.gz"
+gui_windows_asset_name_template = "DockBridge-{version}-Windows.zip"
+gui_macos_asset_name_template = "DockBridge-{version}-egui-macOS.zip"
 bundle_identifier = "com.dockbridge.app"
 # Public releases are unsigned and unnotarized. The optional signing identity
 # fields remain empty unless a future release policy re-enables SIGN_AND_NOTARIZE=true.
