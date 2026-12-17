@@ -4,7 +4,7 @@
   <img src="docs/assets/thumbnail.png" alt="DockBridge" width="256">
 </p>
 
-DockBridge is a macOS-native SFTP client inspired by WinSCP.
+DockBridge is an SFTP client inspired by WinSCP. It includes a macOS-native SwiftUI app and a cross-platform Rust/egui desktop app for Windows, Linux, and macOS.
 
 SCP support may be considered after v1.0.
 
@@ -33,9 +33,9 @@ SHA-256 checks file integrity against the published checksum. Because the checks
 
 ## Requirements
 
-- macOS 15 Sequoia or later
 - Rust stable toolchain
-- Xcode 16+
+- For the macOS-native app: macOS 15 Sequoia or later and Xcode 16+
+- For the cross-platform Rust/egui app: Windows, Linux, or macOS; on Linux a Secret Service provider such as GNOME Keyring or KWallet is required to store encrypted profile credentials
 
 ## Build
 
@@ -45,7 +45,12 @@ cargo build --release
 
 # CLI (development)
 cargo run -p dockbridge-cli -- list --help
+
+# Cross-platform Rust/egui GUI (development)
+cargo run -p dockbridge-gui
 ```
+
+The egui GUI uses the same Rust SSH/SFTP core as the macOS app and stores profile data encrypted with a master key in the operating-system credential store (Windows Credential Manager, Linux Secret Service, or macOS Keychain). See [docs/cross-platform-gui.md](docs/cross-platform-gui.md) for platform-specific setup and verification notes.
 
 ### CLI password authentication
 

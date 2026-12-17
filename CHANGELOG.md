@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Windows・Linux・macOSで利用できるRust/eguiデスクトップクライアント `dockbridge-gui` を追加。接続プロファイル、host key確認、複数SFTPセッション、sortable columns付き2ペイン転送、Ctrl/Shift複数選択、ドラッグ＆ドロップ、同一ペイン内移動、転送キュー、ブックマーク、外部編集、更新確認を備え、プロファイル秘密情報はWindows Credential Manager・Linux Secret Service・macOS Keychainを利用して保護する。
 - macOS 26で未署名DMGがGUIから開けない場合に備え、GitHub CLI不要でchecksum検証からApplicationsへのコピーまで行う日本語インストールガイドをGitHub Pagesへ追加。
 
 ### Fixed

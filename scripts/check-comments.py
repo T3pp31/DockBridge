@@ -56,6 +56,48 @@ def strip_raw_string(source: str, start: int) -> int | None:
     return len(source) if end == -1 else end + len(terminator)
 
 
+def strip_char_literal(source: str, start: int) -> int | None:
+    if start + 1 >= len(source):
+        return None
+    if source[start + 1] == "\\":
+        escape_start = start + 2
+        if escape_start >= len(source):
+            return None
+        escape = source[escape_start]
+        simple_escapes = "\"'nrt0"
+        if escape in simple_escapes:
+            end = escape_start + 1
+        elif escape == "x":
+            end = escape_start + 3
+            if end > len(source) or not source[escape_start + 1 : end].isascii():
+                return None
+            if not all(char in "0123456789abcdefABCDEF" for char in source[escape_start + 1 : end]):
+                return None
+        elif escape == "u" and escape_start + 1 < len(source) and source[escape_start + 1] == "{":
+            close = source.find("}", escape_start + 2, escape_start + 10)
+            if close == -1:
+                return None
+            digits = source[escape_start + 2 : close]
+            if not digits or len(digits) > 6 or not all(
+                char in "0123456789abcdefABCDEF" for char in digits
+            ):
+                return None
+            end = close + 1
+        else:
+            return None
+        if end < len(source) and source[end] == "'":
+            return end + 1
+        return None
+
+    first_char = source[start + 1]
+    if first_char in "\n\r\t":
+        return None
+    end = start + 1 + len(first_char.encode("utf-8"))
+    if end < len(source) and source[end] == "'":
+        return end + 1
+    return None
+
+
 def normalize_block(segment: str) -> str:
     body = segment[2:-2] if segment.endswith("*/") else segment[2:]
     lines = []
@@ -123,6 +165,12 @@ def extract_comments(source: str, path: str) -> list[Comment]:
         if source[index] == '"':
             index = strip_string_literal(source, index)
             continue
+
+        if source[index] == "'":
+            char_end = strip_char_literal(source, index)
+            if char_end is not None:
+                index = char_end
+                continue
 
         index += 1
     return comments
