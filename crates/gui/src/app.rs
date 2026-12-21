@@ -74,6 +74,7 @@ fn configure_platform_fonts(ctx: &egui::Context) {
 
 pub fn run() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Glow,
         viewport: egui::ViewportBuilder::default()
             .with_app_id("com.dockbridge.app")
             .with_title("DockBridge")
@@ -4130,8 +4131,7 @@ impl DockBridgeApp {
 }
 
 impl eframe::App for DockBridgeApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         #[cfg(target_os = "macos")]
         {
             platform::install_macos_url_handler();
@@ -4141,7 +4141,11 @@ impl eframe::App for DockBridgeApp {
                     .filter_map(|url| parse_sftp_url(&url).ok()),
             );
         }
-        self.process_events(&ctx);
+        self.process_events(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
         self.update_focused_pane(&ctx);
         self.handle_keyboard_shortcuts(&ctx);
         self.draw_top_panel(ui);
