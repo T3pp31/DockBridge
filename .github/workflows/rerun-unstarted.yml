@@ -18,18 +18,31 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: write
+      contents: read
+      pull-requests: read
     steps:
       - name: Start jobs again only when every red job never started
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
-          WORKFLOW: repos/${{ github.repository }}/actions/workflows/${{ github.event.workflow_run.workflow_id }}/runs
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
         run: |
-          latest=$(gh api "$WORKFLOW" -f branch="$HEAD_BRANCH" -f event="$EVENT" -f per_page=1 --jq '.workflow_runs[0].head_sha // ""')
-          echo "Latest CI commit for this branch: $latest"
+          if [[ -n "$PR_NUMBER" ]]; then
+            latest=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.head.sha' 2>/dev/null || true)
+          elif [[ "$HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" ]]; then
+            latest=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${HEAD_BRANCH}" --jq '.object.sha // empty' 2>/dev/null || true)
+          else
+            latest=
+          fi
+
+          echo "Current head for this ref: $latest"
+          if [[ -z "$latest" ]]; then
+            echo "Could not confirm that this commit is still current; skipping retry"
+            exit 0
+          fi
           if [[ "$latest" != "$HEAD_SHA" ]]; then
             echo "A newer CI run exists; skipping this stale retry"
             exit 0
