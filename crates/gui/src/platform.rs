@@ -31,20 +31,17 @@ mod macos_url_handler {
     static OPEN_URLS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
     static INSTALLED: AtomicBool = AtomicBool::new(false);
 
-    extern "C" fn application_open_urls(
+    extern "C-unwind" fn application_open_urls(
         _this: &AnyObject,
         _cmd: Sel,
         _application: &NSApplication,
         urls: &NSArray<NSURL>,
     ) {
         for index in 0..urls.count() {
-            // SAFETY: `index` is bounded by `urls.count()` for this AppKit callback.
-            unsafe {
-                let url = urls.objectAtIndex(index);
-                if let Some(text) = url.absoluteString() {
-                    if let Some(queue) = OPEN_URLS.get() {
-                        queue.lock().expect("open URL queue").push(text.to_string());
-                    }
+            let url = urls.objectAtIndex(index);
+            if let Some(text) = url.absoluteString() {
+                if let Some(queue) = OPEN_URLS.get() {
+                    queue.lock().expect("open URL queue").push(text.to_string());
                 }
             }
         }
@@ -56,7 +53,8 @@ mod macos_url_handler {
             return;
         }
         let selector = sel!(application:openURLs:);
-        let Some(class) = AnyClass::get("WinitApplicationDelegate") else {
+        let class_name = CString::new("WinitApplicationDelegate").expect("class name");
+        let Some(class) = AnyClass::get(&class_name) else {
             return;
         };
         if class.instance_method(selector).is_some() {
@@ -67,20 +65,20 @@ mod macos_url_handler {
         // SAFETY: The function implements `application:openURLs:` with the encoding in `types`.
         let imp: Imp = unsafe {
             std::mem::transmute::<
-                extern "C" fn(&AnyObject, Sel, &NSApplication, &NSArray<NSURL>),
+                extern "C-unwind" fn(&AnyObject, Sel, &NSApplication, &NSArray<NSURL>),
                 Imp,
             >(application_open_urls)
         };
         // SAFETY: The method is absent from winit's delegate class and `imp` matches `types`.
         let added = unsafe {
             ffi::class_addMethod(
-                class as *const AnyClass as *mut ffi::objc_class,
-                selector.as_ptr(),
-                Some(imp),
+                class as *const AnyClass as *mut AnyClass,
+                selector,
+                imp,
                 types.as_ptr(),
             )
         };
-        if added == ffi::YES {
+        if added.as_bool() {
             INSTALLED.store(true, Ordering::SeqCst);
         } else {
             tracing::error!("failed to register macOS sftp URL handler");
