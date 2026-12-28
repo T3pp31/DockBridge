@@ -1,0 +1,31 @@
+name: Re-run unstarted jobs
+
+# GitHub may cancel macOS jobs before assigning a runner during capacity
+# shortages (#15291 in actions/runner-images). Retry only when every red job
+# never started; a job that failed on a machine must keep the run red.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: Re-run unstarted jobs
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start jobs again only when every red job never started
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+        run: |
+          unstarted=$(gh api "$RUN/jobs?per_page=100" --jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")] | length > 0 and all(.steps == [])')
+          echo "Every red job is one that never started: $unstarted"
+          if [[ "$unstarted" == true ]]; then
+            gh api --method POST "$RUN/rerun-failed-jobs"
+          fi
