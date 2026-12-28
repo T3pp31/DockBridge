@@ -26,13 +26,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
           HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          EVENT: ${{ github.event.workflow_run.event }}
           PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
         run: |
+          if [[ "$EVENT" == "pull_request" && -z "$PR_NUMBER" ]]; then
+            if [[ "$HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" ]]; then
+              branch_ref="$HEAD_BRANCH"
+            else
+              branch_ref="${HEAD_OWNER}:${HEAD_BRANCH}"
+            fi
+            PR_NUMBER=$(gh pr view --repo "$GITHUB_REPOSITORY" "$branch_ref" --json number --jq '.number' 2>/dev/null || true)
+          fi
+
           if [[ -n "$PR_NUMBER" ]]; then
             latest=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.head.sha' 2>/dev/null || true)
-          elif [[ "$HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" ]]; then
+          elif [[ "$EVENT" != "pull_request" && "$HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" ]]; then
             latest=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${HEAD_BRANCH}" --jq '.object.sha // empty' 2>/dev/null || true)
           else
             latest=
