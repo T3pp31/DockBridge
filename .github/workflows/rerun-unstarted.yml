@@ -1,0 +1,66 @@
+name: Re-run unstarted jobs
+
+# GitHub may cancel macOS jobs before assigning a runner during capacity
+# shortages (#15291 in actions/runner-images). Retry only when every red job
+# never started; a job that failed on a machine must keep the run red.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: Re-run unstarted jobs
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Start jobs again only when every red job never started
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+        run: |
+          if [[ "$EVENT" == "pull_request" && -z "$PR_NUMBER" ]]; then
+            if [[ "$HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" ]]; then
+              branch_ref="$HEAD_BRANCH"
+            else
+              branch_ref="${HEAD_OWNER}:${HEAD_BRANCH}"
+            fi
+            PR_NUMBER=$(gh pr view --repo "$GITHUB_REPOSITORY" "$branch_ref" --json number --jq '.number' 2>/dev/null || true)
+          fi
+
+          if [[ -n "$PR_NUMBER" ]]; then
+            latest=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.head.sha' 2>/dev/null || true)
+          elif [[ "$EVENT" != "pull_request" && "$HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" ]]; then
+            latest=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${HEAD_BRANCH}" --jq '.object.sha // empty' 2>/dev/null || true)
+          else
+            latest=
+          fi
+
+          echo "Current head for this ref: $latest"
+          if [[ -z "$latest" ]]; then
+            echo "Could not confirm that this commit is still current; skipping retry"
+            exit 0
+          fi
+          if [[ "$latest" != "$HEAD_SHA" ]]; then
+            echo "A newer CI run exists; skipping this stale retry"
+            exit 0
+          fi
+
+          unstarted=$(gh api "$RUN/jobs?per_page=100" --jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")] | length > 0 and all(.steps == [])')
+          echo "Every red job is one that never started: $unstarted"
+          if [[ "$unstarted" == true ]]; then
+            gh api --method POST "$RUN/rerun-failed-jobs"
+          fi
