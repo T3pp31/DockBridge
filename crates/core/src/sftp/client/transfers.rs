@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 
 use futures_util::stream::{FuturesUnordered, StreamExt};
@@ -28,6 +29,22 @@ use super::transfer_common::{append_cleanup_context, partial_file_name, resume_p
 use super::transfer_resume::{find_resumable_download_offset, find_resumable_upload_offset};
 use super::upload_io::upload_from_reader;
 use super::{default_chunk_size, SftpClient};
+
+async fn drain_completed_transfer_results<T, F, H>(
+    in_flight: &mut FuturesUnordered<F>,
+    mut on_result: H,
+) where
+    F: Future<Output = Result<T, SftpError>>,
+    H: FnMut(Result<T, SftpError>),
+{
+    futures_util::future::poll_fn(|cx| {
+        while let std::task::Poll::Ready(Some(result)) = in_flight.poll_next_unpin(cx) {
+            on_result(result);
+        }
+        std::task::Poll::Ready(())
+    })
+    .await
+}
 
 impl<'a> SftpClient<'a> {
     /// Uploads a local file to a remote path.
@@ -502,6 +519,19 @@ impl<'a> SftpClient<'a> {
             let mut in_flight = FuturesUnordered::new();
             let mut first_error = None;
             loop {
+                // INVARIANT: Drain ready failures before admitting more transfers (#1685).
+                drain_completed_transfer_results::<String, _, _>(&mut in_flight, |result| {
+                    match result {
+                        Ok(remote_path) => on_file_completed(&remote_path),
+                        Err(error) => {
+                            if first_error.is_none() {
+                                first_error = Some(error);
+                                cancellation.cancel();
+                            }
+                        }
+                    }
+                })
+                .await;
                 while first_error.is_none() && in_flight.len() < parallelism {
                     let Some((local_path, remote_path)) = pending.next() else {
                         break;
@@ -650,6 +680,16 @@ impl<'a> SftpClient<'a> {
             let mut in_flight = FuturesUnordered::new();
             let mut first_error = None;
             loop {
+                // INVARIANT: Drain ready failures before admitting more transfers (#1685).
+                drain_completed_transfer_results::<(), _, _>(&mut in_flight, |result| {
+                    if let Err(error) = result {
+                        if first_error.is_none() {
+                            first_error = Some(error);
+                            cancellation.cancel();
+                        }
+                    }
+                })
+                .await;
                 while first_error.is_none() && in_flight.len() < parallelism {
                     let Some((entry, local_path)) = pending.next() else {
                         break;
