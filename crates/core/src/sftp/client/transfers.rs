@@ -519,9 +519,7 @@ impl<'a> SftpClient<'a> {
             let mut in_flight = FuturesUnordered::new();
             let mut first_error = None;
             loop {
-                // INVARIANT: Observe every already-completed transfer before
-                // admitting more work so a ready failure cannot be overtaken
-                // by a successful completion.
+                // INVARIANT: Drain ready failures before admitting more transfers (#1685).
                 drain_completed_transfer_results::<String, _, _>(&mut in_flight, |result| {
                     match result {
                         Ok(remote_path) => on_file_completed(&remote_path),
@@ -682,9 +680,7 @@ impl<'a> SftpClient<'a> {
             let mut in_flight = FuturesUnordered::new();
             let mut first_error = None;
             loop {
-                // INVARIANT: Observe every already-completed transfer before
-                // admitting more work so a ready failure cannot be overtaken
-                // by a successful completion.
+                // INVARIANT: Drain ready failures before admitting more transfers (#1685).
                 drain_completed_transfer_results::<(), _, _>(&mut in_flight, |result| {
                     if let Err(error) = result {
                         if first_error.is_none() {
