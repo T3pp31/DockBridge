@@ -276,7 +276,9 @@ jobs:
     # Pin the runner so Xcode/SDK changes cannot break CI silently
     # (macos-latest jumped to Xcode 26 and repeatedly hung testmanagerd).
     # macOS 15 + Xcode 16.4 matches project.yml / README requirements.
-    runs-on: macos-15
+    # Use Intel while GitHub-hosted Apple Silicon macOS runners are unavailable
+    # before job start (actions/runner-images#15291).
+    runs-on: macos-15-intel
     permissions:
       contents: read
     # Guard against xcodebuild test hangs (observed: no test output for 6h until
