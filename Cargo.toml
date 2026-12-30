@@ -66,7 +66,9 @@ uniffi = { version = "0.33", default-features = false }
 # Local copy of the bssh-russh-sftp fork that additionally implements the
 # posix-rename@openssh.com extension (atomic Replace uploads on OpenSSH)
 # and owned-chunk download writes plus exactly bounded pipelined reads.
-# Keep in sync with the pinned =2.4.0 registry sources; see vendor/README.md.
+# Keep in sync with the pinned registry version above; see vendor/README.md.
 [patch.crates-io]
 bssh-russh-sftp = { path = "vendor/bssh-russh-sftp" }
+# #1659: Delegate the unmaintained basic-toml's from_str to maintained toml;
+# see vendor/basic-toml-shim/README.md for scope and upgrade checks.
 basic-toml = { path = "vendor/basic-toml-shim" }
