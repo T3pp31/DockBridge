@@ -482,11 +482,11 @@ cargo deny check licenses sources
 
 ### Rust toolchain and dependency pinning policy
 
-- **MSRV** — the workspace declares `rust-version = "1.91"` in `[workspace.package]`
-  (`Cargo.toml`). CI runs an `msrv` job (pinned to `1.91.0` via
-  `dtolnay/rust-toolchain`, then `cargo check --workspace --all-targets`) so an
-  unintentional MSRV bump fails the build. `rust-toolchain.toml` keeps `stable` for
-  local/CI primary builds; the MSRV job pins the floor.
+- **MSRV** — the workspace declares `rust-version = "1.93.1"` in `[workspace.package]`
+  (`Cargo.toml`). CI runs an `msrv` job (pinned to `1.93.1` via
+  `dtolnay/rust-toolchain`, then `cargo +1.93.1 check --workspace --all-targets --locked`)
+  so an unintentional MSRV bump fails the build. `rust-toolchain.toml` pins the newer
+  primary toolchain for local/CI builds; the MSRV job explicitly overrides it to check the floor.
 - **`ssh-key` is pinned to the 0.7.0 release candidate** (`=0.7.0-rc.13`) because
   `russh 0.66.1` exact-pinning requires that same version and DockBridge must share
   one `ssh-key` type graph with `russh`. Unlike rc.11, rc.13 accepts the fixed stable
