@@ -284,7 +284,10 @@ Current release verification policy:
 - If checksum verification is missing or fails, delete the download and do not open or approve it. When the optional attestation check is used, a missing or failed attestation is also not a successful verification.
 
 **In-app update installation** (`Download update` in the app) remains disabled for
-unsigned releases. The update dialog opens the GitHub release page instead so the
+unsigned releases. The native Swift app requires both a pinned Developer ID
+signature and notarization before the dialog can offer in-app installation;
+partial policies are rejected during config generation. The unsigned update
+dialog opens the GitHub release page instead so the
 user can verify the checksum and provenance explicitly before installing. This is a
 conservative boundary: when Apple signing verification is disabled,
 `ReleaseCodeSignatureVerifier` can check `CFBundleIdentifier`, but a matching bundle
@@ -298,7 +301,7 @@ copy it. The runtime policy is generated from `config/release.toml` into
 The signing helper script and packaging gates are retained but inactive; the
 workflow-side signing steps were removed for unsigned releases. Re-enabling signing
 requires a paid Apple Developer Program membership, a product decision to require
-signed updates, and all of these repository secrets:
+signed updates, and these credentials in a protected release environment:
 
 | Secret | Purpose |
 |--------|---------|
@@ -311,7 +314,10 @@ signed updates, and all of these repository secrets:
 A future signed-release policy must also set `require_signed_updates` and
 `require_notarized_updates` to `true` in `config/release.toml`, configure the
 expected team ID and certificate fingerprint, regenerate the app-update config, and
-update this policy before publishing. It must restore the signing steps in
+update this policy before publishing. Signed packaging rejects incomplete pins,
+stale generated config, and `SKIP_NOTARIZATION`; it also verifies the signed
+app against the configured team and leaf certificate before packaging.
+Operators must restore the signing steps in
 `.github/workflows/release.yml` (temporary keychain creation and certificate import,
 `set-key-partition-list`, `notarytool` credential storage, cleanup, and invocation of
 the signing helper) and update the release gating tests that currently require
@@ -327,7 +333,9 @@ update requirements are enabled, and `scripts/sign-and-notarize-macos.sh`:
 
 The packaging script currently invokes this helper for the `.app` before creating
 the DMG; it does not pass `DMG_PATH` for a separate DMG signing/notarization step.
-A signed app bundle and a signed DMG are distinct guarantees.
+A signed app bundle and a signed DMG are distinct guarantees. The native Swift
+update verifier checks the app in the mounted image; this does not authenticate
+the DMG container before it is mounted.
 
 Local unsigned builds for development and public packaging:
 
@@ -338,6 +346,45 @@ SIGN_AND_NOTARIZE=false ./scripts/package-macos-release.sh
 Do not remove Gatekeeper quarantine on public release DMGs. The dev-only helper
 `scripts/dev-install-unsigned.command` removes quarantine attributes and must not
 be shipped in release DMGs.
+
+### Cross-platform egui update signing
+
+The egui client saves an update archive only after checking an Ed25519 signature
+with the public key compiled into the client and matching the archive's SHA-256
+against the authenticated checksum. The signed checksum contains the exact
+archive filename (including version and platform). Missing sidecars, an invalid
+signature, a filename mismatch, or a digest mismatch are errors, not permission
+to fall back to an unsigned download. An empty pin disables the in-app download
+button; the GitHub release page remains available for manual verification.
+
+The repository deliberately ships without a provisioned egui release key. Before
+enabling in-app downloads:
+
+1. Generate a dedicated Ed25519 release key using OpenSSL 3 in a trusted operator
+   environment. Keep a protected offline backup and pin the raw 32-byte public
+   key as 64 hex characters in `config/egui-update-public-key.hex` (not PEM or
+   the full DER public-key blob). Verify the pin out-of-band and review it like
+   release code. Do not commit the private key.
+2. Configure the `egui-update-signing` GitHub environment with required reviewers,
+   independent approvals, and deployment branch/tag restrictions permitting only
+   protected release refs. Store the matching private key PEM as the environment
+   secret `EGUI_UPDATE_SIGNING_KEY_PEM`. Do not paste key material into issue/PR
+   text or workflow inputs. Missing or mismatched credentials with a configured
+   pin fail the release. The signing job does not build binaries or have release
+   write or OIDC permissions.
+3. Verify the first staged release publishes a raw 64-byte `.sha256.sig` beside
+   each egui archive and its LF-terminated `.sha256`. Install the first client
+   containing the reviewed pin through a trusted manual release. Older clients
+   do not gain signature verification retroactively.
+
+These signatures do not grant Apple Developer ID signing, notarization or
+Gatekeeper acceptance. They cannot protect a compromised signing key, signing
+runner, or reviewed release build process, and do not authenticate release
+notes or guarantee freshness. The client rejects versions that are not newer
+than the running app, but GitHub can withhold updates or serve an older signed
+release that is still newer than the installed version. Rotation requires a
+trusted client build containing the new pin; after suspected key compromise,
+disable the old key and distribute the new client via a trusted manual channel.
 
 ## Dependency vulnerability management
 

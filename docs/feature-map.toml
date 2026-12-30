@@ -477,7 +477,7 @@ test_ids = [
 [[feature]]
 id = "app-updates"
 name = "アプリ更新確認とリリース案内"
-user_goal = "新しいリリースを確認し、検証手順つきのリリースページへ案内する"
+user_goal = "新しいリリースを確認し、署名を検証して保存するか、検証手順つきのリリースページへ案内する"
 entry_points = ["apps/macos/DockBridge/Views/Update/UpdateAvailableView.swift", "crates/gui/src/app.rs"]
 implementation = [
   "crates/gui/src/app.rs",
@@ -496,6 +496,8 @@ test_ids = [
   "release_and_download_url_validation",
   "release_eligibility_rejects_current_and_skipped_versions",
   "expected_asset_name_matches_platform_archive",
+  "signed_checksum_binds_digest_version_and_platform",
+  "testInAppInstallationRequiresCompleteSignaturePolicy",
 ]
 
 [[feature]]

@@ -51,7 +51,7 @@ class PackageEguiReleaseTests(unittest.TestCase):
         checksum = asset.with_name(asset.name + ".sha256")
         self.assertTrue(checksum.is_file())
         digest = hashlib.sha256(asset.read_bytes()).hexdigest()
-        self.assertEqual(checksum.read_text(), f"{digest}  {asset.name}\n")
+        self.assertEqual(checksum.read_bytes(), f"{digest}  {asset.name}\n".encode())
 
     def test_linux_tarball_preserves_executable_bit(self):
         asset_name = "DockBridge-1.2.3-Linux.tar.gz"

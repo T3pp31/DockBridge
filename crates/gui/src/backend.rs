@@ -37,6 +37,7 @@ pub struct UpdateInfo {
     pub release_url: String,
     pub download_url: Option<String>,
     pub checksum_url: Option<String>,
+    pub signature_url: Option<String>,
     pub asset_name: Option<String>,
     pub notes: String,
 }

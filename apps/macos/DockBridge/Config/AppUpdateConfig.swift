@@ -111,7 +111,7 @@ enum AppUpdateConfig {
     }
 
     /// In-app update installation (download → verify → mount DMG) is only allowed when
-    /// a signed or notarized update policy is complete. Unsigned policies keep the
+    /// a pinned Developer ID and notarization policy is complete. Unsigned policies keep the
     /// release-page fallback because checksum and bundle metadata alone do not prove
     /// vendor authenticity independently of the release channel.
     static var inAppUpdateInstallationEnabled: Bool {
@@ -119,12 +119,11 @@ enum AppUpdateConfig {
     }
 
     static func isInAppUpdateInstallationEnabled(for policy: ReleaseVerificationPolicy) -> Bool {
-        guard policy.requireSignedUpdates || policy.requireNotarizedUpdates,
-              !policy.expectedTeamIdentifier.isEmpty,
-              !policy.requireSignedUpdates || !policy.signingCertificateFingerprintSHA256.isEmpty else {
-            return false
-        }
-        return true
+        policy.requireSignedUpdates && policy.requireNotarizedUpdates &&
+            policy.expectedTeamIdentifier.range(of: "\\A[A-Z0-9]{10}\\z", options: .regularExpression) != nil &&
+            policy.signingCertificateFingerprintSHA256.range(
+                of: "\\A[0-9a-fA-F]{64}\\z", options: .regularExpression
+            ) != nil
     }
 
     static func expectedAssetName(for version: String) -> String {
