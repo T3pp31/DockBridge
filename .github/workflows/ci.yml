@@ -331,6 +331,9 @@ jobs:
       - name: Build Rust library and generate UniFFI bindings
         run: ./scripts/generate-uniffi.sh "" debug
 
+      - name: Verify Swift and Rust string buffer interoperability
+        run: bash scripts/test-uniffi-swift-strings.sh
+
       - name: Verify localization catalog (en + ja)
         run: ./scripts/verify-localization.sh
 
