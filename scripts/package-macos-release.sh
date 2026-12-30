@@ -167,7 +167,7 @@ fi
 
 if [[ "$SIGN_AND_NOTARIZE" == "true" ]]; then
   echo "Signing and notarizing release app bundle..."
-  DMG_PATH= "${ROOT}/scripts/sign-and-notarize-macos.sh" "$APP_PATH"
+  DMG_PATH='' "${ROOT}/scripts/sign-and-notarize-macos.sh" "$APP_PATH"
   requirement="anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"${team_id}\" and notarized"
   codesign --verify --deep --strict --all-architectures -R "$requirement" "$APP_PATH"
   actual_fingerprint="$(
