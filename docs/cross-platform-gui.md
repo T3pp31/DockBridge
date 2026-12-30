@@ -68,6 +68,17 @@ cargo xtask verify quick
 
 The `gui-windows` CI job runs the GUI crate's tests on Windows. macOS CI checks the Apple build. Neither replaces testing the packaged application in a desktop session.
 
+The **Windows egui package smoke** workflow builds and packages the release
+executable on a disposable GitHub-hosted runner, verifies the ZIP's SHA-256,
+and checks whether the extracted executable creates its main window within 30
+seconds. It runs on PRs that change the packager or the smoke workflow. Once the
+workflow is on the default branch, run it on demand with
+`gh workflow run egui-windows-package-smoke.yml --ref <branch>`. It uploads the
+verified ZIP and checksum as one-day test artifacts without publishing a release.
+The launch supplies no credentials, does not register handlers, and does not
+interact with the window. A hosted desktop failure is not a product diagnosis;
+even a successful smoke run does not establish interactive acceptance.
+
 ### Packaged desktop acceptance checks
 
 Record the commit or release tag, archive SHA-256, OS version, CPU architecture,
