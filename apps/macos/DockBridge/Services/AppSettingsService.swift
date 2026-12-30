@@ -134,6 +134,7 @@ final class AppSettingsService: @unchecked Sendable {
         // infinite retries/timeouts.
         let maxRetryCount = 100
         let maxTimeoutSecs = 86_400
+        let healthCheckRange = AppConfig.sessionHealthCheckIntervalRange
         let minUploadPipelineDepth = 1
         let maxUploadPipelineDepth = 256
         let minDownloadPipelineDepth = 1
@@ -154,7 +155,10 @@ final class AppSettingsService: @unchecked Sendable {
                 )
             ),
             sessionHealthCheckIntervalSecs: UInt64(
-                clamping: max(1, defaults.integer(forKey: AppSettingsKeys.sessionHealthCheckIntervalSecs))
+                clamping: min(
+                    healthCheckRange.upperBound,
+                    max(healthCheckRange.lowerBound, defaults.integer(forKey: AppSettingsKeys.sessionHealthCheckIntervalSecs))
+                )
             ),
             transferRetryCount: UInt32(
                 clamping: min(

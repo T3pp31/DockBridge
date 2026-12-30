@@ -31,10 +31,21 @@ struct StoredConnectionProfile: Identifiable, Codable, Equatable, Sendable {
         initialLocalPath = profile.initialLocalPath
     }
 
-    /// Returns the runtime profile and, when `refreshStaleBookmark` is set,
-    /// replaces a stale private-key bookmark from its resolved URL.
-    func toConnectionProfile(refreshStaleBookmark: Bool = false) -> ConnectionProfile {
-        var profile = ConnectionProfile(
+    func toConnectionProfile() -> ConnectionProfile {
+        var profile = makeRuntimeProfile()
+        profile.hydrateDisplayKeyPathFromBookmark()
+        return profile
+    }
+
+    /// Reports replacement directly so the store can update just the affected payloads.
+    func refreshingPrivateKeyBookmark() -> (profile: ConnectionProfile, bookmarkChanged: Bool) {
+        var profile = makeRuntimeProfile()
+        let changed = profile.refreshStalePrivateKeyBookmark()
+        return (profile, changed)
+    }
+
+    private func makeRuntimeProfile() -> ConnectionProfile {
+        ConnectionProfile(
             id: id,
             name: name,
             host: host,
@@ -48,12 +59,6 @@ struct StoredConnectionProfile: Identifiable, Codable, Equatable, Sendable {
             initialRemotePath: initialRemotePath,
             initialLocalPath: initialLocalPath
         )
-        if refreshStaleBookmark {
-            profile.refreshStalePrivateKeyBookmark()
-        } else {
-            profile.hydrateDisplayKeyPathFromBookmark()
-        }
-        return profile
     }
 }
 
@@ -94,7 +99,7 @@ extension ConnectionProfile {
         defer {
             if accessing { stopAccess(resolved.url) }
         }
-        guard let refreshed = try? createBookmark(resolved.url, true) else {
+        guard let refreshed = try? createBookmark(resolved.url, true), refreshed != privateKeyBookmark else {
             return false
         }
         privateKeyBookmark = refreshed

@@ -28,6 +28,27 @@ final class PathNavigationHistoryTests: XCTestCase {
         XCTAssertEqual(segments.map(\.title), ["/", "home", "user", "docs"])
         XCTAssertEqual(segments.last?.path, "/home/user/docs")
     }
+
+    func testNavigationDropsOldestPathsAndPreservesBackForwardOrder() {
+        var history = PathNavigationHistory(current: "/0")
+        for index in 1...105 {
+            history.navigate(to: "/\(index)")
+        }
+        history.navigate(to: "/105")
+
+        for index in (5...104).reversed() {
+            XCTAssertEqual(history.goBack(), "/\(index)")
+        }
+        XCTAssertNil(history.goBack())
+        for index in 6...105 {
+            XCTAssertEqual(history.goForward(), "/\(index)")
+        }
+        XCTAssertNil(history.goForward())
+        XCTAssertEqual(history.goBack(), "/104")
+        history.navigate(to: "/branch")
+        XCTAssertNil(history.goForward())
+        XCTAssertEqual(history.goBack(), "/104")
+    }
 }
 
 final class FileTypeIconTests: XCTestCase {

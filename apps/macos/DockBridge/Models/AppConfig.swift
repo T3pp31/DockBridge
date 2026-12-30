@@ -1,6 +1,8 @@
 import Foundation
 
 struct AppConfig: Codable, Equatable, Sendable {
+    static let sessionHealthCheckIntervalRange = 1...300
+
     var connectionTimeoutSecs: UInt64
     var sessionHealthCheckIntervalSecs: UInt64
     var transferRetryCount: UInt32
