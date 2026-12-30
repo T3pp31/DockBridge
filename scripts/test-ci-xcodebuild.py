@@ -20,24 +20,20 @@ STUBS = r'''
 pgrep() { return 1; }
 pkill() { return 0; }
 sleep() { return 0; }
+tee() {
+    if [[ "${FAIL_TEE:-0}" == 1 ]]; then
+        command tee >/dev/null
+        return 1
+    fi
+    command tee "$@"
+}
 xcodebuild() { "$MOCK_PYTHON" "$MOCK_XCODEBUILD" "$@"; }
-xcrun() {
-    case " $* " in
-        *" --format "*) return 64 ;;
-    esac
-    printf '%s' "$XCRESULT_SUMMARY_JSON"
-}
-jq() {
-    case " $* " in
-        *expectedFailures*) "$MOCK_PYTHON" -c 'import json,sys; print(json.load(sys.stdin).get("expectedFailures") or 0)' ;;
-        *) "$MOCK_PYTHON" -c 'import json,sys; print(json.load(sys.stdin).get("failedTests", ""))' ;;
-    esac
-}
 perl() {
     [[ "$1" == -e && "$3" == -- ]] || return 90
     shift 3
     "$@"
 }
+export -f pgrep pkill sleep tee xcodebuild perl
 '''
 DEFAULTS = {
     "XCODEBUILD_SCHEME": "DockBridge",
@@ -102,6 +98,13 @@ class CIXcodebuildTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="ci-xcodebuild-")
         self.addCleanup(temporary.cleanup)
         self.directory = pathlib.Path(temporary.name)
+        xcrun = self.directory / "xcrun"
+        xcrun.write_text('''#!/bin/bash
+[[ "$1 $2 $3 $4 $5 $#" == "xcresulttool get test-results summary --path 6" ]] || exit 64
+printf '%s' "$XCRESULT_SUMMARY_JSON"
+exit "${XCRESULT_STATUS:-0}"
+''')
+        xcrun.chmod(0o755)
         self.calls = self.directory / "calls.jsonl"
         self.mock = self.directory / "xcodebuild.py"
         self.mock.write_text('''import json
@@ -142,14 +145,14 @@ sys.exit(status)
         result = subprocess.run(
             ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c",
              STUBS + run],
-            env={"PATH": os.defpath,
+            env={"PATH": os.pathsep.join((str(self.directory), str(pathlib.Path(sys.executable).parent), os.defpath)),
                  "MOCK_PYTHON": sys.executable, "MOCK_XCODEBUILD": str(self.mock),
                  "CALLS": str(self.calls), "XCODEBUILD_EXIT": str(status),
                  "GITHUB_OUTPUT": str(output_file),
                  "XCRESULT_SUMMARY_JSON": '{"failedTests": 0, "expectedFailures": 0}',
                  **(env_overrides or {}),
                  **step_env},
-            cwd=self.directory, capture_output=True, text=True, timeout=10,
+            cwd=ROOT / "apps/macos", capture_output=True, text=True, timeout=10,
         )
         calls = ([json.loads(line) for line in self.calls.read_text().splitlines()]
                  if self.calls.exists() else [])
@@ -165,14 +168,15 @@ sys.exit(status)
         ]
         if name == TEST:
             args += ["-test-timeouts-enabled", "YES",
-                     "-default-test-execution-time-allowance", "300",
-                     "-resultBundlePath",
-                     str(self.directory / "xcodebuild-test-attempt-1.xcresult")]
-        return args + [
+                     "-default-test-execution-time-allowance", "300"]
+        args += [
             f"{key}={values['XCODEBUILD_' + key]}" for key in (
                 "CODE_SIGN_IDENTITY", "CODE_SIGNING_REQUIRED",
                 "CODE_SIGNING_ALLOWED", "DEVELOPMENT_TEAM")
         ] + ["DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS=TestSupport/DockBridgeTest.entitlements"]
+        if name == TEST:
+            args += ["-resultBundlePath", str(self.directory / "xcodebuild-test-attempt-1.xcresult")]
+        return args
 
     def test_shared_defaults_preserve_existing_build_and_test_arguments(self):
         self.assertEqual({key: value for key, value in self.job_env.items()
@@ -219,6 +223,9 @@ sys.exit(status)
     def test_watchdog_kill_is_not_retried_without_readable_result_bundle(self):
         for overrides in (
             {"XCRESULT_SUMMARY_JSON": "not-json"},
+            {"XCRESULT_SUMMARY_JSON": '{"failedTests": false, "expectedFailures": 0}'},
+            {"XCRESULT_SUMMARY_JSON": '{"failedTests": 0, "expectedFailures": null}'},
+            {"XCRESULT_STATUS": "1"},
             {"CREATE_XCRESULT": "0"},
         ):
             for stdout in ("", "Testing started"):
@@ -252,6 +259,36 @@ sys.exit(status)
                 self.assertEqual(len(calls), expected_calls)
                 self.assertEqual("retrying once" in result.stdout, retry_expected)
 
+    def test_final_watchdog_stall_is_reported_separately_with_original_status(self):
+        result, calls, output = self.run_step(TEST, status=142)
+
+        self.assertEqual(result.returncode, 142, result.stdout + result.stderr)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(result.stdout.count("retrying once"), 1)
+        self.assertIn("stalled after 2 attempts (exit 142)", result.stdout)
+        self.assertNotIn("not a retryable stall", result.stdout)
+        self.assertEqual(output, "")
+
+    def test_second_attempt_non_stall_is_not_reported_as_final_stall(self):
+        result, calls, output = self.run_step(
+            TEST, env_overrides={"XCODEBUILD_EXIT_SEQUENCE": "142,65"})
+
+        self.assertEqual(result.returncode, 65, result.stdout + result.stderr)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("not a retryable stall", result.stdout)
+        self.assertNotIn("stalled after", result.stdout)
+        self.assertEqual(output, "")
+
+    def test_unrecorded_output_cannot_pass_or_trigger_retry(self):
+        for status, expected in ((0, 1), (142, 142)):
+            with self.subTest(status=status):
+                result, calls, output = self.run_step(TEST, status=status,
+                                                      env_overrides={"FAIL_TEE": "1"})
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                self.assertIn("Failed to record xcodebuild test output", result.stdout)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(output, "")
+
     def test_retry_success_reports_second_attempt_xcresult_output(self):
         result, calls, output = self.run_step(
             TEST,
@@ -266,15 +303,28 @@ sys.exit(status)
         )
 
     def test_log_failure_line_prevents_retry_with_zero_failure_result_bundle(self):
-        result, calls, _ = self.run_step(
-            TEST,
-            status=142,
-            env_overrides={"XCODEBUILD_STDOUT": "failed on 'ExampleTests/testSlow' (300.000 seconds)"},
-        )
+        for line in ("failed on 'ExampleTests/testSlow' (300.000 seconds)", "** TEST EXECUTE FAILED **"):
+            with self.subTest(line=line):
+                result, calls, _ = self.run_step(TEST, status=142,
+                                                  env_overrides={"XCODEBUILD_STDOUT": line})
+                self.assertEqual(result.returncode, 142, result.stdout + result.stderr)
+                self.assertEqual(len(calls), 1)
+                self.assertNotIn("retrying once", result.stdout)
 
-        self.assertEqual(result.returncode, 142, result.stdout + result.stderr)
-        self.assertEqual(len(calls), 1)
-        self.assertNotIn("retrying once", result.stdout)
+    def test_diagnostics_formats_failures_and_handles_unreadable_results(self):
+        helper = ROOT / "scripts/macos_xcresult.py"
+        for payload, expected in (
+            ('{"testFailures": [{"testName": "Suite/test", "targetName": "Tests", "failureText": "one\\ntwo"}]}',
+             "- Suite/test [Tests]: one\\ntwo\n"),
+            ('{"testFailures": []}', ""),
+            ("bad json", "(no xcresult summary available for fixture.xcresult)\n"),
+        ):
+            with self.subTest(payload=payload):
+                env = {"PATH": str(self.directory), "XCRESULT_SUMMARY_JSON": payload}
+                result = subprocess.run([sys.executable, "-B", str(helper), "failures", "fixture.xcresult"],
+                                        env=env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, expected)
 
     def test_output_write_failure_is_not_reported_as_test_success(self):
         missing_output = self.directory / "missing" / "github-output"
