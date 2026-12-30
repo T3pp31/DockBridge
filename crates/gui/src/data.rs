@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock};
 
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -110,8 +111,35 @@ fn read_secure_file(path: &Path) -> Result<Option<Vec<u8>>, DataError> {
     }
 }
 
-fn keyring_entry(account: &str) -> Result<keyring::Entry, DataError> {
-    keyring::Entry::new(SERVICE_NAME, account)
+fn open_credential_store() -> keyring_core::Result<Arc<keyring_core::CredentialStore>> {
+    #[cfg(target_os = "macos")]
+    let store = apple_native_keyring_store::keychain::Store::new()?;
+    #[cfg(windows)]
+    let store = windows_native_keyring_store::Store::new()?;
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+    ))]
+    let store = zbus_secret_service_keyring_store::Store::new()?;
+    #[cfg(all(any(unix, windows), not(any(target_os = "ios", target_os = "android"))))]
+    {
+        Ok(store)
+    }
+
+    #[cfg(not(all(any(unix, windows), not(any(target_os = "ios", target_os = "android")))))]
+    Err(keyring_core::Error::Invalid(
+        "platform".to_string(),
+        "must be macOS, Windows, or a non-iOS, non-Android *nix variant".to_string(),
+    ))
+}
+
+fn keyring_entry(account: &str) -> Result<keyring_core::Entry, DataError> {
+    static STORE: LazyLock<keyring_core::Result<Arc<keyring_core::CredentialStore>>> =
+        LazyLock::new(open_credential_store);
+    let store = STORE
+        .as_ref()
+        .map_err(|_| DataError::CredentialStore(keyring_core::Error::NoDefaultStore.to_string()))?;
+    keyring_core::Entry::new_in_store(store, SERVICE_NAME, account)
         .map_err(|error| DataError::CredentialStore(error.to_string()))
 }
 
@@ -124,14 +152,14 @@ pub fn save_secret(account: &str, secret: &str) -> Result<(), DataError> {
 pub fn load_secret(account: &str) -> Result<Option<Zeroizing<String>>, DataError> {
     match keyring_entry(account)?.get_password() {
         Ok(secret) => Ok(Some(Zeroizing::new(secret))),
-        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(keyring_core::Error::NoEntry) => Ok(None),
         Err(error) => Err(DataError::CredentialStore(error.to_string())),
     }
 }
 
 pub fn delete_secret(account: &str) -> Result<(), DataError> {
     match keyring_entry(account)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
         Err(error) => Err(DataError::CredentialStore(error.to_string())),
     }
 }
@@ -1028,6 +1056,47 @@ mod tests {
     use sha2::Digest as _;
 
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires the isolated GNOME Keyring fixture: scripts/test-linux-secret-service.sh"]
+    fn linux_secret_service_interoperability() {
+        let fixture_bus = std::env::var("DOCKBRIDGE_SECRET_SERVICE_FIXTURE_BUS")
+            .expect("run scripts/test-linux-secret-service.sh, not on a login session");
+        assert!(fixture_bus.starts_with("unix:"));
+        assert_eq!(
+            std::env::var("DBUS_SESSION_BUS_ADDRESS").as_deref(),
+            Ok(fixture_bus.as_str()),
+        );
+
+        let profile_id = Uuid::nil();
+        let account = password_account(profile_id);
+        assert_eq!(
+            load_secret(&account)
+                .expect("read old password")
+                .as_deref()
+                .map(String::as_str),
+            Some("old-fixture-password"),
+        );
+        assert!(
+            *load_or_create_master_key().expect("read old profile master key") == [0; 32],
+            "must reuse the existing profile master key"
+        );
+
+        save_secret(&account, "updated-fixture-password").expect("update old password");
+        let passphrase = passphrase_account(profile_id);
+        save_secret(&passphrase, "new-fixture-passphrase").expect("save new passphrase");
+        assert_eq!(
+            load_secret(&passphrase)
+                .expect("read new passphrase")
+                .as_deref()
+                .map(String::as_str),
+            Some("new-fixture-passphrase"),
+        );
+        delete_secret(&passphrase).expect("delete passphrase");
+        delete_secret(&passphrase).expect("delete absent passphrase");
+        assert!(load_secret(&passphrase).expect("check absence").is_none());
+    }
 
     #[test]
     fn ssh_config_exact_host_import() {
