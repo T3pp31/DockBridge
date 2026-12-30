@@ -29,7 +29,7 @@ if [[ -z "$OUT_DIR" ]]; then
   exit 1
 fi
 
-VERSION="${VERSION:-$(read_release_value version)}"
+VERSION="${VERSION:-$(read_release_value --cargo-version)}"
 APP_NAME="${APP_NAME:-$(read_release_value app_name)}"
 SBOM_MANIFEST="$(read_release_value sbom_manifest_path)"
 SPEC_VERSION="$(read_release_value cyclonedx_spec_version)"

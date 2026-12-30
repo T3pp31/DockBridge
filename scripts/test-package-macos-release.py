@@ -26,6 +26,7 @@ class PackageMacOSReleaseTests(unittest.TestCase):
         shutil.copyfile(PACKAGE_SCRIPT, self.root / "scripts" / PACKAGE_SCRIPT.name)
         shutil.copyfile(CONFIG_SCRIPT, self.root / "scripts" / CONFIG_SCRIPT.name)
         shutil.copyfile(RELEASE_CONFIG, self.root / "config" / RELEASE_CONFIG.name)
+        (self.root / "Cargo.toml").write_text('[workspace.package]\nversion = "7.8.9"\n')
         self.dist = self.root / "dist"
         self.app = self.root / "DockBridge.app"
         (self.app / "Contents" / "MacOS").mkdir(parents=True)
@@ -58,6 +59,7 @@ class PackageMacOSReleaseTests(unittest.TestCase):
             "DIST_DIR": str(self.dist),
             "SIGN_AND_NOTARIZE": "false",
             "BUILD_NUMBER": "1",
+            "VERSION": "",
         })
         env.update(env_overrides)
         return subprocess.run(
@@ -89,6 +91,7 @@ class PackageMacOSReleaseTests(unittest.TestCase):
                 self.write_config(require_signed=require_signed, require_notarized=require_notarized)
                 result = self.run_packaging()
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("Packaging DockBridge 7.8.9", result.stdout)
                 self.assertIn("SIGN_AND_NOTARIZE=false cannot package", result.stderr)
                 self.assertFalse(self.dist.exists())
 
@@ -229,7 +232,7 @@ chmod +x "${app}/Contents/MacOS/DockBridge"
 
         asset = self.release_value(
             "--expand", "asset_name_template",
-            "--version", self.release_value("version"),
+            "--version", "7.8.9",
             "--app-name", self.release_value("app_name"),
         )
         dmg = self.dist / asset

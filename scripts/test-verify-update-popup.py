@@ -149,7 +149,7 @@ run_xctest_case "DockBridgeTests/UpdateCheckViewModelTests/testSkipVersionPersis
 
     def test_fetch_release_api_json_supports_controlled_fixture(self):
         # Issue #839 F53: UPDATE_API_FIXTURE_JSON lets verification run without
-        # requiring live GitHub API to match local config/release.toml.
+        # requiring the live GitHub API to match the local Cargo workspace version.
         with tempfile.TemporaryDirectory() as directory:
             fixture = pathlib.Path(directory) / "release.json"
             fixture.write_text('{"html_url":"https://example.invalid/release","assets":[]}\n')
