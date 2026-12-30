@@ -53,7 +53,7 @@ During this review, the following hardening was applied directly:
 - Pull-request CI runs with read-only repository access except for the dedicated audit job permissions; there is no `pull_request_target` or privileged follow-up workflow.
 - Cache keys are derived from runner OS and a repository-controlled tool version; no privileged job downloads or executes PR-produced artifacts.
 - OIDC permissions are limited to GitHub Pages deployment and release provenance generation.
-- Release publication is reachable only from version tags or an explicitly dispatched run, and the requested version must match both `Cargo.toml` and `config/release.toml`.
+- Release publication is reachable only from version tags or an explicitly dispatched run, and the requested version must match `[workspace.package].version` in `Cargo.toml`.
 
 ## References
 

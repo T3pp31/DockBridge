@@ -71,6 +71,7 @@ class GenerateSBOMTests(unittest.TestCase):
         shutil.copyfile(ROOT / "scripts" / "generate-sbom.sh", self.script)
         shutil.copyfile(ROOT / "scripts" / "release-config.sh", self.root / "scripts" / "release-config.sh")
         shutil.copyfile(ROOT / "config" / "release.toml", self.root / "config" / "release.toml")
+        (self.root / "Cargo.toml").write_text('[workspace.package]\nversion = "7.8.9"\n')
         # Bash functions avoid executing fixture files on noexec temp mounts.
         self.tool = self.root / "tool-double.py"
         self.tool.write_text(TOOL_DOUBLE)
@@ -79,12 +80,12 @@ class GenerateSBOMTests(unittest.TestCase):
         self.log = self.root / "tool-calls"
         self.out = self.root / "output artifacts"
         self.out.mkdir()
-        self.sbom = self.out / "DockBridge-sbom-test.cdx.json"
+        self.sbom = self.out / "DockBridge-7.8.9.cdx.json"
         self.checksum = self.out / (self.sbom.name + ".sha256")
 
-    def generate(self, mask=0o022, failure=""):
+    def generate(self, mask=0o022, failure="", version=""):
         self.log.write_text("")
-        env = dict(os.environ, HOME=str(self.root / "home"), VERSION="sbom-test",
+        env = dict(os.environ, HOME=str(self.root / "home"), VERSION=version,
                    APP_NAME="DockBridge", SBOM_TEST_CONTENT=SBOM,
                    BASH_ENV=str(self.bash_env), SBOM_TEST_TOOL=str(self.tool),
                    SBOM_TEST_LOG=str(self.log), SBOM_TEST_FAILURE=failure)
@@ -119,6 +120,12 @@ class GenerateSBOMTests(unittest.TestCase):
                         with self.subTest(artifact=path.name):
                             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o644)
                     self.assert_no_temporary_files()
+
+    def test_explicit_version_overrides_workspace_default(self):
+        result = self.generate(version="7.8.9-rc.1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.out / "DockBridge-7.8.9-rc.1.cdx.json").is_file())
+        self.assertFalse(self.sbom.exists())
 
     def assert_failed_publication(self, failure):
         for existing in (False, True):
