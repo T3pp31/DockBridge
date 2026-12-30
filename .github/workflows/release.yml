@@ -343,6 +343,12 @@ jobs:
       - name: Build egui GUI
         run: cargo build -p dockbridge-gui --release --locked
 
+      - name: Verify documented Linux GUI runtime linkage
+        run: |
+          readelf --dynamic --wide target/release/dockbridge-gui > "$RUNNER_TEMP/egui-linux-dynamic.txt"
+          awk '/\(NEEDED\)/ {print} /\(NEEDED\).*\[libfontconfig\.so\.1\]/ {fontconfig=1} END {exit !fontconfig}' \
+            "$RUNNER_TEMP/egui-linux-dynamic.txt"
+
       - name: Package Linux egui artifact
         run: |
           ASSET_PATH="${{ steps.assets.outputs.gui_linux }}"
