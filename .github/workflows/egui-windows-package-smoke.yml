@@ -68,7 +68,8 @@ jobs:
           $config = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'DockBridge'
           if (Test-Path -LiteralPath $config) { throw 'Expected a fresh runner without existing DockBridge settings' }
           $exe = Join-Path $env:RUNNER_TEMP 'dockbridge-package/extracted/dockbridge-gui.exe'
-          $process = Start-Process -FilePath $exe -PassThru
+          $stderr = Join-Path $env:RUNNER_TEMP 'dockbridge-gui-startup.stderr'
+          $process = Start-Process -FilePath $exe -PassThru -RedirectStandardError $stderr
           try {
             $deadline = [Diagnostics.Stopwatch]::StartNew()
             do {
@@ -88,4 +89,11 @@ jobs:
               if (-not $process.WaitForExit(5000)) { throw 'GUI process did not stop within 5 seconds' }
             }
             $process.Dispose()
+            if (Test-Path -LiteralPath $stderr -PathType Leaf) {
+              $diagnostics = Get-Content -LiteralPath $stderr -Tail 40
+              if ($diagnostics) {
+                'DockBridge startup stderr:'
+                $diagnostics | ForEach-Object { "  $_" }
+              }
+            }
           }
