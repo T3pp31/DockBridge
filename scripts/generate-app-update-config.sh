@@ -64,6 +64,15 @@ if [[ -n "$CERT_FINGERPRINT" && ! "$CERT_FINGERPRINT" =~ ^[0-9a-fA-F]{64}$ ]]; t
   exit 1
 fi
 
+if [[ "$REQUIRE_SIGNED" != "$REQUIRE_NOTARIZED" ]]; then
+  echo "error: macOS in-app updates require both signature and notarization checks" >&2
+  exit 1
+fi
+if [[ "$REQUIRE_SIGNED" == "true" && ( ! "$TEAM_ID" =~ ^[A-Z0-9]{10}$ || -z "$CERT_FINGERPRINT" ) ]]; then
+  echo "error: signed updates require a valid Apple team_id and certificate fingerprint" >&2
+  exit 1
+fi
+
 TMP_FILE=""
 STAGE_FILE=""
 cleanup() {

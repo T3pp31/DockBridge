@@ -105,6 +105,19 @@ class PackageMacOSReleaseTests(unittest.TestCase):
                 self.assertIn("SIGN_AND_NOTARIZE=true requires", result.stderr)
                 self.assertFalse(self.dist.exists())
 
+    def test_signed_packaging_refuses_missing_pins_or_skipped_notarization(self):
+        self.write_config(require_signed="true", require_notarized="true")
+        result = self.run_packaging(SIGN_AND_NOTARIZE="true")
+        self.assertIn("requires a valid team_id and certificate fingerprint", result.stderr)
+        config = self.root / "config" / RELEASE_CONFIG.name
+        config.write_text(config.read_text().replace('team_id = ""', 'team_id = "AB12CD34EF"').replace(
+            'signing_certificate_fingerprint_sha256 = ""', f'signing_certificate_fingerprint_sha256 = "{"ab" * 32}"'
+        ))
+        result = self.run_packaging(SIGN_AND_NOTARIZE="true", SKIP_NOTARIZATION="true")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("cannot skip notarization", result.stderr)
+        self.assertFalse(self.dist.exists())
+
     def write_executable(self, path, content):
         path.write_text(content, encoding="utf-8")
         path.chmod(0o755)

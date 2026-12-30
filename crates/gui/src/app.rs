@@ -5127,6 +5127,7 @@ impl DockBridgeApp {
 
     fn draw_update_windows(&mut self, ctx: &egui::Context) {
         if let Some(info) = self.update_info.clone() {
+            let can_download = update::can_download(&info);
             let mut open = true;
             let mut skip = false;
             egui::Window::new("DockBridgeの更新があります")
@@ -5146,8 +5147,7 @@ impl DockBridgeApp {
                                 self.action_error = Some(error);
                             }
                         }
-                        if info.download_url.is_some() && ui.button("Downloadして検証").clicked()
-                        {
+                        if can_download && ui.button("Downloadして検証").clicked() {
                             self.update_message = Some("更新をdownloadしています…".to_string());
                             update::spawn_update_download(self.event_sender.clone(), info.clone());
                         }
@@ -5158,11 +5158,9 @@ impl DockBridgeApp {
                             open = false;
                         }
                     });
-                    if info.checksum_url.is_some() {
-                        ui.small("checksum assetが公開されています。install前に検証してください。");
-                    } else {
+                    if !can_download {
                         ui.small(
-                            "checksum assetがないため、release pageの手順で確認してください。",
+                            "署名付き更新を利用できません。release pageの検証手順を確認してください。",
                         );
                     }
                 });

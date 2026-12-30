@@ -188,6 +188,7 @@ class ReleaseGatingTests(unittest.TestCase):
             "build-gui-macos": {"contents": "read"},
             "release": {"contents": "read"},
             "attest": {"id-token": "write", "attestations": "write"},
+            "sign-egui-updates": {"contents": "read"},
             "publish": {"contents": "write"},
         }
         for job, expected_permissions in expected.items():
@@ -244,7 +245,12 @@ class ReleaseGatingTests(unittest.TestCase):
             "${{ needs.build-gui-macos.outputs.gui_macos_sha256 }}",
         ]
         self.assertEqual(block_lines(self.release["attest"], "subject-path"), attested)
-        self.assertEqual(block_lines(self.release["publish"], "files"), published)
+        signatures = [
+            "${{ needs.sign-egui-updates.outputs.enabled == 'true' && format('{0}.sig', "
+            + f"needs.build-gui-{platform}.outputs.gui_{platform}_sha256" + ") || '' }}"
+            for platform in ("linux", "windows", "macos")
+        ]
+        self.assertEqual(block_lines(self.release["publish"], "files"), [*published, *signatures])
         self.assertEqual(
             block_lines(self.release["release"], "path"),
             ["dist/release-notes.md", *published],
@@ -264,6 +270,18 @@ class ReleaseGatingTests(unittest.TestCase):
             for output in outputs:
                 with self.subTest(job=job, output=output):
                     self.assertIn(f'echo "{output}=dist/', self.release[job])
+
+    def test_egui_signing_is_isolated_and_gates_publishing(self):
+        signer = self.release["sign-egui-updates"]
+        self.assertIn("environment: egui-update-signing", signer)
+        self.assertRegex(needs_line(signer), r"\battest\b")
+        self.assertRegex(needs_line(self.release["publish"]), r"\bsign-egui-updates\b")
+        self.assertIn("if: steps.sign.outputs.enabled == 'true'", signer)
+        self.assertIn("if: steps.pin.outputs.configured == 'true'", signer)
+        self.assertIn("if: needs.sign-egui-updates.outputs.enabled == 'true'", self.release["publish"])
+        self.assertIn("fail_on_unmatched_files: true", self.release["publish"])
+        for job, text in self.release.items():
+            self.assertEqual("secrets.EGUI_UPDATE_SIGNING_KEY_PEM" in text, job == "sign-egui-updates")
 
     def test_gui_build_jobs_use_matching_template_key_and_platform(self):
         for job, platform, output in (

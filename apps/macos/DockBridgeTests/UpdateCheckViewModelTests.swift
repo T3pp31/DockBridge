@@ -205,11 +205,16 @@ final class UpdateCheckViewModelTests: XCTestCase {
     }
 
     func testInAppInstallationRequiresCompleteSignaturePolicy() {
+        let fingerprint = String(repeating: "ab", count: 32)
         let cases: [(team: String, fingerprint: String, signed: Bool, notarized: Bool)] = [
             ("", "", true, true),
             ("TEAMID1234", "", true, true),
             ("", "abc123", true, true),
             ("TEAMID1234", "abc123", false, false),
+            ("TEAMID1234", "abc123", true, true),
+            ("invalid", fingerprint, true, true),
+            ("TEAMID1234", fingerprint, true, false),
+            ("TEAMID1234", fingerprint, false, true),
         ]
 
         for policy in cases {
@@ -228,24 +233,14 @@ final class UpdateCheckViewModelTests: XCTestCase {
     }
 
     func testInAppInstallationEnabledOnlyWithCompletePolicy() {
-        for policy in [
-            ReleaseVerificationPolicy(
-                expectedBundleIdentifier: AppUpdateConfig.bundleIdentifier,
-                expectedTeamIdentifier: "TEAMID1234",
-                signingCertificateFingerprintSHA256: "abc123",
-                requireSignedUpdates: true,
-                requireNotarizedUpdates: false
-            ),
-            ReleaseVerificationPolicy(
-                expectedBundleIdentifier: AppUpdateConfig.bundleIdentifier,
-                expectedTeamIdentifier: "TEAMID1234",
-                signingCertificateFingerprintSHA256: "",
-                requireSignedUpdates: false,
-                requireNotarizedUpdates: true
-            ),
-        ] {
-            XCTAssertTrue(AppUpdateConfig.isInAppUpdateInstallationEnabled(for: policy))
-        }
+        let policy = ReleaseVerificationPolicy(
+            expectedBundleIdentifier: AppUpdateConfig.bundleIdentifier,
+            expectedTeamIdentifier: "TEAMID1234",
+            signingCertificateFingerprintSHA256: String(repeating: "ab", count: 32),
+            requireSignedUpdates: true,
+            requireNotarizedUpdates: true
+        )
+        XCTAssertTrue(AppUpdateConfig.isInAppUpdateInstallationEnabled(for: policy))
     }
 
     // MARK: - Launch throttle, rate-limit backoff, and manual check (#403)

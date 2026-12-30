@@ -36,6 +36,8 @@ The checksum must report `OK` before you open the DMG. If the check fails, stop;
 
 Every release asset has a matching `<asset name>.sha256` checksum. Verify the Windows, Linux, or egui macOS archive with the same policy before extraction, using `shasum -a 256 -c` where available or an equivalent SHA-256 comparison on Windows.
 
+The egui client only offers an in-app download when its build includes a pinned release key and the release has a matching signature sidecar. Until that key is provisioned, use the release page and verify the build provenance for higher assurance. See [egui update signing](docs/security.md#cross-platform-egui-update-signing).
+
 If macOS blocks the DMG or first launch after checksum verification succeeds, follow the first-launch approval steps and macOS 26 installation policy in the release security policy. Never use `xattr` or remove quarantine attributes. Terminal may be used only for the documented quarantine-preserving installation workflow, never to bypass explicit launch approval.
 
 SHA-256 checks file integrity against the published checksum. Because the checksum and binary are published together, it does not independently prove publisher identity; optional GitHub attestation checks build provenance for this repository. See [release security policy](docs/security.md#code-signing-and-distribution) for the complete policy and [supply chain provenance](docs/security.md#supply-chain-provenance-attestation) for CLI and SBOM verification examples.

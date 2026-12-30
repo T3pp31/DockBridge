@@ -21,8 +21,8 @@ github_repo = "T3pp31/DockBridge"
 bundle_identifier = "com.dockbridge.app"
 team_id = ""
 signing_certificate_fingerprint_sha256 = ""
-require_signed_updates = true
-require_notarized_updates = true
+require_signed_updates = false
+require_notarized_updates = false
 """
 
 
@@ -89,8 +89,8 @@ class GenerateAppUpdateConfigTests(unittest.TestCase):
         self.assertIn('static let bundleIdentifier = "com.dockbridge.app"', text)
         self.assertIn('static let expectedTeamIdentifier = ""', text)
         self.assertIn('static let signingCertificateFingerprintSHA256 = ""', text)
-        self.assertIn("static let requireSignedUpdates = true", text)
-        self.assertIn("static let requireNotarizedUpdates = true", text)
+        self.assertIn("static let requireSignedUpdates = false", text)
+        self.assertIn("static let requireNotarizedUpdates = false", text)
 
         # --check succeeds when up to date.
         ok = self.run_gen("--check")
@@ -123,7 +123,7 @@ class GenerateAppUpdateConfigTests(unittest.TestCase):
                 'signing_certificate_fingerprint_sha256 = ""',
                 'signing_certificate_fingerprint_sha256 = "' + "ab" * 32 + '"',
             )
-            .replace("require_notarized_updates = true", "require_notarized_updates = false")
+            .replace(" = false", " = true")
         )
         drifted = self.run_gen("--check")
         self.assertNotEqual(drifted.returncode, 0)
@@ -134,8 +134,19 @@ class GenerateAppUpdateConfigTests(unittest.TestCase):
         updated = self.out.read_text()
         self.assertIn('static let expectedTeamIdentifier = "AB12CD34EF"', updated)
         self.assertIn(f'static let signingCertificateFingerprintSHA256 = "{"ab" * 32}"', updated)
-        self.assertIn("static let requireNotarizedUpdates = false", updated)
+        self.assertIn("static let requireSignedUpdates = true", updated)
+        self.assertIn("static let requireNotarizedUpdates = true", updated)
         self.assertEqual(self.run_gen("--check").returncode, 0)
+
+    def test_rejects_partial_or_unpinned_signed_policy(self):
+        for signed, notarized in [("true", "false"), ("false", "true"), ("true", "true")]:
+            with self.subTest(signed=signed, notarized=notarized):
+                self.config.write_text(
+                    FIXTURE_TOML.replace("require_signed_updates = false", f"require_signed_updates = {signed}")
+                    .replace("require_notarized_updates = false", f"require_notarized_updates = {notarized}")
+                )
+                self.assertEqual(self.run_gen().returncode, 1)
+                self.assertFalse(self.out.exists())
 
     def test_rejects_invalid_values_and_arguments(self):
         for bad_line in (

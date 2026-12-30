@@ -1509,6 +1509,7 @@ dependencies = [
  "dirs",
  "dockbridge-core",
  "dockbridge-uniffi",
+ "ed25519-dalek",
  "eframe",
  "egui",
  "hex",

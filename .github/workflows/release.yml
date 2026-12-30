@@ -600,12 +600,65 @@ jobs:
             ${{ needs.build-gui-windows.outputs.gui_windows }}
             ${{ needs.build-gui-macos.outputs.gui_macos }}
 
+  sign-egui-updates:
+    name: Sign egui update checksums
+    needs: [attest, build-gui-linux, build-gui-windows, build-gui-macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: egui-update-signing
+    permissions:
+      contents: read
+    outputs:
+      enabled: ${{ steps.sign.outputs.enabled }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check if an egui update key is pinned
+        id: pin
+        run: |
+          pin=$(tr -d '[:space:]' < config/egui-update-public-key.hex)
+          if [[ -n "$pin" ]]; then
+            echo 'configured=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download attested release inputs
+        if: steps.pin.outputs.configured == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: unsigned-release-artifacts
+          path: dist
+
+      - name: Sign egui update checksums
+        id: sign
+        if: steps.pin.outputs.configured == 'true'
+        env:
+          EGUI_UPDATE_SIGNING_KEY_PEM: ${{ secrets.EGUI_UPDATE_SIGNING_KEY_PEM }}
+          GUI_LINUX: ${{ needs.build-gui-linux.outputs.gui_linux }}
+          GUI_WINDOWS: ${{ needs.build-gui-windows.outputs.gui_windows }}
+          GUI_MACOS: ${{ needs.build-gui-macos.outputs.gui_macos }}
+        run: python3 scripts/sign-egui-release.py -- "$GUI_LINUX" "$GUI_WINDOWS" "$GUI_MACOS"
+
+      - name: Stage egui update signatures
+        if: steps.sign.outputs.enabled == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: egui-update-signatures
+          path: |
+            ${{ needs.build-gui-linux.outputs.gui_linux_sha256 }}.sig
+            ${{ needs.build-gui-windows.outputs.gui_windows_sha256 }}.sig
+            ${{ needs.build-gui-macos.outputs.gui_macos_sha256 }}.sig
+          if-no-files-found: error
+          retention-days: 1
+
   publish:
     # Publishing is separate from packaging so the packaging script never has
     # access to a repository-write token. This job only downloads staged files
     # and calls the release API after attestation succeeds (issue #1462).
     name: Publish GitHub release
-    needs: [attest, build, build-gui-linux, build-gui-windows, build-gui-macos]
+    needs: [attest, sign-egui-updates, build, build-gui-linux, build-gui-windows, build-gui-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -615,6 +668,13 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: unsigned-release-artifacts
+          path: dist
+
+      - name: Download staged egui update signatures
+        if: needs.sign-egui-updates.outputs.enabled == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: egui-update-signatures
           path: dist
 
       - name: Create GitHub Release
@@ -639,4 +699,8 @@ jobs:
             ${{ needs.build-gui-windows.outputs.gui_windows_sha256 }}
             ${{ needs.build-gui-macos.outputs.gui_macos }}
             ${{ needs.build-gui-macos.outputs.gui_macos_sha256 }}
+            ${{ needs.sign-egui-updates.outputs.enabled == 'true' && format('{0}.sig', needs.build-gui-linux.outputs.gui_linux_sha256) || '' }}
+            ${{ needs.sign-egui-updates.outputs.enabled == 'true' && format('{0}.sig', needs.build-gui-windows.outputs.gui_windows_sha256) || '' }}
+            ${{ needs.sign-egui-updates.outputs.enabled == 'true' && format('{0}.sig', needs.build-gui-macos.outputs.gui_macos_sha256) || '' }}
+          fail_on_unmatched_files: true
           generate_release_notes: false

@@ -14,8 +14,8 @@ def write_sha256(asset: Path) -> None:
     with asset.open("rb") as file:
         for chunk in iter(lambda: file.read(1024 * 1024), b""):
             digest.update(chunk)
-    asset.with_name(asset.name + ".sha256").write_text(
-        f"{digest.hexdigest()}  {asset.name}\n", encoding="utf-8"
+    asset.with_name(asset.name + ".sha256").write_bytes(
+        f"{digest.hexdigest()}  {asset.name}\n".encode()
     )
 
 

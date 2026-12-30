@@ -32,6 +32,10 @@ SHA256_PATH="${DMG_PATH}.sha256"
 echo "Packaging ${APP_NAME} ${VERSION} (build ${BUILD_NUMBER})..."
 
 SIGN_AND_NOTARIZE="${SIGN_AND_NOTARIZE:-false}"
+if [[ "$SIGN_AND_NOTARIZE" != "true" && "$SIGN_AND_NOTARIZE" != "false" ]]; then
+  echo "error: SIGN_AND_NOTARIZE must be true or false" >&2
+  exit 1
+fi
 PACKAGE_APP_ONLY="${PACKAGE_APP_ONLY:-false}"
 PREBUILT_APP_PATH="${PREBUILT_APP_PATH:-}"
 APP_ARCHIVE_PATH="${APP_ARCHIVE_PATH:-}"
@@ -58,6 +62,17 @@ if [[ "$PACKAGE_APP_ONLY" != "true" ]]; then
       echo "error: SIGN_AND_NOTARIZE=true requires require_signed_updates and require_notarized_updates=true in config/release.toml" >&2
       exit 1
     fi
+    team_id="$(read_release_value --allow-empty team_id)"
+    fingerprint="$(read_release_value --allow-empty signing_certificate_fingerprint_sha256)"
+    if [[ ! "$team_id" =~ ^[A-Z0-9]{10}$ || ! "$fingerprint" =~ ^[0-9a-fA-F]{64}$ ]]; then
+      echo "error: signed release packaging requires a valid team_id and certificate fingerprint" >&2
+      exit 1
+    fi
+    if [[ "${SKIP_NOTARIZATION:-false}" != "false" ]]; then
+      echo "error: signed release packaging cannot skip notarization" >&2
+      exit 1
+    fi
+    bash "${ROOT}/scripts/generate-app-update-config.sh" --check
   elif [[ "$require_signed_updates" == "true" || "$require_notarized_updates" == "true" ]]; then
     echo "error: SIGN_AND_NOTARIZE=false cannot package a release while require_signed_updates or require_notarized_updates=true in config/release.toml" >&2
     exit 1
@@ -152,7 +167,20 @@ fi
 
 if [[ "$SIGN_AND_NOTARIZE" == "true" ]]; then
   echo "Signing and notarizing release app bundle..."
-  "${ROOT}/scripts/sign-and-notarize-macos.sh" "$APP_PATH"
+  DMG_PATH='' "${ROOT}/scripts/sign-and-notarize-macos.sh" "$APP_PATH"
+  requirement="anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"${team_id}\" and notarized"
+  codesign --verify --deep --strict --all-architectures -R "$requirement" "$APP_PATH"
+  actual_fingerprint="$(
+    set -e
+    cert_dir="$(mktemp -d)"
+    trap 'rm -rf "$cert_dir"' EXIT
+    codesign --display --extract-certificates="${cert_dir}/cert" "$APP_PATH"
+    shasum -a 256 "${cert_dir}/cert0" | awk '{print $1}'
+  )"
+  if [[ "$actual_fingerprint" != "$(printf '%s' "$fingerprint" | tr '[:upper:]' '[:lower:]')" ]]; then
+    echo "error: app signer does not match the pinned certificate fingerprint" >&2
+    exit 1
+  fi
 else
   if codesign --verify --strict "$APP_PATH" >/dev/null 2>&1; then
     echo "Preserving existing valid code signature..."
