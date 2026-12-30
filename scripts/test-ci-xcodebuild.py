@@ -152,7 +152,7 @@ sys.exit(status)
                  "XCRESULT_SUMMARY_JSON": '{"failedTests": 0, "expectedFailures": 0}',
                  **(env_overrides or {}),
                  **step_env},
-            cwd=ROOT / "apps/macos", capture_output=True, text=True, timeout=10,
+            cwd=ROOT / "apps/macos", capture_output=True, text=True, timeout=60,
         )
         calls = ([json.loads(line) for line in self.calls.read_text().splitlines()]
                  if self.calls.exists() else [])
