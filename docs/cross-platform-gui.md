@@ -79,6 +79,17 @@ The launch supplies no credentials, does not register handlers, and does not
 interact with the window. A hosted desktop failure is not a product diagnosis;
 even a successful smoke run does not establish interactive acceptance.
 
+The **macOS egui package smoke** workflow follows the same opt-in pattern:
+`gh workflow run egui-macos-package-smoke.yml --ref <branch>` after it is on the
+default branch. It builds for the Intel runner only (not a universal release),
+verifies and extracts the ZIP, and looks for an on-screen window owned by the
+extracted app's process within 30 seconds. It starts the executable directly
+with an empty disposable `HOME`, so no profiles or credentials are loaded. It
+does not use Finder, install a URL handler, capture the screen, or interact with
+the window. The ordinary unauthenticated update lookup may still run. A runner
+without a usable desktop can fail the window probe; successful ZIP verification
+and a visible window do not establish interactive acceptance.
+
 ### Packaged desktop acceptance checks
 
 Record the commit or release tag, archive SHA-256, OS version, CPU architecture,
