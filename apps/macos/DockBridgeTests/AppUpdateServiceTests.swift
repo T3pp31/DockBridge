@@ -655,19 +655,47 @@ extension AppUpdateServiceTests {
         XCTAssertNil(AppUpdateConfig.showExistingETag())
     }
 
-    func testCachedReleaseBodyExpires() async throws {
-        // Given: a cache entry that is older than the maximum age
-        AppUpdateConfig.clearReleaseBody()
-        defer { AppUpdateConfig.clearReleaseBody() }
+    private func seedReleaseBodyCache(body: Data, storedAt: Date) throws -> URL {
         let cacheURL = Self.testCacheDirectory
             .appendingPathComponent(AppUpdateConfig.releaseBodyCacheFileName)
-        let stale = ReleaseBodyCacheEntry(
-            storedAt: Date().addingTimeInterval(-25 * 60 * 60),
-            body: Data("{}".utf8)
-        )
-        try JSONEncoder().encode(stale).write(to: cacheURL)
+        let entry = ReleaseBodyCacheEntry(storedAt: storedAt, body: body)
+        try JSONEncoder().encode(entry).write(to: cacheURL)
+        AppUpdateConfig.persistETag("test-etag")
+        return cacheURL
+    }
 
-        XCTAssertNil(AppUpdateConfig.showCachedReleaseBody(), "stale cache must be invalidated")
+    func testCachedReleaseBodyIsFreshThrough24Hours() throws {
+        let storedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let body = Data("{}".utf8)
+        let cacheURL = try seedReleaseBodyCache(body: body, storedAt: storedAt)
+        let day: TimeInterval = 24 * 60 * 60
+
+        for age in [0, day - 1, day] {
+            let now = storedAt.addingTimeInterval(age)
+            XCTAssertEqual(AppUpdateConfig.showCachedReleaseBody(now: now), body, "Age: \(age)")
+            XCTAssertEqual(AppUpdateConfig.showExistingETag(), "test-etag")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: cacheURL.path))
+        }
+    }
+
+    func testCachedReleaseBodyExpiresAfter24HoursAndClearsETag() throws {
+        let storedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let cacheURL = try seedReleaseBodyCache(body: Data("{}".utf8), storedAt: storedAt)
+        let now = storedAt.addingTimeInterval(24 * 60 * 60 + 1)
+
+        XCTAssertNil(AppUpdateConfig.showCachedReleaseBody(now: now))
+        XCTAssertNil(AppUpdateConfig.showExistingETag())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cacheURL.path))
+    }
+
+    func testFutureDatedCachedReleaseBodyClearsBodyAndETag() throws {
+        let storedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let cacheURL = try seedReleaseBodyCache(body: Data("{}".utf8), storedAt: storedAt)
+        let now = storedAt.addingTimeInterval(-1)
+
+        XCTAssertNil(AppUpdateConfig.showCachedReleaseBody(now: now))
+        XCTAssertNil(AppUpdateConfig.showExistingETag())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cacheURL.path))
     }
 
     func testCheckForUpdateSurfacesRateLimit() async {
