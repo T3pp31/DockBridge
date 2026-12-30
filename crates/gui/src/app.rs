@@ -86,7 +86,7 @@ pub fn run() -> eframe::Result<()> {
         options,
         Box::new(|creation_context| {
             configure_platform_fonts(&creation_context.egui_ctx);
-            creation_context.egui_ctx.style_mut(|style| {
+            creation_context.egui_ctx.global_style_mut(|style| {
                 style.spacing.interact_size.y = 24.0;
                 style.spacing.button_padding = egui::vec2(10.0, 5.0);
             });
@@ -2921,8 +2921,8 @@ impl DockBridgeApp {
         }
     }
 
-    fn draw_top_panel(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("top_status_bar").show(ctx, |ui| {
+    fn draw_top_panel(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("top_status_bar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("DockBridge").strong());
                 ui.separator();
@@ -3097,12 +3097,12 @@ impl DockBridgeApp {
         });
     }
 
-    fn draw_sidebar(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::left("connection_sidebar")
+    fn draw_sidebar(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::left("connection_sidebar")
             .resizable(true)
-            .default_width(260.0)
-            .min_width(210.0)
-            .show(ctx, |ui| {
+            .default_size(260.0)
+            .min_size(210.0)
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.heading("Connections");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -3932,8 +3932,8 @@ impl DockBridgeApp {
         self.remote_pane_rect = Some(pane_response.response.rect);
     }
 
-    fn draw_main_panel(&mut self, ctx: &egui::Context) {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    fn draw_main_panel(&mut self, ui: &mut egui::Ui) {
+        egui::CentralPanel::default().show(ui, |ui| {
             ui.columns(2, |columns| {
                 self.draw_local_pane(&mut columns[0]);
                 self.draw_remote_pane(&mut columns[1]);
@@ -4010,8 +4010,8 @@ impl DockBridgeApp {
         }
     }
 
-    fn draw_transfer_panel(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("transfer_queue").show(ctx, |ui| {
+    fn draw_transfer_panel(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::bottom("transfer_queue").show(ui, |ui| {
             ui.horizontal(|ui| {
                 let label = if self.transfer_queue_expanded {
                     "転送キュー ▼"
@@ -4132,7 +4132,7 @@ impl DockBridgeApp {
 }
 
 impl eframe::App for DockBridgeApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         #[cfg(target_os = "macos")]
         {
             platform::install_macos_url_handler();
@@ -4143,14 +4143,17 @@ impl eframe::App for DockBridgeApp {
             );
         }
         self.process_events(ctx);
-        self.update_focused_pane(ctx);
-        self.handle_keyboard_shortcuts(ctx);
-        self.draw_top_panel(ctx);
-        self.draw_sidebar(ctx);
-        self.draw_transfer_panel(ctx);
-        self.draw_main_panel(ctx);
-        self.handle_dropped_files(ctx);
-        self.draw_windows(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.update_focused_pane(ui.ctx());
+        self.handle_keyboard_shortcuts(ui.ctx());
+        self.draw_top_panel(ui);
+        self.draw_sidebar(ui);
+        self.draw_transfer_panel(ui);
+        self.draw_main_panel(ui);
+        self.handle_dropped_files(ui.ctx());
+        self.draw_windows(ui.ctx());
     }
 }
 

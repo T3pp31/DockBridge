@@ -4,6 +4,12 @@ DockBridge includes `dockbridge-gui`, a cross-platform desktop implementation bu
 
 ## Run
 
+Linux source builds use Fontconfig and FreeType for client-side Wayland window titles. On Debian or Ubuntu, install the development packages first:
+
+```bash
+sudo apt-get install pkg-config libfontconfig1-dev libfreetype-dev
+```
+
 ```bash
 cargo run -p dockbridge-gui
 ```
