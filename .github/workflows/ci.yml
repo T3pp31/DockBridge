@@ -115,6 +115,13 @@ jobs:
       - name: Verify quick Rust checks
         run: cargo xtask verify quick
 
+      - name: Verify Linux Secret Service interoperability
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y dbus-daemon gnome-keyring libsecret-1-dev pkg-config
+          bash scripts/test-linux-secret-service.sh
+
       - name: Shellcheck scripts
         run: |
           if command -v shellcheck >/dev/null 2>&1; then
