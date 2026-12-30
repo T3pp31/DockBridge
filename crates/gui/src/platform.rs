@@ -660,7 +660,7 @@ pub fn open_remote_edit_path(path: &Path) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        return spawn_reaped(Command::new("open").args(["-a", "TextEdit"]).arg(path));
+        spawn_reaped(Command::new("open").args(["-a", "TextEdit"]).arg(path))
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
