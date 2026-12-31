@@ -187,7 +187,7 @@ run_xctest_case() {
 
 # Issue #839 F53: support a controlled fixture JSON via UPDATE_API_FIXTURE_JSON
 # (or direct EXPECTED_RELEASE_URL / EXPECTED_ASSET_URL overrides) so local
-# pre-release config/release.toml versions do not fail against live GitHub API.
+# pre-release Cargo workspace versions do not fail against the live GitHub API.
 fetch_release_api_json() {
   if [[ -n "${UPDATE_API_FIXTURE_JSON:-}" ]]; then
     cat "$UPDATE_API_FIXTURE_JSON"
@@ -229,7 +229,7 @@ main() {
     exit 1
   fi
   local release_version expected_dmg_name
-  release_version="${EXPECTED_RELEASE_VERSION:-$(bash "${ROOT}/scripts/release-config.sh" version)}"
+  release_version="${EXPECTED_RELEASE_VERSION:-$(bash "${ROOT}/scripts/release-config.sh" --cargo-version)}"
   expected_dmg_name=$(bash "${ROOT}/scripts/release-config.sh" --expand asset_name_template --version "$release_version")
   if [[ -z "$release_version" || -z "$expected_dmg_name" ]]; then
     echo "FAIL: Required release asset configuration is missing" >&2

@@ -14,7 +14,7 @@ read_release_value() {
   bash "${ROOT}/scripts/release-config.sh" "$@"
 }
 
-VERSION="${VERSION:-$(read_release_value version)}"
+VERSION="${VERSION:-$(read_release_value --cargo-version)}"
 APP_NAME="${APP_NAME:-$(read_release_value app_name)}"
 BUILD_NUMBER="${BUILD_NUMBER:-${GITHUB_RUN_NUMBER:-1}}"
 RELEASE_ARCHS="${RELEASE_ARCHS:-arm64 x86_64}"
