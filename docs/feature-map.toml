@@ -32,6 +32,8 @@ test_ids = [
   "testSaveDeletesPasswordWhenSwitchingToPrivateKey",
   "testDeleteUpdatesListAndSelectionWhenTrustRemovalFails",
   "testLoadProfilesRejectsSymlinkedStoreFile",
+  "testLoadHydratesFreshPrivateKeyBookmarkWithoutRewritingCiphertext",
+  "testStalePrivateKeyRefreshUsesTheMutationWrite",
   "testProtectedKeyReloadCachesKeyAndSkipsRepeatedKeychainReads",
   "testDeleteKeyInvalidatesCachedSigningKey",
   "testConnectLoadsSavedKeychainCredentialsOffMainThread",
@@ -427,6 +429,7 @@ test_ids = [
   "testResolveLocalAccessKeepsPreviousBookmarkWhenNewAccessFails",
   "testRestoreAccessDoesNotOwnBookmarkWhenBeginFails",
   "testNavigateRecordsBackStack",
+  "testNavigationDropsOldestPathsAndPreservesBackForwardOrder",
   "testGoToPathResolverExpandsHomeAndRequiresDirectory",
   "testGoToPathResolverNormalizesRemoteInput",
 ]
@@ -447,6 +450,8 @@ verification = ["rust", "macos", "gui"]
 test_ids = [
   "testLoadConfigClampsUploadPipelineDepthToSupportedRange",
   "testLoadConfigClampsFileParallelismToSupportedRange",
+  "testLoadConfigBoundsPersistedHealthCheckInterval",
+  "testAppRecognizesHostedUnitTestProcess",
   "testEncodedConfigRoundTripPreservesEveryNonDefaultField",
 ]
 

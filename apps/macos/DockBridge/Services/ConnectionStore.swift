@@ -51,6 +51,11 @@ final class ConnectionStore: @unchecked Sendable {
     private let mutationLock = NSLock()
     private let fileName = "profiles.json"
 
+    private struct ProfileSnapshot {
+        var profiles: [ConnectionProfile]
+        var refreshedPayload: [StoredConnectionProfile]? = nil
+    }
+
     init(
         settings: AppSettingsService = .shared,
         trustStore: ProfileTrustStore? = nil,
@@ -99,7 +104,9 @@ final class ConnectionStore: @unchecked Sendable {
         let profiles: [ConnectionProfile]
         do {
             defer { mutationLock.unlock() }
-            profiles = try readProfilesFromDiskLocked()
+            let snapshot = try readProfilesFromDiskLocked()
+            persistRefreshedBookmarksLocked(in: snapshot)
+            profiles = snapshot.profiles
         }
         let detection = try trustStore.detectEndpointChanges(in: profiles)
         return ProfileLoadResult(
@@ -140,7 +147,7 @@ final class ConnectionStore: @unchecked Sendable {
     func upsert(_ profile: ConnectionProfile) throws -> [ConnectionProfile] {
         mutationLock.lock()
         defer { mutationLock.unlock() }
-        var profiles = try readProfilesFromDiskLocked()
+        var profiles = try readProfilesFromDiskLocked().profiles
         if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
             profiles[index] = profile
         } else {
@@ -153,7 +160,7 @@ final class ConnectionStore: @unchecked Sendable {
     func delete(id: UUID) throws -> [ConnectionProfile] {
         mutationLock.lock()
         defer { mutationLock.unlock() }
-        var profiles = try readProfilesFromDiskLocked()
+        var profiles = try readProfilesFromDiskLocked().profiles
         profiles.removeAll { $0.id == id }
         // Skip the batch trust refresh here: the removed profile is gone from
         // `profiles`, so `updateTrusts` would only re-verify the remaining
@@ -187,8 +194,10 @@ final class ConnectionStore: @unchecked Sendable {
     func restoreTrustedEndpoint(for change: ProfileEndpointChange) throws -> [ConnectionProfile] {
         mutationLock.lock()
         defer { mutationLock.unlock() }
-        var profiles = try readProfilesFromDiskLocked()
+        let snapshot = try readProfilesFromDiskLocked()
+        var profiles = snapshot.profiles
         guard let index = profiles.firstIndex(where: { $0.id == change.profileID }) else {
+            persistRefreshedBookmarksLocked(in: snapshot)
             return profiles
         }
 
@@ -215,10 +224,10 @@ final class ConnectionStore: @unchecked Sendable {
 
     /// Reads (and, for a legacy plaintext store, migrates) `profiles.json`.
     /// The caller must hold `mutationLock`.
-    private func readProfilesFromDiskLocked() throws -> [ConnectionProfile] {
+    private func readProfilesFromDiskLocked() throws -> ProfileSnapshot {
         let url = profilesURL
         guard FileManager.default.fileExists(atPath: url.path) else {
-            return []
+            return ProfileSnapshot(profiles: [])
         }
 
         try setSecurePermissions(for: url)
@@ -233,33 +242,9 @@ final class ConnectionStore: @unchecked Sendable {
         if let envelope = try? JSONDecoder().decode(EncryptedProfilesEnvelope.self, from: data),
            envelope.format == EncryptedProfilesEnvelope.formatIdentifier {
             do {
-                let stored = try encryptionService.decrypt(envelope)
-                let profiles = stored.map { $0.toConnectionProfile(refreshStaleBookmark: true) }
-                // Persist refreshed bookmarks so a later move cannot leave
-                // them unresolvable. Compare bookmark bytes only, because the
-                // display-only privateKeyPath always differs from disk. Best
-                // effort: a save failure must not make profiles unreadable
-                // (issue #1146).
-                let refreshed = profiles.map(StoredConnectionProfile.init(from:))
-                let bookmarksChanged = zip(refreshed, stored).contains {
-                    $0.privateKeyBookmark != $1.privateKeyBookmark
-                }
-                if bookmarksChanged {
-                    do {
-                        try writeEncryptedProfiles(
-                            refreshed,
-                            updateTrust: false,
-                            sourceProfiles: profiles,
-                            allowMasterKeyCreation: false
-                        )
-                    } catch {
-                        AppLogging.connection.error(
-                            "refreshed bookmark save failed: \(error.localizedDescription, privacy: .public)"
-                        )
-                    }
-                }
+                let snapshot = try refreshBookmarks(in: encryptionService.decrypt(envelope))
                 removeLegacyPlaintextBackupsLocked()
-                return profiles
+                return snapshot
             } catch let error as ProfileEncryptionError {
                 switch error {
                 case .invalidEnvelope, .decryptionFailed:
@@ -299,12 +284,43 @@ final class ConnectionStore: @unchecked Sendable {
                 throw ConnectionStoreError.writeFailed(error.localizedDescription)
             }
             removeLegacyPlaintextBackupsLocked()
-            return stored.map { $0.toConnectionProfile() }
+            return ProfileSnapshot(profiles: stored.map { $0.toConnectionProfile() })
         }
 
         throw ConnectionStoreError.readFailed(
             String(localized: "Unsupported profiles.json format.")
         )
+    }
+
+    private func refreshBookmarks(in stored: [StoredConnectionProfile]) -> ProfileSnapshot {
+        var refreshedPayload: [StoredConnectionProfile]?
+        let profiles = stored.enumerated().map { index, entry in
+            let (profile, bookmarkChanged) = entry.refreshingPrivateKeyBookmark()
+            if bookmarkChanged {
+                if refreshedPayload == nil { refreshedPayload = stored }
+                refreshedPayload?[index].privateKeyBookmark = profile.privateKeyBookmark
+            }
+            return profile
+        }
+        return ProfileSnapshot(profiles: profiles, refreshedPayload: refreshedPayload)
+    }
+
+    /// Best-effort persistence on reads that won't otherwise save the profiles (issue #1146).
+    /// Mutations save the refreshed runtime profiles in their own encrypted write.
+    private func persistRefreshedBookmarksLocked(in snapshot: ProfileSnapshot) {
+        guard let payload = snapshot.refreshedPayload else { return }
+        do {
+            try writeEncryptedProfiles(
+                payload,
+                updateTrust: false,
+                sourceProfiles: snapshot.profiles,
+                allowMasterKeyCreation: false
+            )
+        } catch {
+            AppLogging.connection.error(
+                "refreshed bookmark save failed: \(error.localizedDescription, privacy: .public)"
+            )
+        }
     }
 
     /// Removes plaintext migration backups created by earlier releases after

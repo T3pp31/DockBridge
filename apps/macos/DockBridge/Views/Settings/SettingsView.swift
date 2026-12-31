@@ -104,7 +104,7 @@ struct SettingsView: View {
                         get: { Int(config.sessionHealthCheckIntervalSecs) },
                         set: { config.sessionHealthCheckIntervalSecs = UInt64($0) }
                     ),
-                    in: 1...300
+                    in: AppConfig.sessionHealthCheckIntervalRange
                 )
                 .help(String(localized: "How often the app checks the SFTP session is still alive."))
 
