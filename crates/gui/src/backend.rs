@@ -3,33 +3,20 @@ use std::sync::Arc;
 use std::thread;
 
 use dockbridge_uniffi::{
-    AppConfigRecord, ConnectionEventHandler, ConnectionProfileRecord, DockBridgeClient,
-    DockBridgeError, HostKeyChallenge, HostKeyHandler, KbdInteractivePromptRecord,
-    KeyboardInteractivePromptHandler, KnownHostAliasRecord, KnownHostEntryRecord,
-    KnownHostsStatusRecord, RemoteFileRecord, TransferDirectionRecord, TransferEndpointRecord,
-    TransferOverwritePolicyRecord, TransferStatusRecord, TransferTaskRecord,
+    AppConfigRecord, AuthTypeRecord, ConnectionEventHandler, ConnectionProfileRecord,
+    DockBridgeClient, DockBridgeError, HostKeyChallenge, HostKeyHandler,
+    KbdInteractivePromptRecord, KeyboardInteractivePromptHandler, KnownHostAliasRecord,
+    KnownHostEntryRecord, KnownHostsStatusRecord, RemoteFileRecord, SecretCredential,
+    TransferDirectionRecord, TransferEndpointRecord, TransferOverwritePolicyRecord,
+    TransferStatusRecord, TransferTaskRecord,
 };
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
-#[derive(Debug, Clone)]
-pub struct LocalFileItem {
-    pub name: String,
-    pub path: String,
-    pub is_directory: bool,
-    pub is_symlink: bool,
-    pub size: u64,
-    pub modified_at_secs: Option<u64>,
-    pub permissions: Option<u32>,
-}
+use crate::data::GuiSettings;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LocalOperation {
-    CreateDirectory,
-    Rename,
-    Move,
-    Delete,
-}
+use crate::platform::{LocalFileItem, LocalOperation, RemoteEditWatchEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateInfo {
@@ -39,12 +26,6 @@ pub struct UpdateInfo {
     pub checksum_url: Option<String>,
     pub asset_name: Option<String>,
     pub notes: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RemoteEditWatchEvent {
-    Changed(String),
-    Error(String),
 }
 
 #[derive(Debug, Clone)]
@@ -192,17 +173,24 @@ impl From<KnownHostEntryRecord> for KnownHostEntryItem {
     }
 }
 
+pub struct HostKeyPrompt {
+    pub host: String,
+    pub port: u16,
+    pub fingerprint_sha256: String,
+    pub expected_fingerprint_sha256: Option<String>,
+}
+
 pub struct KeyboardInteractiveRequest {
     pub name: String,
     pub instructions: String,
-    pub prompts: Vec<KbdInteractivePromptRecord>,
+    pub prompts: Vec<(String, bool)>,
 }
 
 pub enum UiEvent {
     BackendReady,
     BackendError(String),
     HostKeyPrompt {
-        challenge: HostKeyChallenge,
+        challenge: HostKeyPrompt,
         responder: oneshot::Sender<bool>,
     },
     KeyboardInteractivePrompt {
@@ -215,54 +203,54 @@ pub enum UiEvent {
     },
     ConnectFinished {
         request_id: Uuid,
-        result: Result<u64, DockBridgeError>,
+        result: Result<u64, String>,
     },
     DisconnectFinished {
         session_id: u64,
-        result: Result<(), DockBridgeError>,
+        result: Result<(), String>,
     },
     SessionEndpointFinished {
         session_id: u64,
-        result: Result<TransferEndpointItem, DockBridgeError>,
+        result: Result<TransferEndpointItem, String>,
     },
     InitialDirectoryFinished {
         session_id: u64,
-        result: Result<String, DockBridgeError>,
+        result: Result<String, String>,
     },
     ListDirectoryFinished {
         session_id: u64,
         path: String,
-        result: Result<Vec<RemoteFileItem>, DockBridgeError>,
+        result: Result<Vec<RemoteFileItem>, String>,
     },
     MutationFinished {
         session_id: u64,
         operation: RemoteOperation,
-        result: Result<(), DockBridgeError>,
+        result: Result<(), String>,
     },
     DeleteFinished {
         session_id: u64,
         path: String,
-        result: Result<u64, DockBridgeError>,
+        result: Result<u64, String>,
     },
     RemotePathExistsFinished {
         check_id: u64,
-        result: Result<bool, DockBridgeError>,
+        result: Result<bool, String>,
     },
     TransferEnqueueFinished {
         session_id: u64,
         operation: TransferEnqueueOperation,
-        result: Result<(), DockBridgeError>,
+        result: Result<(), String>,
     },
     TransferQueueUpdated(Vec<TransferTaskItem>),
     TransferActionFinished {
         action: TransferAction,
-        result: Result<(), DockBridgeError>,
+        result: Result<(), String>,
     },
-    KnownHostsStatusFinished(Result<String, DockBridgeError>),
+    KnownHostsStatusFinished(Result<String, String>),
     KnownHostsEntriesFinished(Vec<KnownHostEntryItem>),
     KnownHostsActionFinished {
         action: KnownHostsAction,
-        result: Result<bool, DockBridgeError>,
+        result: Result<bool, String>,
     },
     LocalDirectoryLoaded {
         path: String,
@@ -311,11 +299,12 @@ pub enum KnownHostsAction {
 
 pub enum BackendCommand {
     Initialize {
-        config: AppConfigRecord,
+        settings: Box<GuiSettings>,
+        known_hosts_path: String,
     },
     Connect {
         request_id: Uuid,
-        profile: ConnectionProfileRecord,
+        profile: ConnectProfile,
     },
     Disconnect {
         session_id: u64,
@@ -344,13 +333,13 @@ pub enum BackendCommand {
         session_id: u64,
         local_path: String,
         remote_directory: String,
-        overwrite_policy: TransferOverwritePolicyRecord,
+        overwrite_policy: TransferOverwritePolicy,
     },
     DownloadEntry {
         session_id: u64,
         remote_path: String,
         local_directory: String,
-        overwrite_policy: TransferOverwritePolicyRecord,
+        overwrite_policy: TransferOverwritePolicy,
     },
     DeleteEntry {
         session_id: u64,
@@ -412,7 +401,12 @@ impl HostKeyHandler for GuiHostKeyHandler {
         if self
             .events
             .send(UiEvent::HostKeyPrompt {
-                challenge,
+                challenge: HostKeyPrompt {
+                    host: challenge.host,
+                    port: challenge.port,
+                    fingerprint_sha256: challenge.fingerprint_sha256,
+                    expected_fingerprint_sha256: challenge.expected_fingerprint_sha256,
+                },
                 responder: tx,
             })
             .is_err()
@@ -454,7 +448,10 @@ impl KeyboardInteractivePromptHandler for GuiKeyboardInteractiveHandler {
                 request: KeyboardInteractiveRequest {
                     name,
                     instructions,
-                    prompts,
+                    prompts: prompts
+                        .into_iter()
+                        .map(|prompt| (prompt.text, prompt.echo))
+                        .collect(),
                 },
                 responder: tx,
             })
@@ -485,7 +482,11 @@ pub fn spawn_backend(events: StdSender<UiEvent>) -> BackendHandle {
         runtime.block_on(async move {
             let mut client: Option<Arc<DockBridgeClient>> = None;
             while let Some(command) = rx.recv().await {
-                if let BackendCommand::Initialize { config } = command {
+                if let BackendCommand::Initialize {
+                    settings,
+                    known_hosts_path,
+                } = command
+                {
                     let host_key_handler = GuiHostKeyHandler {
                         events: callback_events.clone(),
                     };
@@ -496,7 +497,7 @@ pub fn spawn_backend(events: StdSender<UiEvent>) -> BackendHandle {
                         events: callback_events.clone(),
                     };
                     match DockBridgeClient::new(
-                        config,
+                        config_record(*settings, known_hosts_path),
                         Box::new(host_key_handler),
                         Box::new(auth_handler),
                         Box::new(connection_handler),
@@ -539,26 +540,28 @@ async fn handle_command(
             request_id,
             profile,
         } => {
-            let result = client.connect(profile).await;
+            let result = ui_result(client.connect(profile.into()).await);
             let _ = events.send(UiEvent::ConnectFinished { request_id, result });
         }
         BackendCommand::Disconnect { session_id } => {
-            let result = client.disconnect(session_id).await;
+            let result = ui_result(client.disconnect(session_id).await);
             let _ = events.send(UiEvent::DisconnectFinished { session_id, result });
         }
         BackendCommand::SessionEndpoint { session_id } => {
-            let result = client.session_endpoint(session_id).await.map(Into::into);
+            let result = ui_result(client.session_endpoint(session_id).await.map(Into::into));
             let _ = events.send(UiEvent::SessionEndpointFinished { session_id, result });
         }
         BackendCommand::GetInitialDirectory { session_id } => {
-            let result = client.get_initial_directory(session_id).await;
+            let result = ui_result(client.get_initial_directory(session_id).await);
             let _ = events.send(UiEvent::InitialDirectoryFinished { session_id, result });
         }
         BackendCommand::ListDirectory { session_id, path } => {
-            let result = client
-                .list_directory(session_id, path.clone())
-                .await
-                .map(|files| files.into_iter().map(Into::into).collect());
+            let result = ui_result(
+                client
+                    .list_directory(session_id, path.clone())
+                    .await
+                    .map(|files| files.into_iter().map(Into::into).collect()),
+            );
             let _ = events.send(UiEvent::ListDirectoryFinished {
                 session_id,
                 path,
@@ -570,7 +573,7 @@ async fn handle_command(
             path,
             mode,
         } => {
-            let result = client.set_permissions(session_id, path, mode).await;
+            let result = ui_result(client.set_permissions(session_id, path, mode).await);
             let _ = events.send(UiEvent::MutationFinished {
                 session_id,
                 operation: RemoteOperation::SetPermissions,
@@ -582,7 +585,7 @@ async fn handle_command(
             session_id,
             path,
         } => {
-            let result = client.remote_path_exists(session_id, path).await;
+            let result = ui_result(client.remote_path_exists(session_id, path).await);
             let _ = events.send(UiEvent::RemotePathExistsFinished { check_id, result });
         }
         BackendCommand::UploadEntry {
@@ -591,9 +594,16 @@ async fn handle_command(
             remote_directory,
             overwrite_policy,
         } => {
-            let result = client
-                .upload_entry(session_id, local_path, remote_directory, overwrite_policy)
-                .await;
+            let result = ui_result(
+                client
+                    .upload_entry(
+                        session_id,
+                        local_path,
+                        remote_directory,
+                        overwrite_policy.into(),
+                    )
+                    .await,
+            );
             let _ = events.send(UiEvent::TransferEnqueueFinished {
                 session_id,
                 operation: TransferEnqueueOperation::Upload,
@@ -606,9 +616,16 @@ async fn handle_command(
             local_directory,
             overwrite_policy,
         } => {
-            let result = client
-                .download_entry(session_id, remote_path, local_directory, overwrite_policy)
-                .await;
+            let result = ui_result(
+                client
+                    .download_entry(
+                        session_id,
+                        remote_path,
+                        local_directory,
+                        overwrite_policy.into(),
+                    )
+                    .await,
+            );
             let _ = events.send(UiEvent::TransferEnqueueFinished {
                 session_id,
                 operation: TransferEnqueueOperation::Download,
@@ -620,9 +637,11 @@ async fn handle_command(
             remote_path,
             recursive,
         } => {
-            let result = client
-                .delete_entry(session_id, remote_path.clone(), recursive)
-                .await;
+            let result = ui_result(
+                client
+                    .delete_entry(session_id, remote_path.clone(), recursive)
+                    .await,
+            );
             let _ = events.send(UiEvent::DeleteFinished {
                 session_id,
                 path: remote_path,
@@ -634,7 +653,7 @@ async fn handle_command(
             from,
             to,
         } => {
-            let result = client.rename_no_overwrite(session_id, from, to).await;
+            let result = ui_result(client.rename_no_overwrite(session_id, from, to).await);
             let _ = events.send(UiEvent::MutationFinished {
                 session_id,
                 operation: RemoteOperation::Rename,
@@ -645,7 +664,7 @@ async fn handle_command(
             session_id,
             remote_path,
         } => {
-            let result = client.create_directory(session_id, remote_path).await;
+            let result = ui_result(client.create_directory(session_id, remote_path).await);
             let _ = events.send(UiEvent::MutationFinished {
                 session_id,
                 operation: RemoteOperation::CreateDirectory,
@@ -661,7 +680,7 @@ async fn handle_command(
             let _ = events.send(UiEvent::TransferQueueUpdated(queue));
         }
         BackendCommand::CancelTransfer { task_id } => {
-            let result = client.cancel_transfer(task_id);
+            let result = ui_result(client.cancel_transfer(task_id));
             let _ = events.send(UiEvent::TransferActionFinished {
                 action: TransferAction::Cancel,
                 result,
@@ -675,7 +694,7 @@ async fn handle_command(
             });
         }
         BackendCommand::ClearAllTransfers => {
-            let result = client.clear_all_transfers();
+            let result = ui_result(client.clear_all_transfers());
             let _ = events.send(UiEvent::TransferActionFinished {
                 action: TransferAction::ClearAll,
                 result,
@@ -685,7 +704,7 @@ async fn handle_command(
             session_id,
             task_id,
         } => {
-            let result = client.retry_transfer(session_id, task_id).await;
+            let result = ui_result(client.retry_transfer(session_id, task_id).await);
             let _ = events.send(UiEvent::TransferActionFinished {
                 action: TransferAction::Retry,
                 result,
@@ -695,9 +714,7 @@ async fn handle_command(
             let status = client.known_hosts_status().await;
             let result = match status {
                 KnownHostsStatusRecord::Available => Ok("available".to_string()),
-                KnownHostsStatusRecord::Unavailable { reason } => {
-                    Err(DockBridgeError::Other { message: reason })
-                }
+                KnownHostsStatusRecord::Unavailable { reason } => Err(reason),
             };
             let _ = events.send(UiEvent::KnownHostsStatusFinished(result));
         }
@@ -711,25 +728,163 @@ async fn handle_command(
             let _ = events.send(UiEvent::KnownHostsEntriesFinished(entries));
         }
         BackendCommand::KnownHostsRemove { host, port } => {
-            let result = client.known_hosts_remove(host, port).await;
+            let result = ui_result(client.known_hosts_remove(host, port).await);
             let _ = events.send(UiEvent::KnownHostsActionFinished {
                 action: KnownHostsAction::Remove,
                 result,
             });
         }
         BackendCommand::KnownHostsReset { backup } => {
-            let result = client.known_hosts_reset(backup).await.map(|_| false);
+            let result = ui_result(client.known_hosts_reset(backup).await.map(|_| false));
             let _ = events.send(UiEvent::KnownHostsActionFinished {
                 action: KnownHostsAction::Reset,
                 result,
             });
         }
         BackendCommand::KnownHostsRepairPermissions => {
-            let result = client.known_hosts_repair_permissions().await.map(|_| false);
+            let result = ui_result(client.known_hosts_repair_permissions().await.map(|_| false));
             let _ = events.send(UiEvent::KnownHostsActionFinished {
                 action: KnownHostsAction::RepairPermissions,
                 result,
             });
         }
+    }
+}
+
+fn ui_result<T>(result: Result<T, DockBridgeError>) -> Result<T, String> {
+    result.map_err(|error| error.to_string())
+}
+
+pub enum ConnectAuth {
+    Password(Zeroizing<String>),
+    PrivateKey {
+        key_path: String,
+        passphrase: Option<Zeroizing<String>>,
+    },
+}
+
+pub struct ConnectProfile {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth: ConnectAuth,
+}
+
+fn credential(mut value: Zeroizing<String>) -> SecretCredential {
+    SecretCredential::new(std::mem::take(&mut *value))
+}
+
+impl From<ConnectProfile> for ConnectionProfileRecord {
+    fn from(value: ConnectProfile) -> Self {
+        let auth_type = match value.auth {
+            ConnectAuth::Password(password) => AuthTypeRecord::Password {
+                password: credential(password),
+            },
+            ConnectAuth::PrivateKey {
+                key_path,
+                passphrase,
+            } => AuthTypeRecord::PrivateKey {
+                key_path,
+                passphrase: passphrase.map(credential),
+            },
+        };
+        Self {
+            host: value.host,
+            port: value.port,
+            username: value.username,
+            auth_type,
+        }
+    }
+}
+
+pub enum TransferOverwritePolicy {
+    Replace,
+    FailIfExists,
+}
+
+impl From<TransferOverwritePolicy> for TransferOverwritePolicyRecord {
+    fn from(value: TransferOverwritePolicy) -> Self {
+        match value {
+            TransferOverwritePolicy::Replace => Self::Replace,
+            TransferOverwritePolicy::FailIfExists => Self::FailIfExists,
+        }
+    }
+}
+
+fn config_record(settings: GuiSettings, known_hosts_path: String) -> AppConfigRecord {
+    AppConfigRecord {
+        connection_timeout_secs: settings.connection_timeout_secs,
+        session_health_check_interval_secs: settings.session_health_check_interval_secs,
+        transfer_retry_count: settings.transfer_retry_count,
+        transfer_chunk_size_bytes: settings.transfer_chunk_size_bytes,
+        transfer_download_pipeline_depth: settings.transfer_download_pipeline_depth,
+        transfer_upload_pipeline_depth: settings.transfer_upload_pipeline_depth,
+        transfer_file_parallelism: settings.transfer_file_parallelism,
+        ssh_inactivity_timeout_secs: settings.ssh_inactivity_timeout_secs,
+        ssh_keepalive_interval_secs: settings.ssh_keepalive_interval_secs,
+        known_hosts_path,
+        openssh_known_hosts_path: settings.openssh_known_hosts_path,
+        merge_openssh_known_hosts_on_connect: settings.merge_openssh_known_hosts_on_connect,
+        known_hosts_strict_mode: settings.known_hosts_strict_mode,
+        fail_connect_on_openssh_merge_error: settings.fail_connect_on_openssh_merge_error,
+        directory_walk_max_files: settings.directory_walk_max_files,
+        directory_walk_max_depth: settings.directory_walk_max_depth,
+        directory_walk_max_total_bytes: settings.directory_walk_max_total_bytes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn host_key_adapter_preserves_mismatch_and_denies_dropped_response() {
+        let (events, receiver) = std::sync::mpsc::channel();
+        let handler = GuiHostKeyHandler { events };
+        let challenge = HostKeyChallenge {
+            host: "fixture.example".into(),
+            port: 2222,
+            fingerprint_sha256: "SHA256:new".into(),
+            expected_fingerprint_sha256: Some("SHA256:stored".into()),
+        };
+        let (accepted, ()) = tokio::join!(biased; handler.prompt_unknown_host(challenge), async {
+            let UiEvent::HostKeyPrompt { challenge, responder } = receiver.try_recv().unwrap() else {
+                panic!("expected a host-key prompt");
+            };
+            assert_eq!(challenge.host, "fixture.example");
+            assert_eq!(challenge.port, 2222);
+            assert_eq!(challenge.fingerprint_sha256, "SHA256:new");
+            assert_eq!(challenge.expected_fingerprint_sha256.as_deref(), Some("SHA256:stored"));
+            drop(responder);
+        });
+        assert!(!accepted);
+    }
+
+    #[tokio::test]
+    async fn keyboard_interactive_adapter_keeps_prompt_order_and_echo_flags() {
+        let (events, receiver) = std::sync::mpsc::channel();
+        let handler = GuiKeyboardInteractiveHandler { events };
+        let prompts = vec![
+            KbdInteractivePromptRecord {
+                text: "name".into(),
+                echo: true,
+            },
+            KbdInteractivePromptRecord {
+                text: "code".into(),
+                echo: false,
+            },
+        ];
+        let pending = handler.prompt("fixture".into(), "enter values".into(), prompts);
+        let expected_answers = vec![Some(String::from("fixture answer")), None];
+        let (answers, ()) = tokio::join!(biased; pending, async {
+            let UiEvent::KeyboardInteractivePrompt { request, responder } = receiver.try_recv().unwrap() else {
+                panic!("expected a keyboard-interactive prompt");
+            };
+            assert_eq!(request.name, "fixture");
+            assert_eq!(request.instructions, "enter values");
+            assert_eq!(request.prompts, [(String::from("name"), true), (String::from("code"), false)]);
+            responder.send(expected_answers.clone()).unwrap();
+        });
+        assert_eq!(answers, expected_answers);
     }
 }

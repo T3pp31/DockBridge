@@ -143,6 +143,19 @@ def check(root: pathlib.Path) -> list[str]:
                             f"{relative}:{line_no}: error: {message} [{rule_id}]"
                         )
 
+    gui_src = root / "crates/gui/src"
+    for path in sorted(gui_src.rglob("*.rs")):
+        if path == gui_src / "backend.rs":
+            continue
+        relative = path.relative_to(root).as_posix()
+        source = strip_comments_and_strings(path.read_text(encoding="utf-8"))
+        for line_no, line in enumerate(source.splitlines(), start=1):
+            if re.search(r"\bdockbridge_uniffi\b", line):
+                violations.append(
+                    f"{relative}:{line_no}: error: Use GUI types outside backend.rs; "
+                    "convert UniFFI types in the backend. [gui-uniffi-boundary]"
+                )
+
     return violations
 
 
