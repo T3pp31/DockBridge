@@ -51,7 +51,7 @@ out = pathlib.Path(args[args.index("--out-dir") + 1])
 out.mkdir(parents=True, exist_ok=True)
 if os.environ.get("MOCK_REUSE_OUTPUTS") == "1" and (out / "DockBridgeUniffi.swift").exists():
     sys.exit(0)
-(out / "DockBridgeUniffi.swift").write_text("// API: " + library.read_text() + "\n" + """    public static func lift(_ buf: RustBuffer) throws -> SwiftType {
+source = "// API: " + library.read_text() + "\n" + """    public static func lift(_ buf: RustBuffer) throws -> SwiftType {
         var reader = createReader(data: Data(rustBuffer: buf))
         let value = try read(from: &reader)
         if hasRemaining(reader) {
@@ -59,7 +59,27 @@ if os.environ.get("MOCK_REUSE_OUTPUTS") == "1" and (out / "DockBridgeUniffi.swif
         }
         buf.deallocate()
         return value
-    }""")
+    }
+    public static func lower(_ value: String) -> RustBuffer {
+        return value.utf8CString.withUnsafeBufferPointer { ptr in
+            // The swift string gives us int8_t, we want uint8_t.
+            ptr.withMemoryRebound(to: UInt8.self) { ptr in
+                // The swift string gives us a trailing null byte, we don't want it.
+                let buf = UnsafeBufferPointer(rebasing: ptr.prefix(upTo: ptr.count - 1))
+                return RustBuffer.from(buf)
+            }
+        }
+    }
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> String {
+        let len: Int32 = try readInt(&buf)
+        // See `lift` above for why we avoid Foundation's NSString-backed decoder here.
+        return String(decoding: try readBytes(&buf, count: Int(len)), as: UTF8.self)
+    }"""
+if os.environ.get("MOCK_DUPLICATE_SWIFT") == "1":
+    source += source
+if os.environ.get("MOCK_DRIFTED_STRING") == "1":
+    source = source.replace("return String(decoding: try readBytes", "return String(decoding: try otherRead")
+(out / "DockBridgeUniffi.swift").write_text(source)
 (out / "dockbridge_uniffiFFI.h").write_text("fixture header: " + library.read_text())
 (out / "dockbridge_uniffiFFI.modulemap").write_text("fixture modulemap: " + library.read_text())
 '''
@@ -123,11 +143,28 @@ class GenerateUniffiTests(unittest.TestCase):
 
     def assert_generated(self, result, target="", profile="release", api="current API"):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("// API: " + api, (self.out / "DockBridgeUniffi.swift").read_text())
+        source = (self.out / "DockBridgeUniffi.swift").read_text()
+        self.assertIn("// API: " + api, source)
+        self.assertIn("value.withUTF8 { RustBuffer.from($0) }", source)
+        self.assertIn("buf.data.withUnsafeBytes", source)
         self.assertEqual(self.events()[-1], ["bindgen", [
             "generate", "--library", str(self.library(target, profile)),
             "--language", "swift", "--out-dir", str(self.out),
         ]])
+
+    def test_backports_fail_closed_on_drift_or_duplicates(self):
+        self.cache_bindgen()
+        for key, label in (("MOCK_DRIFTED_STRING", "FfiConverterString.read"),
+                           ("MOCK_DUPLICATE_SWIFT", "RustBuffer.lift")):
+            with self.subTest(key=key):
+                self.env[key] = "1"
+                result = self.generate()
+                self.env.pop(key)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{label} pattern changed or is ambiguous", result.stderr)
+                self.assertFalse((self.root / "target/release/uniffi-artifacts.stamp").exists())
+                source = (self.out / "DockBridgeUniffi.swift").read_text()
+                self.assertNotIn("defer { buf.deallocate() }", source)
 
     def test_existing_library_is_refreshed_before_cached_bindgen(self):
         for target in ("", "aarch64-apple-darwin"):
