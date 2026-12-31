@@ -11,7 +11,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 KEYS = (
-    "version", "app_name", "asset_name_template", "cli_name_template",
+    "app_name", "asset_name_template", "cli_name_template",
     "sbom_name_template", "gui_linux_asset_name_template",
     "gui_windows_asset_name_template", "gui_macos_asset_name_template",
     "cargo_cyclonedx_version", "cargo_deny_version",
@@ -19,7 +19,6 @@ KEYS = (
     "xcodegen_sha256", "swiftlint_version", "swiftlint_linux_sha256",
 )
 CONFIG = '''[release]
-version = "1.2.3"
 app_name = "Fixture App"
 asset_name_template = "{app_name}-{version}-macOS.dmg"
 cli_name_template = "dockbridge-{version}-macOS"
@@ -76,7 +75,8 @@ class ReleaseConfigTests(unittest.TestCase):
         shutil.copyfile(ROOT / "scripts" / "install-xcodegen.sh", self.install_xcodegen)
         self.config = self.root / "config" / "release.toml"
         self.config.write_text(CONFIG)
-        (self.root / "Cargo.toml").write_text('[workspace.package]\nversion = "1.2.3"\n')
+        self.cargo = self.root / "Cargo.toml"
+        self.cargo.write_text('[workspace.package]\nversion = "1.2.3"\n')
         self.output = self.root / "output"
         self.output.write_text("")
         self.env = {"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(self.output)}
@@ -97,9 +97,10 @@ class ReleaseConfigTests(unittest.TestCase):
             cli_name if cli_name is not None else f"dockbridge-{version}-macOS")
         block = block.replace("${{ github.event_name }}", event_name)
         env = dict(self.env)
-        # `Resolve version` derives the version from the tag on a tag push.
+        # `Resolve version` checks the tag or dispatch input against Cargo.toml.
         # Always override: CI runners set their own GITHUB_REF_NAME.
-        env["GITHUB_REF_NAME"] = f"v{version}"
+        env["GITHUB_REF_NAME"] = f"v{version}" if event_name == "push" else "main"
+        env["DISPATCH_VERSION"] = version if event_name == "workflow_dispatch" else ""
         return subprocess.run(
             ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", preamble + block],
             cwd=self.root, env=env, capture_output=True, text=True, timeout=5,
@@ -121,13 +122,18 @@ class ReleaseConfigTests(unittest.TestCase):
                 self.assertEqual(result.stdout, expected + "\n")
 
     def test_whitespace_comments_crlf_and_section_scope(self):
-        self.config.write_bytes(
-            b'version = "root"\r\n[other]\r\nversion = "wrong"\r\n'
-            b'  [release] # metadata\r\n\tversion\t=\t"1.2.3-rc.1+build" # comment\r\n'
-            b'[verification]\r\nversion = "also wrong"\r\n')
-        result = self.read("version")
+        self.cargo.write_bytes(
+            b'[package]\r\nversion = "wrong"\r\n'
+            b'  [workspace.package] # metadata\r\n\tversion\t=\t"1.2.3-rc.1+build" # comment\r\n'
+            b'[other]\r\nversion = "also wrong"\r\n')
+        self.config.unlink()
+        result = self.read("--cargo-version")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "1.2.3-rc.1+build\n")
+
+    def test_release_metadata_does_not_define_the_version(self):
+        self.config.write_text((ROOT / "config" / "release.toml").read_text())
+        self.assertNotRegex(self.config.read_text(), r"(?m)^\s*version\s*=")
 
     def test_values_are_not_evaluated(self):
         value = '$(touch unexpected); `false` # {version}'
@@ -161,47 +167,38 @@ class ReleaseConfigTests(unittest.TestCase):
             with self.subTest(args=args):
                 self.assert_failure(self.read(*args))
 
-    def test_version_guards_preserve_matching_and_mismatching_behavior(self):
-        guards = (
-            ("ci.yml", "Check version consistency (Cargo.toml == release.toml)"),
-            ("release.yml", "Verify release.toml / Cargo.toml match the tag version"),
-        )
-        for workflow, name in guards:
-            with self.subTest(workflow=workflow, case="match"):
-                result = self.run_step(workflow, name)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            for path in (self.config, self.root / "Cargo.toml"):
-                with self.subTest(workflow=workflow, mismatch=path.name):
-                    original = path.read_text()
-                    path.write_text(original.replace('"1.2.3"', '"9.8.7"'))
-                    result = self.run_step(workflow, name)
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("!=", result.stderr)
-                    path.write_text(original)
-            with self.subTest(workflow=workflow, case="missing release version"):
-                self.config.write_text('[release]\n')
-                self.assert_failure(self.run_step(workflow, name))
-                self.config.write_text(CONFIG)
-        result = self.run_step(*guards[1], version="1.2.4")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("!= tag version", result.stderr)
+    def test_release_version_checks_tag_and_dispatch_before_writing_outputs(self):
+        for event in ("push", "workflow_dispatch"):
+            for version, prerelease in (("2.0.0-rc.1+build", "true"), ("2.0.0+build-info", "false")):
+                with self.subTest(event=event, version=version):
+                    self.cargo.write_text(f'[workspace.package]\nversion = "{version}"\n')
+                    self.output.write_text("")
+                    result = self.run_step("release.yml", "Resolve version", version=version, event_name=event)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(self.output.read_text().splitlines(), [
+                        f"version={version}", f"prerelease={prerelease}",
+                        f"cli_name=dockbridge-{version}-macOS",
+                    ])
+            for version, error in (("1.2.4", "!= requested release version"), ("not-semver", "must be a SemVer")):
+                with self.subTest(event=event, rejected_version=version):
+                    self.output.write_text("")
+                    result = self.run_step("release.yml", "Resolve version", version=version, event_name=event)
+                    self.assert_failure(result)
+                    self.assertIn(error, result.stderr)
+                    self.assertEqual(self.output.read_text(), "")
 
-    def test_version_guards_require_one_workspace_package_version(self):
-        cargo = self.root / "Cargo.toml"
+    def test_release_requires_one_workspace_package_version(self):
         for fixture in (
             '[package]\nversion = "1.2.3"\n[workspace.package]\n',
             '[workspace.package]\nversion = "1.2.3"\nversion = "1.2.3"\n',
             '[workspace.package]\nversion = 123\n',
         ):
-            cargo.write_text(fixture)
-            for workflow, name in (
-                ("ci.yml", "Check version consistency (Cargo.toml == release.toml)"),
-                ("release.yml", "Verify release.toml / Cargo.toml match the tag version"),
-            ):
-                with self.subTest(workflow=workflow, fixture=fixture):
-                    result = self.run_step(workflow, name)
-                    self.assert_failure(result)
-                    self.assertIn("[workspace.package].version", result.stderr)
+            with self.subTest(fixture=fixture):
+                self.cargo.write_text(fixture)
+                result = self.run_step("release.yml", "Resolve version")
+                self.assert_failure(result)
+                self.assertIn("[workspace.package].version", result.stderr)
+                self.assertEqual(self.output.read_text(), "")
 
     def test_cyclonedx_and_asset_outputs(self):
         result = self.run_step("ci.yml", "Resolve cargo-cyclonedx version")

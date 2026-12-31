@@ -96,11 +96,12 @@ strings in `[release]` through `bash scripts/release-config.sh <key>` (for examp
 `bash scripts/release-config.sh cargo_cyclonedx_version`). Keep workflow
 configuration reading changes in that helper and run
 `python3 scripts/test-release-config.py`.
-The version remains in both files below; CI checks equality and release also
-checks both against the requested tag version.
+The release version comes from `[workspace.package].version` in `Cargo.toml`
+(`bash scripts/release-config.sh --cargo-version`). The release workflow
+requires the tag (without its `v` prefix) or manual dispatch version to match it.
 
-1. Update the version in `Cargo.toml` and `config/release.toml`, move
-   `CHANGELOG.md` `[Unreleased]` to a dated section.
+1. Update `[workspace.package].version` in `Cargo.toml`, refresh `Cargo.lock`, and
+   move `CHANGELOG.md` `[Unreleased]` to a dated section.
 2. Tag `v<version>` and push; the release workflow builds DMG/CLI/SBOM and
    attaches them to a GitHub Release.
 3. Verify the release page, the download site, and `gh attestation verify`
