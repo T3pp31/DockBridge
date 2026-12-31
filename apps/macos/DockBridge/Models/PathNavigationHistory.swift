@@ -2,6 +2,7 @@ import Foundation
 
 /// Tracks back/forward navigation for a file pane path.
 struct PathNavigationHistory: Equatable {
+    private static let maximumHistoryCount = 100
     private(set) var current: String
     private var backStack: [String] = []
     private var forwardStack: [String] = []
@@ -16,10 +17,14 @@ struct PathNavigationHistory: Equatable {
     mutating func navigate(to path: String) {
         guard path != current else { return }
         backStack.append(current)
+        if backStack.count > Self.maximumHistoryCount {
+            backStack.removeFirst()
+        }
         forwardStack.removeAll()
         current = path
     }
 
+    /// Back and forward only move entries between stacks, preserving the combined bound.
     mutating func goBack() -> String? {
         guard let previous = backStack.popLast() else { return nil }
         forwardStack.append(current)

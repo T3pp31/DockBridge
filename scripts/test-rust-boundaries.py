@@ -61,6 +61,23 @@ class RustBoundaryGuardTests(unittest.TestCase):
             result = self.run_guard(root)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_only_egui_backend_can_import_uniffi(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            gui = root / "crates/gui/src"
+            panes = gui / "app/panes.rs"
+            panes.parent.mkdir(parents=True)
+            ffi_import = "use dockbridge_uniffi::RemoteFileRecord;\n"
+            (gui / "backend.rs").write_text(ffi_import)
+            panes.write_text("// " + ffi_import)
+            result = self.run_guard(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            panes.write_text(ffi_import)
+            result = self.run_guard(root)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("crates/gui/src/app/panes.rs:1", result.stdout)
+            self.assertIn("[gui-uniffi-boundary]", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

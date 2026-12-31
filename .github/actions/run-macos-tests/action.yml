@@ -83,141 +83,20 @@ runs:
         XCODEBUILD_CODE_SIGNING_ALLOWED: ${{ inputs.code_sign_allowed }}
         XCODEBUILD_DEVELOPMENT_TEAM: ${{ inputs.development_team }}
         XCODEBUILD_TEST_ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
-      # Kill hung test runs early instead of burning the job timeout:
-      # run 34220128583 froze mid-test for 38 minutes on macos-latest
-      # (runner-side testmanagerd stall, actions/runner-images#13096).
-      # Time budget (watchdog, worst-case, per-test timeout): see docs/ci.md.
-      # Worst case here is 420s + 5s + 420s = 845s (~14.1 min).
-      #
-      # Runner-side stalls are flaky, not deterministic. A wall-clock guard
-      # (perl alarm survives exec and SIGALRM-kills xcodebuild; gtimeout is
-      # not preinstalled on macOS runners) distinguishes a hang (retry once
-      # on a fresh testmanagerd) from a genuine test failure (fail fast,
-      # never retried), preserving CI pass/fail semantics.
-      #
-      # Retry decision evidence:
-      #   - A readable .xcresult (written to disk by xcodebuild, immune to
-      #     stdio buffering) must confirm zero failed tests before a watchdog
-      #     kill may be retried. Missing/corrupt bundles are inconclusive and
-      #     fail without retry because stdio cannot prove whether tests started.
-      #   - Log failure lines remain decisive when present, but their absence
-      #     is never retry evidence because SIGALRM can discard buffered lines.
-      # E2E/verify tests that are skipped (XCTSkip) never appear as failures,
-      # so a zero-failure .xcresult is safe to treat as "no real failure".
-      # Per-test allowance: -default-test-execution-time-allowance 300 gives
-      # loaded runners a wide margin over the ~2 min normal suite (run
-      # 34231056581 failed a unit test at exactly 120 s under load). The
-      # Docker/SSH E2E tests are skipped on CI via XCTSkip, so this limit
-      # only guards genuinely hung unit/UI tests; the 300 s value stays well
-      # under the 420 s watchdog so the watchdog still distinguishes a stall.
+      # Retry rules and watchdog/per-test time budgets: see docs/ci.md.
       run: |
-        set -u -o pipefail
-        if ! command -v perl >/dev/null 2>&1; then
-          # Without perl the watchdog cannot run; fail fast instead of
-          # letting exit 127 be misread as a hang and retried.
-          echo "::error::perl not found; the test watchdog requires perl"
-          exit 1
-        fi
-        MAX_ATTEMPTS=2
-        mkdir -p "$(dirname "$XCODEBUILD_TEST_ARTIFACT_PREFIX")"
-        # TEST_HOST (DockBridge) is launched by testmanagerd outside this
-        # step's process group. Snapshot PIDs that already existed so retry
-        # cleanup can terminate only hosts we started, not other jobs on a
-        # shared runner (issue #267).
-        foreign_hosts=$(pgrep -x DockBridge 2>/dev/null | tr '\n' ',' || true)
-        for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
-          log="${XCODEBUILD_TEST_ARTIFACT_PREFIX}-${attempt}.log"
-          xcresult="${XCODEBUILD_TEST_ARTIFACT_PREFIX}-${attempt}.xcresult"
-          rm -rf "$xcresult"
-          echo "::group::xcodebuild test (attempt ${attempt}/${MAX_ATTEMPTS})"
-          rc=0
-          # tee keeps the run visible in real time and also on disk; without
-          # it a SIGALRM kill could lose the buffered failure lines before
-          # grep sees them (see issue #264).
-          perl -e 'alarm 420; exec @ARGV or exit 127' -- \
-            xcodebuild \
-            -scheme "$XCODEBUILD_SCHEME" \
-            -destination "$XCODEBUILD_DESTINATION" \
-            -configuration "$XCODEBUILD_CONFIGURATION" \
-            test-without-building \
-            -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 300 \
-            -resultBundlePath "$xcresult" \
-            CODE_SIGN_IDENTITY="$XCODEBUILD_CODE_SIGN_IDENTITY" \
-            CODE_SIGNING_REQUIRED="$XCODEBUILD_CODE_SIGNING_REQUIRED" \
-            CODE_SIGNING_ALLOWED="$XCODEBUILD_CODE_SIGNING_ALLOWED" \
-            DEVELOPMENT_TEAM="$XCODEBUILD_DEVELOPMENT_TEAM" \
-            DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS=TestSupport/DockBridgeTest.entitlements 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
-          echo "::endgroup::"
-          if [ "$rc" -eq 0 ]; then
-            if ! echo "xcresult=${xcresult}" >> "$GITHUB_OUTPUT"; then
-              echo "::error::Failed to write the successful .xcresult step output"
-              exit 1
-            fi
-            exit 0
-          fi
-          # Authoritative retry evidence: a readable .xcresult with zero failed
-          # tests. A missing/corrupt bundle is inconclusive and must not be
-          # retried using stdio that SIGALRM may have discarded before a flush.
-          xcresult_failed=""
-          xcresult_expected_failures=""
-          xcresult_readable=false
-          if [ -d "$xcresult" ]; then
-            xcresult_json=$(xcrun xcresulttool get test-results summary --path "$xcresult" 2>/dev/null) || xcresult_json=""
-            if [ -n "$xcresult_json" ]; then
-              xcresult_failed=$(printf '%s' "$xcresult_json" | jq -r '.failedTests // empty' 2>/dev/null) || xcresult_failed=""
-              xcresult_expected_failures=$(printf '%s' "$xcresult_json" | jq -r '.expectedFailures // 0' 2>/dev/null) || xcresult_expected_failures=""
-              if [[ "$xcresult_failed" =~ ^[0-9]+$ ]] && [[ "$xcresult_expected_failures" =~ ^[0-9]+$ ]]; then
-                xcresult_readable=true
-              fi
-            fi
-          fi
-          if [ "$xcresult_readable" = true ] && { [ "$xcresult_failed" -gt 0 ] || [ "$xcresult_expected_failures" -gt 0 ]; }; then
-            echo "::error::xcodebuild reported ${xcresult_failed} failed test(s) and ${xcresult_expected_failures} expected failure(s) in the result bundle; failing without retry"
-            exit "$rc"
-          fi
-          # Failure lines are still decisive when present, but absence is not
-          # sufficient retry evidence because SIGALRM can discard buffered lines.
-          if grep -q "TEST EXECUTE FAILED" "$log" || grep -q "failed on '" "$log"; then
-            exit "$rc"
-          fi
-          # Retry only an explicit watchdog kill (perl alarm => SIGALRM =>
-          # exit 142) when the result bundle independently confirms that no
-          # failure was recorded. Any other nonzero exit (xcodebuild usage /
-          # destination errors, crash) is deterministic and must fail fast.
-          retryable_stall=false
-          if [ "$rc" -eq 142 ] && [ "$attempt" -lt "$MAX_ATTEMPTS" ] &&
-            [ "$xcresult_readable" = true ] && [ "$xcresult_failed" -eq 0 ] &&
-            [ "$xcresult_expected_failures" -eq 0 ]; then
-            retryable_stall=true
-          fi
-          if [ "$retryable_stall" = true ]; then
-            echo "::warning::xcodebuild test stalled (exit ${rc}); retrying once"
-            # Kill leftover xcodebuild/xctest in this step's process group
-            # (the run shell, perl -> exec xcodebuild, and its test subprocesses
-            # share one PGID). Exact executable matching cannot match the shell.
-            # Other process groups cannot be reached through `-g <pgid>` (#267).
-            our_pgid=$(ps -o pgid= -p $$ | tr -d ' ')
-            if [ -n "$our_pgid" ]; then
-              pkill -g "$our_pgid" -x xcodebuild 2>/dev/null || true
-              pkill -g "$our_pgid" -x xctest 2>/dev/null || true
-            fi
-            # TEST_HOST lives outside our_pgid. Kill only DockBridge PIDs that
-            # appeared after this step started so the retry is a fresh host.
-            for pid in $(pgrep -x DockBridge 2>/dev/null || true); do
-              case ",${foreign_hosts}," in
-                *",${pid},"*) continue ;;
-              esac
-              kill "$pid" 2>/dev/null || true
-            done
-            sleep 5
-            continue
-          fi
-          echo "::error::xcodebuild test failed (exit ${rc}, not a retryable stall)"
-          exit "$rc"
-        done
-        echo "::error::xcodebuild test stalled after ${MAX_ATTEMPTS} attempts"
-        exit 1
+        bash ../../scripts/run-macos-tests.sh \
+          -scheme "$XCODEBUILD_SCHEME" \
+          -destination "$XCODEBUILD_DESTINATION" \
+          -configuration "$XCODEBUILD_CONFIGURATION" \
+          test-without-building \
+          -test-timeouts-enabled YES \
+          -default-test-execution-time-allowance 300 \
+          CODE_SIGN_IDENTITY="$XCODEBUILD_CODE_SIGN_IDENTITY" \
+          CODE_SIGNING_REQUIRED="$XCODEBUILD_CODE_SIGNING_REQUIRED" \
+          CODE_SIGNING_ALLOWED="$XCODEBUILD_CODE_SIGNING_ALLOWED" \
+          DEVELOPMENT_TEAM="$XCODEBUILD_DEVELOPMENT_TEAM" \
+          DOCKBRIDGE_CODE_SIGN_ENTITLEMENTS=TestSupport/DockBridgeTest.entitlements
 
     - name: Verify macOS test result counts
       if: success()
@@ -234,4 +113,4 @@ runs:
           echo "::error::Reported .xcresult bundle not found: ${XCODEBUILD_TEST_XCRESULT}"
           exit 1
         fi
-        python3 scripts/verify-macos-test-results.py --xcresult "$XCODEBUILD_TEST_XCRESULT"
+        python3 -B scripts/verify-macos-test-results.py --xcresult "$XCODEBUILD_TEST_XCRESULT"

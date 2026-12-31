@@ -46,7 +46,7 @@ enum AppUpdateConfig {
     ///
     /// Stored on disk (not UserDefaults) because release metadata can be
     /// several KB and is re-read on 304 handling; the cache also carries a
-    /// timestamp so stale entries are invalidated after a day.
+    /// timestamp so entries older than a day or dated in the future are invalidated.
     static let releaseBodyCacheFileName = "updateCheckReleaseBody.json"
     static let releaseBodyCacheMaxAge: TimeInterval = 24 * 60 * 60
     /// Test-only cache directory override. Production uses the app caches dir.
@@ -71,14 +71,15 @@ enum AppUpdateConfig {
         }
     }
 
-    static func showCachedReleaseBody() -> Data? {
+    static func showCachedReleaseBody(now: Date? = nil) -> Data? {
         guard let data = try? Data(contentsOf: releaseBodyCacheURL()),
               let entry = try? JSONDecoder().decode(ReleaseBodyCacheEntry.self, from: data) else {
             // Purged or damaged cache files cannot support a conditional request.
             clearReleaseBody()
             return nil
         }
-        guard Date().timeIntervalSince(entry.storedAt) <= releaseBodyCacheMaxAge else {
+        let age = (now ?? Date()).timeIntervalSince(entry.storedAt)
+        guard age >= 0, age <= releaseBodyCacheMaxAge else {
             clearReleaseBody()
             return nil
         }

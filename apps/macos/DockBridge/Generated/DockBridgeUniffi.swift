@@ -585,20 +585,25 @@ fileprivate struct FfiConverterString: FfiConverter {
     }
 
     public static func lower(_ value: String) -> RustBuffer {
-        return value.utf8CString.withUnsafeBufferPointer { ptr in
-            // The swift string gives us int8_t, we want uint8_t.
-            ptr.withMemoryRebound(to: UInt8.self) { ptr in
-                // The swift string gives us a trailing null byte, we don't want it.
-                let buf = UnsafeBufferPointer(rebasing: ptr.prefix(upTo: ptr.count - 1))
-                return RustBuffer.from(buf)
-            }
-        }
+        var value = value
+        // RustBuffer.from synchronously copies the bytes into Rust-owned storage.
+        return value.withUTF8 { RustBuffer.from($0) }
     }
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> String {
         let len: Int32 = try readInt(&buf)
+        // Preserve readBytes' bounds check; raw storage starts at the Data slice's startIndex.
+        let start = buf.offset - buf.data.startIndex
+        guard start >= 0, start <= buf.data.count, len >= 0,
+              Int(len) <= buf.data.count - buf.offset else {
+            throw UniffiInternalError.bufferOverflow
+        }
         // See `lift` above for why we avoid Foundation's NSString-backed decoder here.
-        return String(decoding: try readBytes(&buf, count: Int(len)), as: UTF8.self)
+        let value = buf.data.withUnsafeBytes { raw in
+            String(decoding: raw.bindMemory(to: UInt8.self)[start..<(start + Int(len))], as: UTF8.self)
+        }
+        buf.offset += Int(len)
+        return value
     }
 
     public static func write(_ value: String, into buf: inout [UInt8]) {

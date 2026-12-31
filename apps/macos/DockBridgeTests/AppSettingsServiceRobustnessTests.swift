@@ -23,6 +23,18 @@ final class AppSettingsServiceRobustnessTests: XCTestCase {
         XCTAssertEqual(config, .default)
     }
 
+    func testAppRecognizesHostedUnitTestProcess() {
+        XCTAssertTrue(HostedUnitTestHarness.isRunning)
+        XCTAssertFalse(HostedUnitTestHarness.isEnabled(in: [:]))
+        XCTAssertFalse(HostedUnitTestHarness.isEnabled(in: ["XCTestConfigurationFilePath": ""]))
+        XCTAssertTrue(HostedUnitTestHarness.isEnabled(in: ["XCTestSessionIdentifier": "session"]))
+        #if DEBUG
+            XCTAssertFalse(HostedUnitTestHarness.isEnabled(
+                in: ["XCTestSessionIdentifier": "session"], arguments: ["-uiTestDataRoot", "YES"]
+            ))
+        #endif
+    }
+
     func testEachMissingConfigKeyUsesItsDefault() throws {
         let encoded = try JSONEncoder().encode(AppConfig.default)
         let full = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
@@ -243,6 +255,15 @@ final class AppSettingsServiceRobustnessTests: XCTestCase {
         XCTAssertEqual(reloaded.transferUploadPipelineDepth, 256)
     }
 
+    func testLoadConfigBoundsPersistedHealthCheckInterval() {
+        let key = AppSettingsKeys.sessionHealthCheckIntervalSecs
+        let cases: [(Int, UInt64)] = [(.min, 1), (0, 1), (15, 15), (300, 300), (301, 300), (.max, 300)]
+        for (stored, expected) in cases {
+            defaults().set(stored, forKey: key)
+            XCTAssertEqual(service.loadConfig().sessionHealthCheckIntervalSecs, expected, "\(stored)")
+        }
+    }
+
     func testSaveConfigClampsUInt64ValuesAtIntStorageBoundary() {
         let keys = [
             AppSettingsKeys.connectionTimeoutSecs,
@@ -273,7 +294,7 @@ final class AppSettingsServiceRobustnessTests: XCTestCase {
             // Only fields with existing load-time upper limits are reduced further.
             var expected = config
             expected.connectionTimeoutSecs = 86_400
-            expected.sessionHealthCheckIntervalSecs = intMax
+            expected.sessionHealthCheckIntervalSecs = 300
             expected.transferChunkSizeBytes = 8_388_608
             expected.sshInactivityTimeoutSecs = intMax
             expected.sshKeepaliveIntervalSecs = intMax

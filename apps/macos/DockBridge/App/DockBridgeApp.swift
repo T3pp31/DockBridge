@@ -1,6 +1,5 @@
 import SwiftUI
 
-@main
 struct DockBridgeApp: App {
     @StateObject private var bridge = RustBridgeService()
     @StateObject private var connectionList: ConnectionListViewModel
@@ -89,5 +88,39 @@ struct DockBridgeApp: App {
                 settingsConfig = config
             }
         }
+    }
+}
+
+@main
+enum DockBridgeEntryPoint {
+    @MainActor
+    static func main() {
+        if HostedUnitTestHarness.isRunning {
+            DockBridgeUnitTestHost.main()
+        } else {
+            DockBridgeApp.main()
+        }
+    }
+}
+
+private struct DockBridgeUnitTestHost: App {
+    var body: some Scene {
+        WindowGroup { EmptyView() }
+    }
+}
+
+enum HostedUnitTestHarness {
+    static let isRunning = isEnabled(
+        in: ProcessInfo.processInfo.environment,
+        arguments: ProcessInfo.processInfo.arguments
+    )
+
+    static func isEnabled(in environment: [String: String], arguments: [String] = []) -> Bool {
+        #if DEBUG
+            // DockBridge's XCUITest launches must exercise the real UI (issue #1663).
+            if arguments.contains("-uiTestDataRoot") { return false }
+        #endif
+        return environment["XCTestConfigurationFilePath"]?.isEmpty == false
+            || environment["XCTestSessionIdentifier"]?.isEmpty == false
     }
 }

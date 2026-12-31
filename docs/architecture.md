@@ -41,6 +41,16 @@ Remote Server
   - `Services/AppClock.swift`: injectable clock/sleep abstraction (`AppClock` / `SystemAppClock`); sole production caller of `Task.sleep`.
   - `Services/SystemWorkspaceService.swift`: sole production caller of `NSWorkspace.shared` (opening URLs/files, revealing items in Finder, resolving file icons).
 
+### egui frontend
+
+In `crates/gui/src`, `app.rs` owns shared UI state and routes commands and events.
+Its `app/` modules implement panes, profiles, transfers, remote editing, shortcuts,
+settings, and dialogs. `backend.rs` owns client calls and adapts UniFFI records,
+callbacks, and errors to GUI types; the UI does not import `dockbridge_uniffi`.
+`data/` handles settings, profiles, SSH config, bookmarks, and persistence.
+`platform/` owns local filesystem operations, OS integration, and file watching;
+`app/platform_events.rs` adapts those operations to the UI event channel.
+
 ## Configuration flow
 
 - **macOS app**: Swift reads settings (`AppSettingsService`) → builds `AppConfigRecord` → passes via UniFFI to Rust.

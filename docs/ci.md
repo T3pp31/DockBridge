@@ -13,6 +13,8 @@
 3. exit 142（SIGALRM = ウォッチドック発火）かつ、読み取り可能な `.xcresult` が `failedTests == 0` かつ `expectedFailures == 0` を示す場合のみ、テスト全体がハングしたとみなし **1 回だけリトライ**する
 4. テスト失敗（`.xcresult` の失敗数、またはログの `TEST EXECUTE FAILED` / `failed on '`）はリトライせず即失敗にする。`.xcresult` が欠損・破損している場合も、ログに失敗行や `Testing started` がないことだけではリトライしない
 
+`scripts/run-macos-tests.sh` が試行回数を管理します。再試行もスタールした場合は `stalled after 2 attempts` と表示し、終了コード 142 で失敗します。`scripts/macos_xcresult.py` はリトライ判定、失敗診断、成功後の件数検証で利用する読み取り処理を共有します。
+
 ### パラメータ一覧
 
 | パラメータ | 値 | 役割 |
@@ -30,12 +32,12 @@
 2 回ともウォッチドック発火（420 秒ずつ）で kill される最悪ケースは次式です。
 
 ```text
-初回 420 秒 + リトライ待機 5 秒 + 2 回目 420 秒 = 845 秒 ≒ 14.1 分
+初回 420 秒 + 結果読み取り 60 秒 + リトライ待機 5 秒 + 2 回目 420 秒 + 結果読み取り 60 秒 = 965 秒 ≒ 16.1 分
 ```
 
-ビルド上限（900 秒 = 15 分）とテスト最悪ケース（845 秒 ≒ 14.1 分）の合計は約 29.1 分で、呼び出し側ステップの `timeout-minutes: 33` に収まります（xcodebuild 起動や結果検証のオーバーヘッドを含めても約 4 分の余裕）。ジョブタイムアウト 45 分にも収まります。また失敗時の診断・artifact アップロード（`.github/actions/upload-macos-test-diagnostics`）は `if: failure()` の独立した外側ステップとして実行されるため、ステップタイムアウトや結果件数検証の失敗時でもログと `.xcresult` を回収できます（#266）。
+ビルド上限（900 秒 = 15 分）と上記のテスト・判定の時間枠の合計は約 31.1 分で、呼び出し側ステップの `timeout-minutes: 33` に収まります。2 回目が成功した場合、スタール判定ではなく成功後のサマリー・テストツリー検証（各 60 秒の上限）が実行され、合計は約 32.1 分です。失敗時の診断・artifact アップロード（`.github/actions/upload-macos-test-diagnostics`）はジョブタイムアウト 45 分の中で `if: failure()` の独立した外側ステップとして実行されます（#266）。
 
-`timeout-minutes: 33` がビルド上限（900 秒）とテスト最悪ケース（845 秒）の合計を覆っていることは理論計算で確認しています。最悪ケース自体が実際に観測されたことはまだありません（正常時は約 2 分、ビルド込みで約 13 分）。将来 2 回連続でウォッチドックが発火した実行が観測された場合は、この計算値と実際の所要時間を突き合わせてください。
+これは理論上の時間枠です。実際にウォッチドックが 2 回連続で発火した場合は、実行時間と突き合わせてください（正常時は約 2 分、ビルド込みで約 13 分）。
 
 テスト成功後は、Test ステップが成功した attempt の `.xcresult` パスを step output で Verify ステップへ渡し、`scripts/verify-macos-test-results.py` がそのバンドルのサマリーとテストツリーを突き合わせます（#1554）。`failedTests == 0`、最低合格件数（`DEFAULT_MIN_PASSED_TESTS`）、および `ALLOWED_SKIPPED_TESTS` 外の `XCTSkip` が 0 件であることを検証します（#1435）。許可リスト外のスキップが 1 件でも発生した場合、CI は失敗します。
 
@@ -74,10 +76,10 @@ UI テストの起動引数は次の副作用を遮断します。
 
 ## リトライ判定
 
-ウォッチドック（exit 142）による kill のうち、読み取り可能な `.xcresult` が `failedTests == 0` かつ `expectedFailures == 0` を示す場合だけがリトライ対象です。実テスト失敗はリトライせず即失敗にします。判定ルールは次のとおりです。
+ウォッチドック（exit 142）による終了のうち、読み取り可能な `.xcresult` が `failedTests == 0` かつ `expectedFailures == 0` を示し、ログにテスト失敗の記録がない場合だけがリトライ対象です。未完了バンドルの `expectedFailures` が欠けている場合はリトライ判定に限り 0 と扱います。実テスト失敗はリトライせず即失敗にします。判定ルールは次のとおりです。
 
 1. `.xcresult` の `failedTests` または `expectedFailures`（ディスク書き込み、stdio バッファに非依存）が 1 件以上なら即失敗
-2. ログ grep（`TEST EXECUTE FAILED` / `failed on '`）に一致があれば即失敗
+2. 読み取れるログに `TEST EXECUTE FAILED` / `failed on '` があれば即失敗。ログを読み取れない場合もリトライしない
 3. `.xcresult` が欠損・破損で 0 件を確認できない場合は、ログに失敗行や `Testing started` がなくてもリトライしない
 
 `Testing started` が無いことはテスト未開始の証明になりません。pipe 経由の stdio は SIGALRM で flush 前の出力を失う可能性があり、実行済みテストを未開始と誤認すると初回の実テスト失敗をリトライ成功で隠蔽し得るためです。この fail-close 側の選択により、kill 時に `.xcresult` が未 finalize だった環境スタールではリトライできず即失敗することがあります。
@@ -96,6 +98,12 @@ UI テストの起動引数は次の副作用を遮断します。
 - 結果バンドル: `/tmp/dockbridge-macos-test-attempt-{N}.xcresult`
 
 失敗時は `xcresulttool` で `.xcresult` 内の失敗テスト一覧もコンソールに出します。
+
+## Docker SFTP E2E（#1657）
+
+`SFTP E2E (Linux)` ジョブは PR と `main` push で `bash scripts/e2e-verify.sh --cli-only` を実行し、実際の Docker SFTP に対して CLI のホスト鍵、認証、ファイル操作、再帰転送、エラー報告を検証します。転送キューの Rust テストも同じコマンドで実行します。失敗時は保存されたログを artifact として取得できます。
+
+`--cli-only` が省略するのは Xcode を必要とする Swift のエラーメッセージと転送キャンセル検証だけです。macOS のスイートは Docker に依存しない `KnownHostsErrorMessageTests` を引き続き実行します。Docker と Xcode の両方が必要な Swift 転送キャンセルの E2E は、macOS で引き続き引数なしの `./scripts/e2e-verify.sh` で実行できます。
 
 ## E2E runner の誤合格回帰（#839 / F49）
 
@@ -120,7 +128,8 @@ UI テストの起動引数は次の副作用を遮断します。
 | `cargo test -p bssh-russh-sftp --lib` | はい（Linux `rust`） | ベンダー済み `bssh-russh-sftp` フォークの SFTP サーバ回帰テスト（プロトコル/転送/エラー変換） | なし |
 | `cargo test -p dockbridge-cli --features disable-cli-password` | はい（Linux `rust`） | ハードニング済み CLI 構成（`--password-stdin` 等、平文 `--password` 禁止）のテスト | なし |
 | `xcodebuild ... test-without-building` + `Verify macOS test result counts` | はい（macOS `macos`・ad-hoc signed） | Swift ユニットテスト・ViewModel/Bridge/ファイルドロップ結合テスト・`DockBridgeUITests` の UI レベル XCUITest smoke suite、および `scripts/verify-macos-test-results.py` による `failedTests == 0` / `expectedFailures == 0` / 最低合格件数（`DEFAULT_MIN_PASSED_TESTS`）/ `ALLOWED_SKIPPED_TESTS` 外の `XCTSkip` 0 件保証 | Docker SFTP E2E（`ManualTestPlanVerificationTests` / `FileDropAcceptanceTests`）・署名済みアプリ Keychain・大文字小文字区別 FS テストは `ALLOWED_SKIPPED_TESTS` で明示的に分離 |
-| `scripts/test-*.py`・`scripts/test-website-download.cjs`・`shellcheck -x scripts/*.sh` | はい（Linux `rust` / `website`、一部 macOS） | 検証スクリプト群の判定契約・失敗伝播・xcresult 集計・設定リーダ・ローカライズ整合性 | 実 Docker コンテナ・実 Accessibility/UI・実 `pfctl` によるオフライン検証は手動スクリプト実行時のみ |
+| `scripts/e2e-verify.sh --cli-only` | はい（Linux `sftp-e2e`） | 実 Docker SFTP との CLI 統合検証 | Docker + Xcode の転送キャンセル検証は引数なしで macOS 上で実行 |
+| `scripts/test-*.py`・`scripts/test-website-download.cjs`・`shellcheck -x scripts/*.sh` | はい（Linux `rust` / `website`、一部 macOS） | 検証スクリプト群の判定契約・失敗伝播・xcresult 集計・設定リーダ・ローカライズ整合性 | 実 `pfctl` によるオフライン検証は手動スクリプト実行時のみ |
 
 ## 関連する GitHub Issue
 

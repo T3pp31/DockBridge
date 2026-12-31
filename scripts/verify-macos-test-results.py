@@ -15,18 +15,17 @@ from __future__ import annotations
 
 import argparse
 import glob
-import json
 import os
 import pathlib
 import re
-import subprocess
 from typing import AbstractSet, Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from macos_xcresult import failure_counts, require_non_negative_int, run_xcresulttool
 
 # Minimum number of passing non-E2E unit tests expected in a full macOS test run
 # (584+ unit tests currently run on CI; this floor catches accidental filter or
 # scheme truncation while leaving headroom for legitimate test consolidation).
 DEFAULT_MIN_PASSED_TESTS = 100
-XCRESULTTOOL_TIMEOUT_SECS = 60
 
 # Canonical `<TestClass>/<testMethod>` identifiers (without trailing `()`) that
 # are expected to call `XCTSkip` on ad-hoc signed GitHub Actions `macos-15` runners.
@@ -96,61 +95,13 @@ def find_latest_xcresult(pattern: str = "/tmp/xcodebuild-test-attempt-*.xcresult
     return candidates[0]
 
 
-def run_xcresulttool(subcommand: str, xcresult: pathlib.Path) -> Dict[str, Any]:
-    try:
-        proc = subprocess.run(
-            [
-                "xcrun",
-                "xcresulttool",
-                "get",
-                "test-results",
-                subcommand,
-                "--path",
-                str(xcresult),
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=XCRESULTTOOL_TIMEOUT_SECS,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(
-            f"xcresulttool get test-results {subcommand} timed out after {XCRESULTTOOL_TIMEOUT_SECS}s"
-        ) from exc
-    except OSError as exc:
-        raise RuntimeError(
-            f"Failed to execute xcrun xcresulttool get test-results {subcommand}: {exc}"
-        ) from exc
-
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout).strip()
-        raise RuntimeError(
-            f"xcresulttool get test-results {subcommand} failed (exit {proc.returncode}): {detail}"
-        )
-    try:
-        payload = json.loads(proc.stdout)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f"Invalid JSON from xcresulttool {subcommand}: {exc}") from exc
-    if not isinstance(payload, dict):
-        raise RuntimeError(f"Expected JSON object from xcresulttool {subcommand}")
-    return payload
-
-
-def _require_non_negative_int(summary: Dict[str, Any], key: str) -> int:
-    value = summary.get(key)
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise RuntimeError(f"Missing or invalid integer field {key!r} in xcresult summary: {value!r}")
-    return value
-
-
 def parse_summary_counts(summary: Dict[str, Any]) -> Tuple[int, int, int, int, int]:
     """Return `(total, passed, skipped, failed, expected_failures)` from summary JSON."""
     return (
-        _require_non_negative_int(summary, "totalTestCount"),
-        _require_non_negative_int(summary, "passedTests"),
-        _require_non_negative_int(summary, "skippedTests"),
-        _require_non_negative_int(summary, "failedTests"),
-        _require_non_negative_int(summary, "expectedFailures"),
+        require_non_negative_int(summary, "totalTestCount"),
+        require_non_negative_int(summary, "passedTests"),
+        require_non_negative_int(summary, "skippedTests"),
+        *failure_counts(summary),
     )
 
 

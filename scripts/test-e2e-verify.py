@@ -17,7 +17,7 @@ CHECK_FUNCTIONS = (
 
 
 class E2ELogTests(unittest.TestCase):
-    def run_verification(self, directory, *, failed=False, copy_failed=False):
+    def run_verification(self, directory, *, failed=False, copy_failed=False, args=()):
         source = SCRIPT.read_text()
         invocation = 'main "$@"'
         self.assertTrue(source.rstrip().endswith(invocation))
@@ -40,11 +40,33 @@ host_key_reject() {
         workdir_file = directory / "workdir"
         env = dict(os.environ, TMPDIR=str(temporary_root),
                    TEST_WORKDIR_FILE=str(workdir_file), TEST_STATUS=str(int(failed)))
-        result = subprocess.run(["bash", "-c", harness, str(SCRIPT)],
+        result = subprocess.run(["bash", "-c", harness, str(SCRIPT), *args],
                                 env=env, capture_output=True, text=True, timeout=10)
+        if not workdir_file.exists():
+            self.assertEqual(list(temporary_root.iterdir()), [])
+            return result, None, None
         workdir = pathlib.Path(workdir_file.read_text())
         self.assertFalse(workdir.exists(), result.stdout + result.stderr)
         return result, temporary_root / "dockbridge-e2e-verify.log", workdir
+
+    def test_cli_only_omits_exactly_the_xcode_checks_and_still_fails_on_cli_errors(self):
+        for failed in (False, True):
+            with self.subTest(failed=failed), tempfile.TemporaryDirectory() as directory:
+                result, saved_log, _ = self.run_verification(
+                    pathlib.Path(directory), failed=failed, args=("--cli-only",))
+                self.assertEqual(result.returncode, int(failed), result.stdout + result.stderr)
+                self.assertIn(f"SUMMARY: {13 - failed} passed, {int(failed)} failed", result.stdout)
+                self.assertNotIn("CHECK: corrupted known_hosts user-facing message (Swift)", result.stdout)
+                self.assertNotIn("CHECK: in-progress large upload can be cancelled", result.stdout)
+                self.assertEqual(saved_log.exists(), failed)
+
+    def test_unknown_or_extra_arguments_do_not_start_the_fixture(self):
+        for args in (("--ci-only",), ("--cli-only", "extra")):
+            with self.subTest(args=args), tempfile.TemporaryDirectory() as directory:
+                result, _, workdir = self.run_verification(pathlib.Path(directory), args=args)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("Usage:", result.stderr)
+                self.assertIsNone(workdir)
 
     def test_failure_reports_existing_saved_log_after_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:
