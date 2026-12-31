@@ -186,6 +186,23 @@ class ReleaseConfigTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("!= tag version", result.stderr)
 
+    def test_version_guards_require_one_workspace_package_version(self):
+        cargo = self.root / "Cargo.toml"
+        for fixture in (
+            '[package]\nversion = "1.2.3"\n[workspace.package]\n',
+            '[workspace.package]\nversion = "1.2.3"\nversion = "1.2.3"\n',
+            '[workspace.package]\nversion = 123\n',
+        ):
+            cargo.write_text(fixture)
+            for workflow, name in (
+                ("ci.yml", "Check version consistency (Cargo.toml == release.toml)"),
+                ("release.yml", "Verify release.toml / Cargo.toml match the tag version"),
+            ):
+                with self.subTest(workflow=workflow, fixture=fixture):
+                    result = self.run_step(workflow, name)
+                    self.assert_failure(result)
+                    self.assertIn("[workspace.package].version", result.stderr)
+
     def test_cyclonedx_and_asset_outputs(self):
         result = self.run_step("ci.yml", "Resolve cargo-cyclonedx version")
         self.assertEqual(result.returncode, 0, result.stderr)

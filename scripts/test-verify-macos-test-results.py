@@ -266,7 +266,7 @@ fi
                 ("FileDropValidationTests/testLocalListingOrdersCaseOnlyCollisionsByRawName", "case-insensitive"),
             ])))
             ok = subprocess.run(
-                [sys.executable, str(SCRIPT), "--xcresult", str(xcresult)],
+                [sys.executable, "-B", str(SCRIPT), "--xcresult", str(xcresult)],
                 env=env, capture_output=True, text=True, timeout=5,
             )
             self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
@@ -281,7 +281,7 @@ fi
                 ("ConnectionListViewModelTests/testUnexpected", "line1\n::notice::injected 100%"),
             ])))
             bad = subprocess.run(
-                [sys.executable, str(SCRIPT), "--xcresult", str(xcresult)],
+                [sys.executable, "-B", str(SCRIPT), "--xcresult", str(xcresult)],
                 env=env, capture_output=True, text=True, timeout=5,
             )
             self.assertNotEqual(bad.returncode, 0)
@@ -295,7 +295,7 @@ fi
             # Case 3: xcrun non-zero exit with multi-line stderr escapes ::error:: and fails.
             fail_env = {**env, "MOCK_XCRUN_FAIL": "1"}
             xcrun_fail = subprocess.run(
-                [sys.executable, str(SCRIPT), "--xcresult", str(xcresult)],
+                [sys.executable, "-B", str(SCRIPT), "--xcresult", str(xcresult)],
                 env=fail_env, capture_output=True, text=True, timeout=5,
             )
             self.assertNotEqual(xcrun_fail.returncode, 0)
@@ -305,7 +305,7 @@ fi
             # Case 4: invalid JSON fails cleanly without traceback.
             summary_json.write_text("not-json")
             bad_json = subprocess.run(
-                [sys.executable, str(SCRIPT), "--xcresult", str(xcresult)],
+                [sys.executable, "-B", str(SCRIPT), "--xcresult", str(xcresult)],
                 env=env, capture_output=True, text=True, timeout=5,
             )
             self.assertNotEqual(bad_json.returncode, 0)
@@ -314,14 +314,14 @@ fi
 
             # Case 5: missing explicit --xcresult reports the path; --min-passed 0 fails cleanly.
             missing = subprocess.run(
-                [sys.executable, str(SCRIPT), "--xcresult", str(tmp_path / "missing.xcresult")],
+                [sys.executable, "-B", str(SCRIPT), "--xcresult", str(tmp_path / "missing.xcresult")],
                 env=env, capture_output=True, text=True, timeout=5,
             )
             self.assertNotEqual(missing.returncode, 0)
             self.assertIn("missing.xcresult", missing.stdout)
 
             bad_min = subprocess.run(
-                [sys.executable, str(SCRIPT), "--min-passed", "0", "--xcresult", str(xcresult)],
+                [sys.executable, "-B", str(SCRIPT), "--min-passed", "0", "--xcresult", str(xcresult)],
                 env=env, capture_output=True, text=True, timeout=5,
             )
             self.assertNotEqual(bad_min.returncode, 0)
@@ -334,7 +334,7 @@ fi
             action_text,
         )
         self.assertIsNotNone(match, "Verify macOS test result counts step not found")
-        self.assertIn("python3 scripts/verify-macos-test-results.py --xcresult", match.group(1))
+        self.assertIn("python3 -B scripts/verify-macos-test-results.py --xcresult", match.group(1))
         self.assertIn("XCODEBUILD_TEST_XCRESULT", match.group(1))
         self.assertIn("steps.test.outputs.xcresult", match.group(1))
 
