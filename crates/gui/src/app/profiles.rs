@@ -360,12 +360,12 @@ impl DockBridgeApp {
         }
     }
 
-    pub(super) fn draw_sidebar(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::left("connection_sidebar")
+    pub(super) fn draw_sidebar(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::left("connection_sidebar")
             .resizable(true)
-            .default_width(260.0)
-            .min_width(210.0)
-            .show(ctx, |ui| {
+            .default_size(260.0)
+            .min_size(210.0)
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.heading("Connections");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

@@ -1262,8 +1262,8 @@ impl DockBridgeApp {
         self.remote_pane_rect = Some(pane_response.response.rect);
     }
 
-    pub(super) fn draw_main_panel(&mut self, ctx: &egui::Context) {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    pub(super) fn draw_main_panel(&mut self, ui: &mut egui::Ui) {
+        egui::CentralPanel::default().show(ui, |ui| {
             ui.columns(2, |columns| {
                 self.draw_local_pane(&mut columns[0]);
                 self.draw_remote_pane(&mut columns[1]);

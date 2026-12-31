@@ -217,8 +217,8 @@ impl DockBridgeApp {
         }
     }
 
-    pub(super) fn draw_transfer_panel(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("transfer_queue").show(ctx, |ui| {
+    pub(super) fn draw_transfer_panel(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::bottom("transfer_queue").show(ui, |ui| {
             ui.horizontal(|ui| {
                 let label = if self.transfer_queue_expanded {
                     "転送キュー ▼"

@@ -26,8 +26,8 @@ zeroize.workspace = true
 
 aes-gcm = "0.11"
 # #1668: Keep the Glow renderer without eframe's unused default wgpu backends.
-eframe = { version = "0.33.3", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "web_screen_reader", "x11"] }
-egui = "0.33.3"
+eframe = { version = "0.35", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "web_screen_reader", "x11"] }
+egui = "0.35"
 hex = "0.4"
 keyring = "4.2"
 notify = "9"
@@ -40,8 +40,8 @@ tempfile = "3"
 time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
 url = "2"
 uuid = { version = "1", features = ["serde", "v4"] }
-# #1668: Preserve winit's default windowing features, including Wayland decorations.
-winit = "0.30"
+# #1669: Keep titled Wayland decorations without winit's default ab_glyph backend.
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "wayland", "wayland-csd-adwaita-crossfont", "wayland-dlopen", "x11"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 trash = "5.4.2"

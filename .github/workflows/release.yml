@@ -337,8 +337,17 @@ jobs:
             echo "gui_linux_sha256=dist/${GUI_LINUX}.sha256"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Install Wayland decoration font dependencies
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libfreetype-dev
+
       - name: Build egui GUI
         run: cargo build -p dockbridge-gui --release --locked
+
+      - name: Verify documented Linux GUI runtime linkage
+        run: |
+          readelf --dynamic --wide target/release/dockbridge-gui > "$RUNNER_TEMP/egui-linux-dynamic.txt"
+          awk '/\(NEEDED\)/ {print} /\(NEEDED\).*\[libfontconfig\.so\.1\]/ {fontconfig=1} END {exit !fontconfig}' \
+            "$RUNNER_TEMP/egui-linux-dynamic.txt"
 
       - name: Package Linux egui artifact
         run: |
