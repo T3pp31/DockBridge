@@ -62,6 +62,23 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Install pinned Mesa software OpenGL
+        shell: pwsh
+        run: |
+          $mesaVersion = '26.3.3'
+          $expectedSha256 = '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c'
+          $url = "https://github.com/pal1000/mesa-dist-win/releases/download/$mesaVersion/mesa3d-$mesaVersion-release-msvc.7z"
+          $archive = Join-Path $env:RUNNER_TEMP 'mesa3d-release-msvc.7z'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actualSha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) { throw "Mesa archive SHA-256 mismatch: $actualSha256" }
+          $mesa = Join-Path $env:RUNNER_TEMP 'mesa3d'
+          7z x $archive "-o$mesa" x64/opengl32.dll x64/libgallium_wgl.dll | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "Mesa extraction failed with exit code $LASTEXITCODE" }
+          $extracted = Join-Path $env:RUNNER_TEMP 'dockbridge-package/extracted'
+          Copy-Item -LiteralPath (Join-Path $mesa 'x64/opengl32.dll') -Destination $extracted
+          Copy-Item -LiteralPath (Join-Path $mesa 'x64/libgallium_wgl.dll') -Destination $extracted
+
       - name: Look for the extracted application's main window
         shell: pwsh
         run: |
@@ -69,6 +86,7 @@ jobs:
           if (Test-Path -LiteralPath $config) { throw 'Expected a fresh runner without existing DockBridge settings' }
           $exe = Join-Path $env:RUNNER_TEMP 'dockbridge-package/extracted/dockbridge-gui.exe'
           $stderr = Join-Path $env:RUNNER_TEMP 'dockbridge-gui-startup.stderr'
+          $env:GALLIUM_DRIVER = 'llvmpipe'
           $process = Start-Process -FilePath $exe -PassThru -RedirectStandardError $stderr
           try {
             $deadline = [Diagnostics.Stopwatch]::StartNew()

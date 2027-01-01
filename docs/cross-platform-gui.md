@@ -86,7 +86,12 @@ seconds. It runs on PRs that change the packager or the smoke workflow. Once the
 workflow is on the default branch, run it on demand with
 `gh workflow run egui-windows-package-smoke.yml --ref <branch>`. It uploads the
 verified ZIP and checksum as one-day test artifacts without publishing a release.
-The launch supplies no credentials, does not register handlers, and does not
+Because the hosted Windows runner's inbox OpenGL implementation is only a
+pre-2.0 fallback, the workflow installs a pinned, checksum-verified Mesa3D
+software OpenGL runtime beside the extracted test executable after the archive
+integrity check. Those Mesa DLLs are CI-only probe inputs; they are not added to
+the uploaded ZIP or release package. The launch forces Mesa's `llvmpipe` software
+renderer, supplies no credentials, does not register handlers, and does not
 interact with the window. A hosted desktop failure is not a product diagnosis;
 even a successful smoke run does not establish interactive acceptance.
 
