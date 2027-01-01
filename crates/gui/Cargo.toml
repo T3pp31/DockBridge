@@ -52,5 +52,5 @@ objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSResponder"]
 objc2-foundation = { version = "0.3.2", features = ["NSArray", "NSObject", "NSString", "NSThread", "NSURL"] }
 
 [target.'cfg(windows)'.dependencies]
-winreg = "0.55"
+winreg = "0.56"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
