@@ -77,4 +77,67 @@ cargo test -p dockbridge-gui --all-targets --locked
 cargo xtask verify quick
 ```
 
-Windows compile coverage is provided by the `gui-windows` CI job. macOS compile coverage remains part of macOS CI because the Linux development VM cannot use the Apple SDK.
+The `gui-windows` CI job runs the GUI crate's tests on Windows. macOS CI checks the Apple build. Neither replaces testing the packaged application in a desktop session.
+
+The **Windows egui package smoke** workflow builds and packages the release
+executable on a disposable GitHub-hosted runner, verifies the ZIP's SHA-256,
+and checks whether the extracted executable creates its main window within 30
+seconds. It runs on PRs that change the packager or the smoke workflow. Once the
+workflow is on the default branch, run it on demand with
+`gh workflow run egui-windows-package-smoke.yml --ref <branch>`. It uploads the
+verified ZIP and checksum as one-day test artifacts without publishing a release.
+Because the hosted Windows runner's inbox OpenGL implementation is only a
+pre-2.0 fallback, the workflow installs a pinned, checksum-verified Mesa3D
+software OpenGL runtime beside the extracted test executable after the archive
+integrity check. Those Mesa DLLs are CI-only probe inputs; they are not added to
+the uploaded ZIP or release package. The launch forces Mesa's `llvmpipe` software
+renderer, supplies no credentials, does not register handlers, and does not
+interact with the window. A hosted desktop failure is not a product diagnosis;
+even a successful smoke run does not establish interactive acceptance.
+
+The **macOS egui package smoke** workflow follows the same opt-in pattern:
+`gh workflow run egui-macos-package-smoke.yml --ref <branch>` after it is on the
+default branch. It builds for the Intel runner only (not a universal release),
+verifies and extracts the ZIP, and looks for an on-screen window owned by the
+extracted app's process within 30 seconds. It starts the executable directly
+with an empty disposable `HOME`, so no profiles or credentials are loaded. It
+does not use Finder, install a URL handler, capture the screen, or interact with
+the window. The ordinary unauthenticated update lookup may still run. A runner
+without a usable desktop can fail the window probe; successful ZIP verification
+and a visible window do not establish interactive acceptance.
+
+### Packaged desktop acceptance checks
+
+Record the commit or release tag, archive SHA-256, OS version, CPU architecture,
+and the result of each check. Use a disposable OS account or VM snapshot and a
+dedicated SFTP fixture with disposable credentials and non-sensitive files. Do
+not change the default URL handler, grant notifications, or write test secrets
+in your everyday account. Report unavailable checks as **not run**, not passed.
+
+1. Before extracting, compare the archive SHA-256 to the published `.sha256`
+   (or the output from the candidate build). Use `shasum -a 256` on macOS and
+   `Get-FileHash -Algorithm SHA256` in PowerShell. For published releases, also
+   see [release attestation verification](security.md#supply-chain-provenance-attestation).
+2. Launch the extracted `.app` or `.exe` from Finder or Explorer. Check that
+   the two panes remain usable at the minimum window width and render Japanese
+   filenames. Record any platform launch warning; do not disable system-wide
+   security settings to make a launch pass.
+3. Save one disposable password-auth profile and one with a passphrase-protected
+   key. Quit, relaunch, and connect with both profiles without re-entering the
+   credentials. Check coexistence with the SwiftUI app on macOS using the
+   separate `DockBridge-egui` application-data directory and credential service.
+4. Open an `sftp://` link from outside the app with the packaged bundle on
+   macOS, or with the handler registered from Settings on Windows. Confirm
+   that DockBridge asks before connecting and that cancelling does not connect.
+5. Transfer a fixture file, check transfer-completion notifications, edit the
+   remote file through the external editor, and verify the upload. Exercise
+   Trash/Recycle Bin on a disposable local file and check for updates without
+   installing a release. On macOS, also check Finder reveal and Quick Look.
+6. On Windows, test paths beyond 260 characters and verbatim paths. Test file
+   and directory moves across separate volumes, including junctions and
+   symlinks where supported. Verify the destination content, the source
+   disposition, and that link targets are not inadvertently modified.
+
+Clean up the disposable app data, credentials, URL-handler registration, and
+fixture when finished. Record macOS and Windows separately: a build, archive
+inspection, or headless smoke test is not a pass for interactive checks.

@@ -1,0 +1,117 @@
+name: Windows egui package smoke
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/egui-windows-package-smoke.yml'
+      - 'scripts/package-egui-release.py'
+
+permissions:
+  contents: read
+
+jobs:
+  package-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87  # stable (tag via rust-toolchain.toml)
+
+      - name: Build release executable
+        run: cargo build -p dockbridge-gui --release --locked
+
+      - name: Package Windows release ZIP
+        shell: bash
+        run: |
+          version="$(bash scripts/release-config.sh --cargo-version)"
+          app_name="$(bash scripts/release-config.sh app_name)"
+          asset="$(bash scripts/release-config.sh --expand gui_windows_asset_name_template --version "$version" --app-name "$app_name")"
+          python scripts/package-egui-release.py --platform windows \
+            --binary target/release/dockbridge-gui.exe \
+            --asset-name "$asset" \
+            --version "$version" --out "$RUNNER_TEMP/dockbridge-package"
+
+      - name: Verify SHA-256 and extract ZIP
+        shell: pwsh
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP 'dockbridge-package'
+          $archives = @(Get-ChildItem -LiteralPath $package -Filter '*.zip' -File)
+          if ($archives.Count -ne 1) { throw 'Expected one Windows ZIP' }
+          $archive = $archives[0]
+          $sidecar = (Get-Content -LiteralPath "$($archive.FullName).sha256" -Raw).Trim()
+          $digest = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sidecar -cne "$digest  $($archive.Name)") { throw 'Invalid SHA-256 sidecar' }
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath (Join-Path $package 'extracted')
+          $exe = Join-Path $package 'extracted/dockbridge-gui.exe'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'ZIP is missing the GUI executable' }
+          "Verified SHA-256: $digest ($($archive.Name))"
+
+      - name: Upload verified test archive (not a release)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: windows-egui-smoke-test-archive
+          path: |
+            ${{ runner.temp }}/dockbridge-package/*.zip
+            ${{ runner.temp }}/dockbridge-package/*.sha256
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Install pinned Mesa software OpenGL
+        shell: pwsh
+        run: |
+          $mesaVersion = '26.3.3'
+          $expectedSha256 = '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c'
+          $url = "https://github.com/pal1000/mesa-dist-win/releases/download/$mesaVersion/mesa3d-$mesaVersion-release-msvc.7z"
+          $archive = Join-Path $env:RUNNER_TEMP 'mesa3d-release-msvc.7z'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actualSha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) { throw "Mesa archive SHA-256 mismatch: $actualSha256" }
+          $mesa = Join-Path $env:RUNNER_TEMP 'mesa3d'
+          7z x $archive "-o$mesa" x64/opengl32.dll x64/libgallium_wgl.dll | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "Mesa extraction failed with exit code $LASTEXITCODE" }
+          $extracted = Join-Path $env:RUNNER_TEMP 'dockbridge-package/extracted'
+          Copy-Item -LiteralPath (Join-Path $mesa 'x64/opengl32.dll') -Destination $extracted
+          Copy-Item -LiteralPath (Join-Path $mesa 'x64/libgallium_wgl.dll') -Destination $extracted
+
+      - name: Look for the extracted application's main window
+        shell: pwsh
+        run: |
+          $config = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'DockBridge'
+          if (Test-Path -LiteralPath $config) { throw 'Expected a fresh runner without existing DockBridge settings' }
+          $exe = Join-Path $env:RUNNER_TEMP 'dockbridge-package/extracted/dockbridge-gui.exe'
+          $stderr = Join-Path $env:RUNNER_TEMP 'dockbridge-gui-startup.stderr'
+          $env:GALLIUM_DRIVER = 'llvmpipe'
+          $process = Start-Process -FilePath $exe -PassThru -RedirectStandardError $stderr
+          try {
+            $deadline = [Diagnostics.Stopwatch]::StartNew()
+            do {
+              $process.Refresh()
+              if ($process.HasExited) { throw "GUI process exited early: $($process.ExitCode)" }
+              if ($process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle -eq 'DockBridge') {
+                'The extracted application created its main window.'
+                return
+              }
+              Start-Sleep -Milliseconds 250
+            } while ($deadline.Elapsed.TotalSeconds -lt 30)
+            throw 'No DockBridge main window was observed within 30 seconds; hosted desktop smoke did not pass'
+          } finally {
+            $process.Refresh()
+            if (-not $process.HasExited) {
+              $process.Kill()
+              if (-not $process.WaitForExit(5000)) { throw 'GUI process did not stop within 5 seconds' }
+            }
+            $process.Dispose()
+            if (Test-Path -LiteralPath $stderr -PathType Leaf) {
+              $diagnostics = Get-Content -LiteralPath $stderr -Tail 40
+              if ($diagnostics) {
+                'DockBridge startup stderr:'
+                $diagnostics | ForEach-Object { "  $_" }
+              }
+            }
+          }
