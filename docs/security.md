@@ -482,9 +482,9 @@ cargo deny check licenses sources
 
 ### Rust toolchain and dependency pinning policy
 
-- **MSRV** — the workspace declares `rust-version = "1.93.1"` in `[workspace.package]`
-  (`Cargo.toml`). CI runs an `msrv` job (pinned to `1.93.1` via
-  `dtolnay/rust-toolchain`, then `cargo +1.93.1 check --workspace --all-targets --locked`)
+- **MSRV** — the workspace declares `rust-version = "1.95.0"` in `[workspace.package]`
+  (`Cargo.toml`). CI runs an `msrv` job (pinned to `1.95.0` via
+  `dtolnay/rust-toolchain`, then `cargo +1.95.0 check --workspace --all-targets --locked`)
   so an unintentional MSRV bump fails the build. `rust-toolchain.toml` pins the newer
   primary toolchain for local/CI builds; the MSRV job explicitly overrides it to check the floor.
 - **`ssh-key` is pinned to the 0.7.0 release candidate** (`=0.7.0-rc.13`) because

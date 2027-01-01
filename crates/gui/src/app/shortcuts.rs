@@ -395,9 +395,7 @@ impl DockBridgeApp {
             })
             .unwrap_or(current_remote_dir);
         for file in dropped {
-            let Some(path) = file.path else {
-                continue;
-            };
+            let path = file.path();
             let name = path
                 .file_name()
                 .map(|name| name.to_string_lossy().to_string())
