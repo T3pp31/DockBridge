@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Manual E2E verification against Docker SFTP (atmoz/sftp).
-# Usage: ./scripts/e2e-verify.sh
+# E2E verification against Docker SFTP (atmoz/sftp).
+# Usage: ./scripts/e2e-verify.sh [--cli-only]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -302,7 +302,7 @@ swift_corrupted_known_hosts_message() {
     return 1
   fi
   local summary total passed skipped failed
-  summary=$(xcrun xcresulttool get test-results summary --path "$result_bundle" --format json 2>/dev/null) || return 1
+  summary=$(xcrun xcresulttool get test-results summary --path "$result_bundle" 2>/dev/null) || return 1
   total=$(printf '%s' "$summary" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("totalTestCount", 0))')
   passed=$(printf '%s' "$summary" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("passedTests", 0))')
   skipped=$(printf '%s' "$summary" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("skippedTests", 0))')
@@ -318,6 +318,12 @@ transfer_cancel_in_progress() {
 }
 
 main() {
+  local cli_only=false
+  case "$#:${1:-}" in
+    0:) ;;
+    1:--cli-only) cli_only=true ;;
+    *) echo "Usage: $0 [--cli-only]" >&2; return 2 ;;
+  esac
   ensure_container
   prepare_config
 
@@ -334,8 +340,12 @@ main() {
   check "download matches uploaded content" download_file
   check "transfer queue lifecycle tests pass" transfer_queue_states
   check "corrupted known_hosts returns readable error (CLI)" corrupted_known_hosts_errors
-  check "corrupted known_hosts user-facing message (Swift)" swift_corrupted_known_hosts_message
-  check "in-progress large upload can be cancelled (Transfer Queue)" transfer_cancel_in_progress
+  if [[ "$cli_only" == true ]]; then
+    log "--cli-only: omitting the Swift message and transfer-cancel Xcode checks"
+  else
+    check "corrupted known_hosts user-facing message (Swift)" swift_corrupted_known_hosts_message
+    check "in-progress large upload can be cancelled (Transfer Queue)" transfer_cancel_in_progress
+  fi
 
   log "SUMMARY: $pass passed, $fail failed"
   # cleanup reports the saved log path on failure; $LOG itself is temporary.

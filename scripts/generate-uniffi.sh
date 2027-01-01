@@ -77,10 +77,23 @@ fi
 
 # Patch the generated RustBuffer lift so decoding errors do not leak the
 # underlying allocation (issue #769).
+# Also backport borrowed string conversion to the UniFFI 0.33 Swift output (#1664).
 python3 - "$OUT_DIR/DockBridgeUniffi.swift" <<'PATCH'
+from pathlib import Path
 import sys
-path = sys.argv[1]
-src = open(path).read()
+
+path = Path(sys.argv[1])
+original = path.read_text(encoding="utf-8")
+
+def replace(source, label, before, after):
+    counts = (source.count(before), source.count(after))
+    if counts == (1, 0):
+        print(f"patched {label}")
+        return source.replace(before, after, 1)
+    if counts == (0, 1):
+        return source
+    sys.exit(f"{label} pattern changed or is ambiguous; review the UniFFI backport")
+
 old = """    public static func lift(_ buf: RustBuffer) throws -> SwiftType {
         var reader = createReader(data: Data(rustBuffer: buf))
         let value = try read(from: &reader)
@@ -99,13 +112,48 @@ new = """    public static func lift(_ buf: RustBuffer) throws -> SwiftType {
         }
         return value
     }"""
-if old in src:
-    open(path, "w").write(src.replace(old, new))
-    print("patched RustBuffer.lift")
-elif new in src:
-    print("RustBuffer.lift already patched")
-else:
-    sys.exit("RustBuffer.lift pattern changed; review the allocation cleanup patch")
+src = replace(original, "RustBuffer.lift", old, new)
+
+old = """    public static func lower(_ value: String) -> RustBuffer {
+        return value.utf8CString.withUnsafeBufferPointer { ptr in
+            // The swift string gives us int8_t, we want uint8_t.
+            ptr.withMemoryRebound(to: UInt8.self) { ptr in
+                // The swift string gives us a trailing null byte, we don't want it.
+                let buf = UnsafeBufferPointer(rebasing: ptr.prefix(upTo: ptr.count - 1))
+                return RustBuffer.from(buf)
+            }
+        }
+    }"""
+new = """    public static func lower(_ value: String) -> RustBuffer {
+        var value = value
+        // RustBuffer.from synchronously copies the bytes into Rust-owned storage.
+        return value.withUTF8 { RustBuffer.from($0) }
+    }"""
+src = replace(src, "FfiConverterString.lower", old, new)
+
+old = """    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> String {
+        let len: Int32 = try readInt(&buf)
+        // See `lift` above for why we avoid Foundation's NSString-backed decoder here.
+        return String(decoding: try readBytes(&buf, count: Int(len)), as: UTF8.self)
+    }"""
+new = """    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> String {
+        let len: Int32 = try readInt(&buf)
+        // Preserve readBytes' bounds check; raw storage starts at the Data slice's startIndex.
+        let start = buf.offset - buf.data.startIndex
+        guard start >= 0, start <= buf.data.count, len >= 0,
+              Int(len) <= buf.data.count - buf.offset else {
+            throw UniffiInternalError.bufferOverflow
+        }
+        // See `lift` above for why we avoid Foundation's NSString-backed decoder here.
+        let value = buf.data.withUnsafeBytes { raw in
+            String(decoding: raw.bindMemory(to: UInt8.self)[start..<(start + Int(len))], as: UTF8.self)
+        }
+        buf.offset += Int(len)
+        return value
+    }"""
+src = replace(src, "FfiConverterString.read", old, new)
+if src != original:
+    path.write_text(src, encoding="utf-8")
 PATCH
 
 # Byte-identical regeneration must not make Xcode recompile Swift only because

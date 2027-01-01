@@ -32,6 +32,8 @@ test_ids = [
   "testSaveDeletesPasswordWhenSwitchingToPrivateKey",
   "testDeleteUpdatesListAndSelectionWhenTrustRemovalFails",
   "testLoadProfilesRejectsSymlinkedStoreFile",
+  "testLoadHydratesFreshPrivateKeyBookmarkWithoutRewritingCiphertext",
+  "testStalePrivateKeyRefreshUsesTheMutationWrite",
   "testProtectedKeyReloadCachesKeyAndSkipsRepeatedKeychainReads",
   "testDeleteKeyInvalidatesCachedSigningKey",
   "testConnectLoadsSavedKeychainCredentialsOffMainThread",
@@ -242,6 +244,8 @@ test_ids = [
   "testCommitLocalMkdirCreatesDirectoryInCurrentLocalPath",
   "testCommitLocalRenameRenamesItemAndUpdatesSelection",
   "testRenameRejectsNamesThatEscapeTheCurrentDirectory",
+  "testRejectsInvalidSingleComponentNames",
+  "testAcceptsValidSingleComponentNames",
   "testLocalFileTableRowsRespectFilter",
   "testJumpToLocalBookmarkSchedulesSingleLocalReload",
   "testJumpToSecurityScopedLocalBookmarkSchedulesSingleLocalReload",
@@ -425,6 +429,7 @@ test_ids = [
   "testResolveLocalAccessKeepsPreviousBookmarkWhenNewAccessFails",
   "testRestoreAccessDoesNotOwnBookmarkWhenBeginFails",
   "testNavigateRecordsBackStack",
+  "testNavigationDropsOldestPathsAndPreservesBackForwardOrder",
   "testGoToPathResolverExpandsHomeAndRequiresDirectory",
   "testGoToPathResolverNormalizesRemoteInput",
 ]
@@ -445,6 +450,8 @@ verification = ["rust", "macos", "gui"]
 test_ids = [
   "testLoadConfigClampsUploadPipelineDepthToSupportedRange",
   "testLoadConfigClampsFileParallelismToSupportedRange",
+  "testLoadConfigBoundsPersistedHealthCheckInterval",
+  "testAppRecognizesHostedUnitTestProcess",
   "testEncodedConfigRoundTripPreservesEveryNonDefaultField",
 ]
 
@@ -482,6 +489,7 @@ entry_points = ["apps/macos/DockBridge/Views/Update/UpdateAvailableView.swift", 
 implementation = [
   "crates/gui/src/app.rs",
   "crates/gui/src/update.rs",
+  "apps/macos/DockBridge/Config/AppUpdateConfig.swift",
   "apps/macos/DockBridge/ViewModels/UpdateCheckViewModel.swift",
   "apps/macos/DockBridge/Services/AppUpdateService.swift",
   "apps/macos/DockBridge/Services/AppUpdateDownloadService.swift",
@@ -493,6 +501,9 @@ test_ids = [
   "testDownloadVerifyAndRevealRejectsChecksumMismatch",
   "testCheckForUpdateWiresRetryAfterDeltaSecondsToRateLimitError",
   "testCheckForUpdateWiresRetryAfterHttpDateToRateLimitError",
+  "testCachedReleaseBodyIsFreshThrough24Hours",
+  "testCachedReleaseBodyExpiresAfter24HoursAndClearsETag",
+  "testFutureDatedCachedReleaseBodyClearsBodyAndETag",
   "release_and_download_url_validation",
   "release_eligibility_rejects_current_and_skipped_versions",
   "expected_asset_name_matches_platform_archive",

@@ -67,6 +67,72 @@ final class ConnectionStoreTests: XCTestCase {
         XCTAssertTrue(onDisk.contains(EncryptedProfilesEnvelope.formatIdentifier))
     }
 
+    func testLoadHydratesFreshPrivateKeyBookmarkWithoutRewritingCiphertext() throws {
+        try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+        let keyURL = baseDirectory.appendingPathComponent("id_test")
+        try Data().write(to: keyURL)
+        let bookmark = try SecurityScopedBookmarkService.shared.createBookmark(for: keyURL, readOnly: true)
+        let profile = ConnectionProfile(
+            name: "Test",
+            host: "example.com",
+            username: "user",
+            authType: .privateKey,
+            privateKeyBookmark: bookmark
+        )
+        try store.saveProfiles([profile], updateTrust: false)
+        let profilesURL = URL(fileURLWithPath: storeProfilesPath)
+        let before = try Data(contentsOf: profilesURL)
+
+        let loaded = try XCTUnwrap(store.loadProfiles().first)
+
+        XCTAssertEqual(loaded.privateKeyBookmark, bookmark)
+        XCTAssertEqual(loaded.privateKeyPath.map { URL(fileURLWithPath: $0).lastPathComponent }, "id_test")
+        XCTAssertEqual(try Data(contentsOf: profilesURL), before)
+    }
+
+    func testStalePrivateKeyRefreshUsesTheMutationWrite() throws {
+        let keys = CountingProfileEncryptionKeyStore()
+        let encryption = ProfileEncryptionService(keychain: keys)
+        let store = ConnectionStore(baseDirectory: baseDirectory, trustStore: trustStore, encryptionService: encryption)
+        try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+        let original = baseDirectory.appendingPathComponent("id_original")
+        let moved = baseDirectory.appendingPathComponent("id_moved")
+        try Data().write(to: original)
+        let bookmark = try SecurityScopedBookmarkService.shared.createBookmark(for: original, readOnly: true)
+        let keyProfile = ConnectionProfile(
+            name: "Key", host: "example.com", username: "user", authType: .privateKey, privateKeyBookmark: bookmark
+        )
+        let other = ConnectionProfile(name: "Other", host: "other.example.com", username: "user")
+        try store.saveProfiles([keyProfile], updateTrust: false)
+
+        // #1667: Compare warmed master-key cache checks. A redundant encryption performs extra checks.
+        let freshStart = keys.revisionReadCount
+        _ = try store.upsert(other)
+        let freshChecks = keys.revisionReadCount - freshStart
+
+        try FileManager.default.moveItem(at: original, to: moved)
+        var stale = false
+        _ = try URL(
+            resolvingBookmarkData: bookmark, options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &stale
+        )
+        try XCTSkipUnless(stale, "The filesystem did not mark the relocated bookmark stale")
+        let profilesURL = URL(fileURLWithPath: storeProfilesPath)
+        let readRefreshed = try XCTUnwrap(store.loadProfiles().first?.privateKeyBookmark)
+        XCTAssertNotEqual(readRefreshed, bookmark)
+        let afterRead = try JSONDecoder().decode(EncryptedProfilesEnvelope.self, from: Data(contentsOf: profilesURL))
+        XCTAssertEqual(try encryption.decrypt(afterRead).first?.privateKeyBookmark, readRefreshed)
+
+        try store.saveProfiles([keyProfile], updateTrust: false)
+        let staleStart = keys.revisionReadCount
+        let updated = try store.upsert(other)
+        XCTAssertEqual(keys.revisionReadCount - staleStart, freshChecks)
+        let refreshed = try XCTUnwrap(updated.first?.privateKeyBookmark)
+        XCTAssertNotEqual(refreshed, bookmark)
+        let ciphertext = try Data(contentsOf: profilesURL)
+        let envelope = try JSONDecoder().decode(EncryptedProfilesEnvelope.self, from: ciphertext)
+        XCTAssertEqual(try encryption.decrypt(envelope).first?.privateKeyBookmark, refreshed)
+    }
+
     func testSaveProfilesRefreshesExistingTrustInOneBatchAndKeepsUnrelatedTrust() throws {
         for count in [1, 16] {
             let reads = configureCountingTrustStore()

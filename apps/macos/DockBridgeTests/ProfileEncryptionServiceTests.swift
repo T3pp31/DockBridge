@@ -303,6 +303,7 @@ final class CountingProfileEncryptionKeyStore: ProfileEncryptionKeyStoring, @unc
     private var loads = 0
     private var saves = 0
     private var revision: UInt64 = 0
+    private var revisionReads = 0
     var replaceKeyDuringNextLoad: Data?
     var replaceKeyAfterNextSave: Data?
     var failNextLoad = false
@@ -310,7 +311,14 @@ final class CountingProfileEncryptionKeyStore: ProfileEncryptionKeyStoring, @unc
     var keyDataRevision: UInt64 {
         lock.lock()
         defer { lock.unlock() }
+        revisionReads += 1
         return revision
+    }
+
+    var revisionReadCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return revisionReads
     }
 
     var loadCount: Int {

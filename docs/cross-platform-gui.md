@@ -4,6 +4,12 @@ DockBridge includes `dockbridge-gui`, a cross-platform desktop implementation bu
 
 ## Run
 
+Linux source builds use Fontconfig and FreeType for client-side Wayland window titles. On Debian or Ubuntu, install the development packages first:
+
+```bash
+sudo apt-get install pkg-config libfontconfig1-dev libfreetype-dev
+```
+
 ```bash
 cargo run -p dockbridge-gui
 ```
@@ -23,6 +29,11 @@ GitHub Releases also publish packaged archives when a version tag is released:
 - macOS: `DockBridge-<version>-egui-macOS.zip`, containing an unsigned `DockBridge-egui.app` bundle with the `sftp://` URL scheme declared
 
 Each archive has a matching `.sha256` asset. Verify the checksum before extraction or first launch.
+
+The Linux tarball does not bundle Fontconfig or FreeType. Install the runtime packages before launching the executable, even if using X11 rather than Wayland:
+
+- Debian/Ubuntu: `sudo apt install libfontconfig1 libfreetype6`
+- Fedora: `sudo dnf install fontconfig freetype`
 
 ## Platform support
 

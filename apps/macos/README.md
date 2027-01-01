@@ -74,6 +74,8 @@ xcodebuild \
 
 The DEBUG-only UI test harness isolates Application Support state in `DockBridgeUITest`, uses in-memory `UserDefaults`, resets only that disposable state on launch, and disables launch update checks. It does not read or overwrite the developer's normal profiles, settings, known-hosts store, or Keychain. Tests refer to `AccessibilityID` values instead of localized display text. `TestSupport/DockBridgeTest.entitlements` keeps the sandbox but omits the restricted keychain access group that ad-hoc signatures cannot use; the production entitlements are unchanged.
 
+Hosted `DockBridgeTests` instead launch an empty SwiftUI scene, so loading the test bundle does not run normal app startup, read its user settings, or request notification permission. XCUITest launches still use the real app and the DEBUG-only harness above.
+
 ## Verify transfer cancel (Issue #3)
 
 ### Automated (recommended)
